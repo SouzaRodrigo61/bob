@@ -4,9 +4,9 @@
 
 use crate::at::{At, AtMut, Span};
 use crate::conv::{Shift, Strict, ToF64, ToU32, ToUsize};
-use crate::export::{extra, png, yup, DBASE, LBASE};
+use crate::export::{extra, png, quat_of, yup, DBASE, LBASE};
 use crate::math::*;
-use crate::mesh::Img;
+use crate::mesh::{CoatInst, Img};
 use crate::uv::smaller;
 
 const CL_ORD: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
@@ -340,4 +340,51 @@ pub fn quant_tan(bin: &mut Vec<u8>, tan: &Vec<[Real; 4]>) {
         let q = yup(v3(t[0], t[1], t[2]));
         bin.extend_from_slice(&[i8_norm(q.x), i8_norm(q.y), i8_norm(q.z), if t[3] < rl(0.0) { (-127i8) as u8 } else { 127u8 }]);
     }
+}
+
+/// 64-bit FNV-1a hash for lossless PNG content-hash deduplication in GLB export.
+#[inline(never)]
+pub fn fnv1a64(data: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+#[inline(always)]
+fn pf32(bin: &mut Vec<u8>, x: Real) {
+    let v = if x.is_finite() { x.to_f32() } else { 0.0f32 };
+    bin.extend_from_slice(&v.to_le_bytes());
+}
+
+/// Appends Y-up `TRANSLATION` (VEC3), `ROTATION` (VEC4 unit quat), and `SCALE` (VEC3) f32 buffers
+/// for `EXT_mesh_gpu_instancing`, returning their byte offsets `(off_t, off_r, off_s)`.
+#[inline(never)]
+pub fn push_inst_trs(bin: &mut Vec<u8>, insts: &[CoatInst], pv: V3) -> (usize, usize, usize) {
+    while bin.len() % 4 != 0 { bin.put(0); }
+    let off_t = bin.len();
+    for ci in insts {
+        let t = yup(ci.pos.sub(pv));
+        pf32(bin, t.x); pf32(bin, t.y); pf32(bin, t.z);
+    }
+    let off_r = bin.len();
+    for ci in insts {
+        let (c0, c1, c2) = (yup(ci.bx), yup(ci.bz), yup(ci.by).neg());
+        let (sx, sy, sz) = (fmax(c0.len(), rl(1e-9)), fmax(c1.len(), rl(1e-9)), fmax(c2.len(), rl(1e-9)));
+        let (rx, ry0) = (c0.mul(rl(1.0) / sx), c1.mul(rl(1.0) / sy));
+        let rz_raw = rx.cross(ry0);
+        let rz = if rz_raw.len2() > rl(1e-18) { rz_raw.norm() } else { c2.mul(rl(1.0) / sz) };
+        let ry = rz.cross(rx);
+        let q = quat_of(rx, ry, rz);
+        pf32(bin, q[0]); pf32(bin, q[1]); pf32(bin, q[2]); pf32(bin, q[3]);
+    }
+    let off_s = bin.len();
+    for ci in insts {
+        pf32(bin, fmax(yup(ci.bx).len(), rl(1e-9)));
+        pf32(bin, fmax(yup(ci.bz).len(), rl(1e-9)));
+        pf32(bin, fmax(yup(ci.by).len(), rl(1e-9)));
+    }
+    (off_t, off_r, off_s)
 }
