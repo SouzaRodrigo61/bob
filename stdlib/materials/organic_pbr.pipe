@@ -42,3 +42,42 @@ def mat_moss_rock(m, res=256, seed=4, c_rock="#5a5650", c_moss="#2d4c1c", pom=0)
   + "r15=mix(r14,0.95,r9);h=r12;ao=r13;rough=r15;rgb=c2",
   res=res, seed=seed, rough=0.78, bump=0.76, pom=pom
 )
+
+# 3-scale crystalline fractured granite (ZERO Voronoi cliché, ZERO blurry clouds, ZERO golf-ball dimples): sharp warped geological fissures + angular ridged spalling + crisp 2-4mm quartz/biotite grain + matte crevice moss.
+def mat_granite_fractured(m, res=512, seed=14, pom=0.024, bump=0.76) = m | pbr_graph(
+  "r0=fbm(4,3,3);r1=fbm(3,4,3);warp(r0,r1,0.032);r2=ridged(7,3,4);r3=ridged(16,8,4);r4=ridged(34,26,4);warp();"
+  + "r5=remap(r2,0.56,0.96,1.0,0.03);r6=remap(r3,0.64,0.97,1.0,0.22);r7=mul(r5,r6);"
+  + "r8=ridged(74,64,4);r9=fbm(144,144,3);r10=fbm(248,248,2);"
+  + "r11=mix(r4,r8,0.45);r11=mix(r11,r9,0.25);r11=mix(r11,r10,0.20);"
+  + "r12=mix(0.60,1.0,r11);r12=mul(r12,r7);"
+  + "r13=mix(r9,r10,0.62);r13=remap(r13,0.16,0.84,0.0,1.0);"
+  + "r14=fbm(7,5,4);c0=ramp(r13,#141618,#46494c,#88867e);c1=ramp(r14,#292c2f,#65513a,#7a6c5c);"
+  + "c2=mix(c0,c1,0.32);r15=remap(r7,0.05,0.64,0.14,1.0);c3=ramp(r7,#0f1012,#16181a);c2=mix(c3,c2,r15);"
+  + "r14=remap(r7,0.04,0.52,1.0,0.0);r15=fbm(9,9,4);r15=remap(r15,0.40,0.72,0.0,1.0);r14=mul(r14,r15);"
+  + "r15=remap(r15,0.78,0.95,0.0,0.52);r14=max(r14,r15);"
+  + "c3=ramp(r9,#12200a,#233a14,#395220);c2=mix(c2,c3,r14);"
+  + "r15=remap(r12,0.04,0.74,0.18,1.0);r13=remap(r13,0.08,0.92,0.92,0.60);"
+  + "r13=mix(r13,0.96,r14);h=r12;ao=r15;rough=r13;rgb=c2",
+  res=res, seed=seed, rough=0.86, bump=bump, pom=pom
+)
+
+# Fine pebbled reticulate avian keratin skin (sides/back of tarsus & underside of toes) — organic irregular 1.5mm pebbles, zero grid/waffle.
+def mat_avian_reticulate(m, res=512, seed=15, pom=0.013, bump=0.62) = m | pbr_graph(
+  "r0=fbm(8,10,3);r1=fbm(10,8,3);warp(r0,r1,0.024);r2=voronoi(76,92,3,1);r3=voronoi(76,92,1,1);warp();"
+  + "r4=fbm(108,108,3);r5=mix(r2,r4,0.32);r5=remap(r5,0.0,1.0,0.64,0.94);"
+  + "r6=remap(r3,0.0,0.18,0.76,1.0);r7=remap(r2,0.06,0.44,0.74,1.0);"
+  + "r8=mul(r6,r7);r9=fbm(12,18,3);r10=mix(r5,r9,0.38);r10=remap(r10,0.46,0.90,0.0,1.0);"
+  + "c0=ramp(r10,#463015,#7a5828,#9f7b42);r11=remap(r5,0.64,0.94,0.68,0.44);"
+  + "h=r5;ao=r8;rough=r11;rgb=c0",
+  res=res, seed=seed, rough=0.54, bump=bump, pom=pom
+)
+
+# Smooth waxy ochre-amber keratin for thin curved anterior avian scute shells (subtle longitudinal micro-grain + crevice stain).
+def mat_avian_scute(m, res=512, seed=16, pom=0.012, bump=0.58) = m | pbr_graph(
+  "r0=fbm(8,32,4);r1=fbm(28,68,3);r2=fbm(76,110,3);r3=grad(1,1,0);"
+  + "r4=mix(r0,r1,0.42);r4=mix(r4,r2,0.24);r5=remap(r4,0.12,0.90,0.46,0.94);"
+  + "r6=remap(r3,0.0,0.20,0.44,1.0);r7=remap(r3,0.82,1.0,1.0,0.60);r6=mul(r6,r7);"
+  + "r8=remap(r4,0.18,0.86,0.0,1.0);c0=ramp(r8,#4a3215,#805c29,#a88246);"
+  + "r9=remap(r4,0.12,0.90,0.62,0.38);h=r5;ao=r6;rough=r9;rgb=c0",
+  res=res, seed=seed, rough=0.48, bump=bump, pom=pom
+)
