@@ -75,12 +75,12 @@ class BranchV2Tests(unittest.TestCase):
         seated = eval_json(f"t = branch(seed=7, depth=4, h=2.0, r={r}, segs=8, roots=5, flare=0.6, z0=0)")["t"]
         self.assertTrue(raw["watertight"])
         self.assertTrue(seated["watertight"])
-        # Roots dip gently below z=0 (no deep spider legs / stilts)
+        # Roots dip gently below z=0 (-0.18*r..-0.25*r, no deep spider legs / stilts)
         self.assertLess(raw["bbox_min"][2], 0.0)
-        self.assertGreaterEqual(raw["bbox_min"][2], -0.15 * r)
-        # z0=0 grounds cleanly at z=0 with tiny vertical shift (<= 0.15*r)
+        self.assertGreaterEqual(raw["bbox_min"][2], -0.28 * r)
+        # z0=0 grounds cleanly at z=0 with tiny vertical shift (<= 0.28*r)
         self.assertAlmostEqual(seated["bbox_min"][2], 0.0, delta=1e-4)
-        self.assertLess(seated["bbox_max"][2] - raw["bbox_max"][2], 0.15 * r)
+        self.assertLess(seated["bbox_max"][2] - raw["bbox_max"][2], 0.28 * r)
 
     def test_gnarliness_and_force(self):
         straight = eval_json("t = branch(seed=11, depth=3, h=2.0, r=0.14, roots=0, gnarliness=0.0, force=(0,0,0))")["t"]

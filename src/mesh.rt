@@ -1879,8 +1879,8 @@ pub struct BranchTip {
 
 /// Emits one watertight parallel-transport limb directly into `out`, appending matching
 /// continuous arc-length UVs (`More::uv` format `[p0, p1, p2, uv0, uv1, uv2]`) to `uv_soup`.
-/// Trunk (`is_trunk`) gets a cubic buttress flare in its lower 28% seated flat on `z = 0`.
-/// Grounded roots (`is_root`) apply a monotonic floor map into `(-0.12 * base_r, +inf)`.
+/// Trunk (`is_trunk`) gets a cubic buttress flare in its lower 28% seated flat on `trunk_base_z`.
+/// Grounded roots (`is_root`) apply a monotonic descending floor map into `(-0.24 * base_r, +inf)`.
 #[inline(never)]
 fn branch_limb(
     path: &Vec<V3>,
@@ -1888,6 +1888,8 @@ fn branch_limb(
     segs: usize,
     twist_rad: Real,
     is_trunk: bool,
+    trunk_base_z: Real,
+    dome_scale: Real,
     flare: Real,
     rib_k: usize,
     rib_phase: Real,
@@ -1917,7 +1919,7 @@ fn branch_limb(
     let d0 = path.at(1).sub(*path.at(0)).norm_in();
     let mut prev_t = if is_trunk { vf(0.0, 0.0, 1.0) } else { d0 };
     let mut prev_u = if is_trunk { vf(1.0, 0.0, 0.0) } else { perp(d0) };
-    let z_span = rl(0.04) * base_r;
+    let z_span = rl(0.06) * base_r;
 
     let mut ring_v: Vec<Real> = room(n.plus(2));
     let base_vert = out.verts.len().u32();
@@ -1975,9 +1977,9 @@ fn branch_limb(
             let a = theta + ang_tw;
             let mut pt = p.add(u.mul(a.cos() * rad)).add(w.mul(a.sin() * rad));
             if is_trunk && i == 0 {
-                pt.z = rl(0.0);
+                pt.z = trunk_base_z;
             } else if is_root {
-                let z_knee_i = rl(-0.08) * base_r * t_norm;
+                let z_knee_i = rl(-0.02) * base_r - rl(0.16) * base_r * t_norm;
                 if pt.z < z_knee_i {
                     let d = z_knee_i - pt.z;
                     pt.z = z_knee_i - z_span * (d / (d + z_span));
@@ -1989,18 +1991,18 @@ fn branch_limb(
         i = i.up();
     }
 
-    // 2-ring dome cap + single apex vertex (watertight without welding).
+    // 2-ring dome cap + single apex vertex (compact on non-terminal limbs so it hides inside leader).
     let p_end = *path.at(n.minus(1));
     let r_end = *radii.at(n.minus(1));
     let v_end = *ring_v.at(n.minus(1));
     let dome_ang: [Real; 2] = [rl(0.55), rl(1.12)];
-    let z_knee_tip = rl(-0.08) * base_r;
+    let z_knee_tip = rl(-0.18) * base_r;
     let mut di = 0;
     while di < 2 {
         let ang = dome_ang[di];
         let c = ang.cos();
-        let s = ang.sin();
-        ring_v.put(v_end + r_end * ang * inv_circ);
+        let s = ang.sin() * dome_scale;
+        ring_v.put(v_end + r_end * ang * dome_scale * inv_circ);
         let mut j = 0;
         while j < segs {
             let theta = 2.0 * PI * (j.f64()) / (segs.f64()) + twist_rad;
@@ -2017,13 +2019,13 @@ fn branch_limb(
         }
         di = di.up();
     }
-    let mut p_apex = p_end.add(tip_t.mul(r_end));
+    let mut p_apex = p_end.add(tip_t.mul(r_end * dome_scale));
     if is_root && p_apex.z < z_knee_tip {
         let d = z_knee_tip - p_apex.z;
         p_apex.z = z_knee_tip - z_span * (d / (d + z_span));
     }
     let apex_idx = out.add_vert(p_apex);
-    let v_apex = v_end + r_end * (PI * 0.5) * inv_circ;
+    let v_apex = v_end + r_end * (PI * 0.5) * dome_scale * inv_circ;
 
     let n_rings = n.plus(2);
     let inv_segs = rl(1.0) / rl(segs.f64());
@@ -2142,8 +2144,8 @@ fn sample_limb(path: &Vec<V3>, radii: &Vec<Real>, t_param: Real, v_start: Real, 
 }
 
 /// Procedural tree and root generator (v2): iterative BFS queue of limbs with parallel-transport
-/// rings, trunk buttress flare seated at `z = 0`, grounded surface roots, gnarliness/r + force
-/// curvature, continuous arc-length bark UVs, and `BranchTip` collection for Etapa 3 foliage.
+/// rings, trunk buttress flare, core-embedded downward-curving roots, organic S-curve trunk,
+/// golden-angle 360-degree phyllotaxis, continuous arc-length bark UVs, and `BranchTip` hook.
 #[inline(never)]
 pub fn make_branch_with_tips(
     seed: Real,
@@ -2162,16 +2164,19 @@ pub fn make_branch_with_tips(
 ) -> (BoxMesh, Vec<BranchTip>) {
     let mut out = Mesh::new();
     let max_limbs = 512usize.min(120000usize.over(segs.times(20)));
-    // Queue items: (p0, dir, len, r0, lvl, id, is_root, v_start)
-    let mut q: Vec<(V3, V3, Real, Real, usize, u64, bool, Real)> = room(max_limbs.min(64));
+    // Queue items: (p0, dir, len, r0, lvl, id, is_root, is_primary_root, v_start, phyllo_az)
+    let mut q: Vec<(V3, V3, Real, Real, usize, u64, bool, bool, Real, Real)> = room(max_limbs.min(64));
     let mut tips: Vec<BranchTip> = Vec::new();
     let mut uv_soup: Vec<V3> = Vec::new();
     let mut next_id: u64 = 1;
     let inv_circ = rl(1.0) / fmax(2.0 * PI * r, rl(1e-9));
+    let golden = rl(2.399963229728653);
     let rib_k = roots.max(5);
+    let trunk_base_z = if roots > 0 { rl(-0.20) * r } else { rl(0.0) };
+    let trunk_az0 = branch_rand(8, seed) * 2.0 * PI;
     let mut rib_phase = rl(0.0);
 
-    q.put((V3::zero(), vf(0.0, 0.0, 1.0), h, r, 0, 0, false, rl(0.0)));
+    q.put((v3(rl(0.0), rl(0.0), trunk_base_z), vf(0.0, 0.0, 1.0), h, r, 0, 0, false, false, rl(0.0), trunk_az0));
     if roots > 0 {
         let rlvl = if depth > 1 { depth.minus(1) } else { depth };
         let mut i = 0;
@@ -2179,16 +2184,19 @@ pub fn make_branch_with_tips(
             let rid = next_id;
             next_id = next_id.wrapping_add(1);
             let rb = rid.wrapping_mul(17);
-            let jit = (branch_rand(rb.wrapping_add(1), seed) - 0.5) * (rl(0.45) / rl(roots.f64()));
+            // Keep roots closely aligned with trunk buttress ribs (small deterministic jitter).
+            let jit = (branch_rand(rb.wrapping_add(1), seed) - 0.5) * (rl(0.18) / rl(roots.f64()));
             let az = 2.0 * PI * (i.f64()) / (roots.f64()) + jit;
             if i == 0 {
                 rib_phase = az;
             }
-            let rdir = v3(az.cos(), az.sin(), rl(-0.18)).norm_in();
-            let rp0 = v3(az.cos() * r * 0.22, az.sin() * r * 0.22, r * 0.35);
-            let rlen = fmax(r * (3.2 + 1.6 * branch_rand(rb.wrapping_add(3), seed)), h * (0.20 + 0.10 * branch_rand(rb.wrapping_add(2), seed)));
-            let rr0 = r * (0.55 + 0.17 * branch_rand(rb.wrapping_add(4), seed));
-            q.put((rp0, rdir, rlen, rr0, rlvl, rid, true, rl(0.0)));
+            let rdir = v3(az.cos(), az.sin(), rl(-0.22)).norm_in();
+            // Start dead-center inside the trunk core (r_offset = 0) at low collar height so roots
+            // emerge low and smoothly through the concave buttress flare with zero start-ring seam.
+            let rp0 = v3(rl(0.0), rl(0.0), r * 0.26);
+            let rlen = fmax(r * (3.1 + 1.1 * branch_rand(rb.wrapping_add(3), seed)), h * (0.20 + 0.08 * branch_rand(rb.wrapping_add(2), seed)));
+            let rr0 = r * (0.48 + 0.14 * branch_rand(rb.wrapping_add(4), seed));
+            q.put((rp0, rdir, rlen, rr0, rlvl, rid, true, true, rl(0.0), az));
             i = i.up();
         }
     }
@@ -2197,68 +2205,91 @@ pub fn make_branch_with_tips(
     let mut radii: Vec<Real> = room(8);
     let r_min = r * 0.04;
     let trunk_s: [Real; 8] = [rl(0.0), rl(0.06), rl(0.14), rl(0.25), rl(0.42), rl(0.60), rl(0.80), rl(1.0)];
-    let root_s: [Real; 6] = [rl(0.0), rl(0.18), rl(0.38), rl(0.60), rl(0.82), rl(1.0)];
-    let root_z: [Real; 6] = [rl(0.35), rl(0.26), rl(0.12), rl(0.02), rl(-0.06), rl(-0.12)];
+    let root_s: [Real; 6] = [rl(0.0), rl(0.16), rl(0.35), rl(0.57), rl(0.79), rl(1.0)];
+    let root_z: [Real; 6] = [rl(0.26), rl(0.19), rl(0.11), rl(0.02), rl(-0.10), rl(-0.22)];
+    let root_rw: [Real; 6] = [rl(1.0), rl(0.86), rl(0.70), rl(0.52), rl(0.36), rl(0.24)];
 
     let mut head = 0;
     while head < q.len() {
         calm();
-        let (p0, dir_in, len, r0, lvl, id, is_root, v_start) = *q.at(head);
+        let (p0, dir_in, len, r0, lvl, id, is_root, is_primary_root, v_start, phyllo_az) = *q.at(head);
         head = head.up();
         let is_trunk = id == 0;
         let dir = dir_in.norm_in();
         let is_terminal = lvl >= depth || is_root;
-        let r_end = if is_terminal {
-            fmax(r0 * 0.18, r_min * 0.5)
+        let r_end = if is_root {
+            fmax(r0 * 0.26, r_min * 0.85)
+        } else if is_terminal {
+            fmax(r0 * 0.30, r_min * 0.85)
         } else {
             fmax(r0 * taper, r_min)
         };
         let n_pts = if is_trunk { 8usize } else if lvl == 1 && !is_root { 7usize } else { 6usize };
+        let limb_segs = if is_trunk {
+            segs.max(16).min(24)
+        } else if is_primary_root {
+            segs.max(12).min(24)
+        } else if is_root {
+            segs.max(8).min(24)
+        } else if lvl == 1 {
+            segs.max(10).min(24)
+        } else {
+            segs
+        };
         let base = id.wrapping_mul(17);
 
         path.clear();
         radii.clear();
 
         if is_root {
-            // Grounded muscular surface root arching outward from collar (z=0.35*r) into z=-0.12*r.
+            // Core-embedded organic surface root arching smoothly downward below ground (-0.22*r).
             let h_len = (dir.x * dir.x + dir.y * dir.y).sqrt();
             let rad_xy = if h_len > rl(1e-6) { v3(dir.x / h_len, dir.y / h_len, rl(0.0)) } else { vf(1.0, 0.0, 0.0) };
             let lat_xy = v3(-rad_xy.y, rad_xy.x, rl(0.0));
-            let wiggle = (branch_rand(base.wrapping_add(5), seed) - 0.5) * 2.0 * (rl(0.08) + gnarliness * 0.18);
-            let wiggle2 = (branch_rand(base.wrapping_add(6), seed) - 0.5) * 2.0 * (rl(0.04) + gnarliness * 0.10);
+            let wiggle = (branch_rand(base.wrapping_add(5), seed) - 0.5) * 2.0 * (if is_primary_root { rl(0.10) + gnarliness * 0.18 } else { rl(0.05) + gnarliness * 0.08 });
+            let wiggle2 = if is_primary_root { (branch_rand(base.wrapping_add(6), seed) - 0.5) * 2.0 * (rl(0.04) + gnarliness * 0.08) } else { rl(0.0) };
             let z_start = p0.z;
-            let is_primary_root = z_start >= r * 0.20;
+            let z_tip = rl(-0.20) * r - rl(0.04) * r * branch_rand(base.wrapping_add(7), seed);
+            let sub_embed = if is_primary_root { rl(0.0) } else { r0 * 0.25 };
             let mut k = 0;
             while k < 6 {
                 let s = root_s[k];
                 let z = if is_primary_root {
-                    r * root_z[k]
+                    if k == 5 { z_tip } else { r * root_z[k] }
                 } else {
-                    z_start + (rl(-0.12) * r - z_start) * s
+                    // Graceful downward arch for sub-roots (convex arch then smooth dive into earth).
+                    let arch = (s * PI).sin() * rl(0.04) * r;
+                    z_start + (z_tip - z_start) * s.powf(rl(1.15)) + arch
                 };
                 let lat = len * ((s * PI).sin() * wiggle + (s * 2.0 * PI).sin() * wiggle2);
+                let along = if k == 0 && !is_primary_root { -sub_embed } else { len * s };
                 let pt = v3(p0.x, p0.y, rl(0.0))
-                    .add(rad_xy.mul(len * s))
+                    .add(rad_xy.mul(along))
                     .add(lat_xy.mul(lat))
                     .add(v3(rl(0.0), rl(0.0), z));
                 path.put(pt);
-                let rk = r0 + (r_end - r0) * s.powf(rl(0.85));
-                radii.put(fmax(rk, r_min * 0.5));
+                let rk = if is_primary_root {
+                    fmax(r0 * root_rw[k], r_end)
+                } else {
+                    r0 + (r_end - r0) * s.powf(rl(0.82))
+                };
+                radii.put(fmax(rk, r_min * 0.75));
                 k = k.up();
             }
         } else {
-            // Organic stepwise marching limb with gnarliness / max(rk/r, 0.18) + force.
-            let embed = if is_trunk { rl(0.0) } else { r0 * 0.45 };
+            // Organic stepwise marching limb with smooth S-curve trunk and gnarliness/r + force.
+            let embed = if is_trunk { rl(0.0) } else { r0 * 0.52 };
             let mut cur_p = p0;
             let mut cur_d = dir;
             let u0 = if is_trunk { vf(1.0, 0.0, 0.0) } else { perp(dir) };
             let v0 = dir.cross(u0).norm_in();
             let bend_ang = branch_rand(base.wrapping_add(5), seed) * 2.0 * PI;
             let bend_dir = u0.mul(bend_ang.cos()).add(v0.mul(bend_ang.sin()));
+            let sway_dir = u0.mul(-bend_ang.sin()).add(v0.mul(bend_ang.cos()));
             let bend_bias = rl(0.45) + rl(0.55) * branch_rand(base.wrapping_add(6), seed);
             let force_w = if is_trunk { rl(0.32) } else { rl(0.65) };
 
-            path.put(if is_trunk { V3::zero() } else { p0.sub(dir.mul(embed)) });
+            path.put(if is_trunk { p0 } else { p0.sub(dir.mul(embed)) });
             radii.put(r0);
 
             let mut cur_u = u0;
@@ -2268,17 +2299,28 @@ pub fn make_branch_with_tips(
                 let s = if is_trunk { trunk_s[k] } else { rl(k.f64()) / rl((n_pts.minus(1)).f64()) };
                 let ds = s - prev_s;
                 prev_s = s;
-                let rk = fmax(r0 + (r_end - r0) * s, r_min * 0.5);
-                let gnarl_gain = gnarliness / fmax(rk / fmax(r, rl(1e-9)), rl(0.18));
+                let taper_s = if is_terminal { s.powf(rl(0.82)) } else { s };
+                let rk = fmax(r0 + (r_end - r0) * taper_s, r_min * 0.75);
+                let gnarl_gain = gnarliness / fmax(rk / fmax(r, rl(1e-9)), rl(0.20));
                 let cur_w = cur_d.cross(cur_u).norm_in();
                 let rx = (branch_rand(base.wrapping_add(10u64.wrapping_add((k.times(2)) as u64)), seed) - 0.5) * 2.0;
                 let ry = (branch_rand(base.wrapping_add(11u64.wrapping_add((k.times(2)) as u64)), seed) - 0.5) * 2.0;
-                let mut delta = bend_dir.mul(ds * 0.22 * bend_bias * gnarl_gain)
-                    .add(cur_u.mul(rx * ds * 0.34 * gnarl_gain))
-                    .add(cur_w.mul(ry * ds * 0.34 * gnarl_gain));
+                let mut delta = if is_trunk {
+                    // Subtle organic S-curve + natural lean along the main trunk (zero when gnarliness=0).
+                    let s_bend = (s * PI * 1.45).sin() * rl(0.42) * bend_bias * gnarliness;
+                    let s_sway = (s * PI * 2.1).sin() * rl(0.20) * gnarliness;
+                    bend_dir.mul(ds * s_bend)
+                        .add(sway_dir.mul(ds * s_sway))
+                        .add(cur_u.mul(rx * ds * 0.24 * gnarl_gain))
+                        .add(cur_w.mul(ry * ds * 0.24 * gnarl_gain))
+                } else {
+                    bend_dir.mul(ds * 0.24 * bend_bias * gnarl_gain)
+                        .add(cur_u.mul(rx * ds * 0.34 * gnarl_gain))
+                        .add(cur_w.mul(ry * ds * 0.34 * gnarl_gain))
+                };
                 let dlen = delta.len();
-                if dlen > rl(0.58) {
-                    delta = delta.mul(rl(0.58) / dlen);
+                if dlen > rl(0.55) {
+                    delta = delta.mul(rl(0.55) / dlen);
                 }
                 let f_step = force.mul(ds * force_w);
                 let next_d = cur_d.add(delta).add(f_step);
@@ -2287,25 +2329,28 @@ pub fn make_branch_with_tips(
                 cur_u = cur_u.sub(next_d.mul(cur_u.dot(next_d)));
                 cur_u = if cur_u.len2() > rl(1e-12) { cur_u.norm_in() } else { perp(next_d) };
                 cur_d = next_d;
-                // Trunk base stays anchored on z=0; first trunk step rises cleanly before bending.
                 let step_d = if is_trunk && k == 1 {
-                    v3(cur_d.x * 0.35, cur_d.y * 0.35, fmax(cur_d.z, rl(0.85))).norm_in()
+                    v3(cur_d.x * 0.35, cur_d.y * 0.35, fmax(cur_d.z, rl(0.88))).norm_in()
                 } else {
                     cur_d
                 };
-                cur_p = cur_p.add(step_d.mul(len * ds));
+                let step_len = if is_trunk { (h - trunk_base_z) * ds } else { len * ds };
+                cur_p = cur_p.add(step_d.mul(step_len));
                 path.put(cur_p);
                 radii.put(rk);
                 k = k.up();
             }
         }
 
+        let dome_scale = if is_terminal { rl(1.0) } else { rl(0.28) };
         branch_limb(
             &path,
             &radii,
-            segs,
+            limb_segs,
             twist * PI,
             is_trunk,
+            trunk_base_z,
+            dome_scale,
             flare,
             rib_k,
             rib_phase,
@@ -2330,28 +2375,36 @@ pub fn make_branch_with_tips(
         }
 
         if lvl < depth {
-            let az0 = branch_rand(base.wrapping_add(8), seed) * 2.0 * PI;
             let mut i = 0;
             while i < forks && q.len() < max_limbs {
                 let cid = next_id;
                 next_id = next_id.wrapping_add(1);
                 let cb = cid.wrapping_mul(17);
+                let is_leader = !is_root && i.up() == forks;
                 let t_attach = if is_root {
                     let frac = if forks > 1 { rl(i.f64()) / rl((forks.minus(1)).f64()) } else { rl(0.5) };
-                    clamp(rl(0.36) + frac * 0.30 + (branch_rand(cb.wrapping_add(4), seed) - 0.5) * 0.08, rl(0.32), rl(0.70))
-                } else if forks == 1 {
-                    rl(0.96) + rl(0.04) * branch_rand(cb.wrapping_add(4), seed)
-                } else if i.up() == forks {
-                    rl(0.93) + rl(0.07) * branch_rand(cb.wrapping_add(4), seed)
+                    clamp(rl(0.46) + frac * 0.24 + (branch_rand(cb.wrapping_add(4), seed) - 0.5) * 0.06, rl(0.42), rl(0.72))
+                } else if is_leader {
+                    rl(1.0)
                 } else {
                     let frac = rl(i.f64()) / rl((forks.minus(1)).f64());
-                    let base_t = rl(0.48) + frac * 0.38;
-                    clamp(base_t + (branch_rand(cb.wrapping_add(4), seed) - 0.5) * 0.10, rl(0.45), rl(0.95))
+                    let base_t = rl(0.50) + frac * 0.34;
+                    clamp(base_t + (branch_rand(cb.wrapping_add(4), seed) - 0.5) * 0.08, rl(0.45), rl(0.90))
                 };
                 let (ap, adir, arad, av) = sample_limb(&path, &radii, t_attach, v_start, inv_circ);
-                let az = az0 + rl(i.f64()) * 2.39996 + (branch_rand(cb.wrapping_add(1), seed) - 0.5) * 0.45;
-                let tilt_scale = if i.up() == forks && forks > 1 { rl(0.62) } else { rl(1.0) };
-                let tilt = clamp(spread * tilt_scale + (branch_rand(cb.wrapping_add(2), seed) - 0.5) * 0.25, rl(0.0), rl(1.5));
+                // Golden-angle phyllotaxis (~137.5 deg + small jitter) propagated down the hierarchy.
+                let az = phyllo_az + rl((i.up()).f64()) * golden + (branch_rand(cb.wrapping_add(1), seed) - 0.5) * 0.22;
+                let tilt = if is_leader {
+                    // Gentle continuation of leader out of parent tip (no blunt dome overhang).
+                    clamp(spread * 0.30 + (branch_rand(cb.wrapping_add(2), seed) - 0.5) * 0.14, rl(0.0), rl(0.48))
+                } else if is_trunk {
+                    // Enforce clear minimum divergence angle on primary boughs so none hugs the trunk.
+                    let min_t = fmin(rl(0.52), spread * 1.25);
+                    clamp(fmax(spread * 1.02, min_t) + (branch_rand(cb.wrapping_add(2), seed) - 0.5) * 0.18, min_t, rl(1.38))
+                } else {
+                    let min_t = fmin(rl(0.36), spread * 1.15);
+                    clamp(spread * 0.96 + (branch_rand(cb.wrapping_add(2), seed) - 0.5) * 0.20, min_t, rl(1.42))
+                };
                 let local = v3(tilt.sin() * az.cos(), tilt.sin() * az.sin(), tilt.cos());
                 let mut cdir = if adir.z <= rl(-0.9999) {
                     v3(local.x, -local.y, -local.z)
@@ -2359,20 +2412,27 @@ pub fn make_branch_with_tips(
                     turn(local, vf(0.0, 0.0, 1.0), adir)
                 }.norm_in();
                 if is_root {
-                    // Surface sub-roots spread horizontally across soil.
-                    let s_ang = (branch_rand(cb.wrapping_add(5), seed) - 0.5) * 1.1;
+                    // Organic diverging lateral sub-roots curving outward and downward into earth.
+                    let side = if i % 2 == 0 { rl(1.0) } else { rl(-1.0) };
+                    let s_ang = side * (rl(0.38) + rl(0.38) * branch_rand(cb.wrapping_add(5), seed));
                     let hx = adir.x * s_ang.cos() - adir.y * s_ang.sin();
                     let hy = adir.x * s_ang.sin() + adir.y * s_ang.cos();
-                    cdir = v3(hx, hy, rl(-0.15)).norm_in();
+                    cdir = v3(hx, hy, rl(-0.22)).norm_in();
                 }
                 let clen = if is_root {
-                    len * clamp(taper * 0.72 + (branch_rand(cb.wrapping_add(3), seed) - 0.5) * 0.12, rl(0.35), rl(0.65))
+                    len * clamp(taper * 0.62 + (branch_rand(cb.wrapping_add(3), seed) - 0.5) * 0.10, rl(0.32), rl(0.55))
+                } else if is_leader {
+                    len * clamp(taper * 1.02 + (branch_rand(cb.wrapping_add(3), seed) - 0.5) * 0.12, rl(0.50), rl(0.92))
                 } else {
-                    len * clamp(taper + (branch_rand(cb.wrapping_add(3), seed) - 0.5) * 0.16, rl(0.45), rl(0.92))
+                    len * clamp(taper + (branch_rand(cb.wrapping_add(3), seed) - 0.5) * 0.14, rl(0.48), rl(0.92))
                 };
-                let rad_fit = if !is_root && i.up() == forks && forks > 1 { rl(0.96) } else { rl(0.84) };
-                let c_r0 = fmax(fmin(arad * rad_fit, r0 * taper * (rl(0.85) + rl(0.15) * t_attach)), r_min);
-                q.put((ap, cdir, clen, c_r0, lvl.up(), cid, is_root, av));
+                let c_r0 = if is_leader {
+                    fmax(r_end, r_min)
+                } else {
+                    fmax(fmin(arad * 0.80, r0 * taper * (rl(0.84) + rl(0.14) * t_attach)), r_min)
+                };
+                let child_az = if is_leader { az } else { az + golden };
+                q.put((ap, cdir, clen, c_r0, lvl.up(), cid, is_root, false, av, child_az));
                 i = i.up();
             }
         }
