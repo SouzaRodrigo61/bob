@@ -6,7 +6,7 @@ use crate::at::{At, AtMut};
 use crate::conv::{Strict, ToF64};
 use crate::lang::hex;
 use crate::math::*;
-use crate::mesh::Img;
+use crate::mesh::{Img, Mesh};
 use crate::num::parse_f64;
 use crate::texgen::{fbm2, hash2u, init_img, pack_srgb, smoothstep, to_u8, voronoi2, wrap_i};
 use crate::texgen_foliage::{bake_normals, fbm_xy, shrink_alpha_coverage};
@@ -332,9 +332,66 @@ fn eval_barb(u: Real, v: Real, freq: Real, slope: Real, rachis: Real, mode: usiz
     clamp(vane_h * (rl(1.0) - shaft_a) + (rl(0.74) + rl(0.26) * sc) * shaft_a, rl(0.0), rl(1.0))
 }
 
-/// Compiles and bakes `[albedo, roughness, normal]` PBR maps from a compositional register script.
+#[inline(always)]
+fn sample_h(heights: &Vec<f32>, res: usize, u: Real, v: Real, wrap: bool) -> Real {
+    let rf = rl(res.f64());
+    let (uu, vv) = if wrap { (u - u.floor(), v - v.floor()) } else { (clamp(u, rl(0.0), rl(1.0)), clamp(v, rl(0.0), rl(1.0))) };
+    let (fx, fy) = (uu * rf - 0.5, (rl(1.0) - vv) * rf - 0.5);
+    let (ix, iy) = (fx.floor().to_i64_in(), fy.floor().to_i64_in());
+    let (tx, ty) = (fx - rl(ix as f64), fy - rl(iy as f64));
+    let (x0, x1, y0, y1) = if wrap {
+        (wrap_i(ix, res) as usize, wrap_i(ix.wrapping_add(1), res) as usize, wrap_i(iy, res) as usize, wrap_i(iy.wrapping_add(1), res) as usize)
+    } else {
+        let hi = res.minus(1) as i64;
+        (ix.max(0).min(hi) as usize, ix.wrapping_add(1).max(0).min(hi) as usize, iy.max(0).min(hi) as usize, iy.wrapping_add(1).max(0).min(hi) as usize)
+    };
+    let at = |x: usize, y: usize| rl(f64::from(*heights.at(y.times(res).plus(x))));
+    let (h00, h10, h01, h11) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+    let top = h00 + (h10 - h00) * tx;
+    top + (h01 + (h11 - h01) * tx - top) * ty
+}
+
 #[inline(never)]
-pub fn bake(recipe: &str, res: usize, seed: u32, rough_def: Real, bump: Real, alpha_cutoff: Real) -> Result<[Img; 3], Fail> {
+fn displace_mesh(m: &mut Mesh, heights: &Vec<f32>, res: usize, disp: Real, wrap: bool) {
+    let nv = m.verts.len();
+    if nv == 0 || m.faces.is_empty() || m.mat.uv().is_empty() || disp == rl(0.0) { return; }
+    let mut normals = filled(nv, V3::zero());
+    for f in &m.faces {
+        let d = m.face_normal(f);
+        for v in f { *normals.at_mut(*v as usize) = normals.at(*v as usize).add_far(&d); }
+    }
+    m.hold();
+    let (mut h_sum, mut h_cnt) = (filled(nv, rl(0.0)), filled32(nv, 0));
+    let uv = m.mat.uv();
+    let mut i = 0usize;
+    while i.plus(5) < uv.len() {
+        calm();
+        for k in 0..3 {
+            let (vi, tc) = (uv.at(i.plus(k)).x.to_usize(), *uv.at(i.plus(3).plus(k)));
+            if vi < nv && tc.z > rl(0.0) {
+                *h_sum.at_mut(vi) = *h_sum.at(vi) + sample_h(heights, res, tc.x, tc.y, wrap);
+                *h_cnt.at_mut(vi) = h_cnt.at(vi).wrapping_add(1);
+            }
+        }
+        i = i.plus(6);
+    }
+    for vi in 0..nv {
+        let cnt = *h_cnt.at(vi);
+        if cnt == 0 { continue; }
+        let h = *h_sum.at(vi) / rl(cnt.f64());
+        let off = if wrap { disp * (h - 0.5) } else { disp * h };
+        let np = m.verts.at(vi).add_far(&normals.at(vi).norm().mul_far(off));
+        if np.x.is_finite() && np.y.is_finite() && np.z.is_finite() { *m.verts.at_mut(vi) = np; }
+    }
+    free!(normals, h_sum, h_cnt);
+    m.drape(None);
+    if m.smooth == rl(0.0) { m.smooth = rl(55.0); }
+}
+
+/// Compiles and bakes `[albedo, roughness, normal]` PBR maps from a compositional register script,
+/// optionally displacing `m` vertices along smooth normals by `disp` from the baked heightfield.
+#[inline(never)]
+pub fn bake(m: &mut Mesh, recipe: &str, res: usize, seed: u32, rough_def: Real, bump: Real, alpha_cutoff: Real, disp: Real) -> Result<[Img; 3], Fail> {
     let (mut ops, sinks) = compile(recipe, seed)?;
     let (mut alb, mut rgh) = (init_img(res, true, String::new()), init_img(res, false, String::new()));
     let has_a = sinks.alpha < 16;
@@ -416,7 +473,9 @@ pub fn bake(recipe: &str, res: usize, seed: u32, rough_def: Real, bump: Real, al
             rgh.raw.push(rv | (rv << 8) | (rv << 16));
         }
     }
-    let nrm = bake_normals(&heights, res, bump * (rl(res.f64()) / 128.0), alpha_cutoff <= rl(0.0));
+    let wrap = alpha_cutoff <= rl(0.0);
+    if disp != rl(0.0) { displace_mesh(m, &heights, res, disp, wrap); }
+    let nrm = bake_normals(&heights, res, bump * (rl(res.f64()) / 128.0), wrap);
     free!(heights, ops);
     if has_a { shrink_alpha_coverage(&mut alb, alpha_cutoff); } else { shrink(&mut alb); }
     shrink(&mut rgh);

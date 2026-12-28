@@ -134,7 +134,7 @@ class TexgraphTests(unittest.TestCase):
                     payload = zf.read(info)
                     self.assertEqual(raw.index(payload) % 64, 0, f"{info.filename} not 64B aligned")
                     if info.filename.endswith(".png"):
-                        self.assertEqual(png_ihdr(payload)[:2], (256, 256))
+                        self.assertEqual(png_ihdr(payload)[:2], (512, 512))
                 usda = zf.read(infos[0]).decode("utf-8")
             self.assertTrue(usda.startswith("#usda 1.0\n"))
             self.assertIn("UsdPrimvarReader_float2", usda)
@@ -257,6 +257,8 @@ class TexgraphTests(unittest.TestCase):
             'p = box(1) | pbr_graph("r0=fbm(4,4,2);h=r0", alpha_cutoff=-0.1)',
             'p = box(1) | pbr_graph("r0=fbm(4,4,2);h=r0", alpha_cutoff=1.5)',
             'p = box(1) | pbr_graph("r0=fbm(4,4,2);h=r0", bump=-0.2)',
+            'p = box(1) | pbr_graph("r0=fbm(4,4,2);h=r0", disp=0.6)',
+            'p = box(1) | pbr_graph("r0=fbm(4,4,2);h=r0", disp=-0.6)',
         ]
         for s in bad_scripts:
             r = self.run_bob("eval", "-", script=s + "\n")
@@ -277,6 +279,73 @@ class TexgraphTests(unittest.TestCase):
             times.append(json.loads(r.stdout)["eval_ms"])
         bake_ms = max(0.0, min(times) - t_base)
         self.assertLess(bake_ms, 50.0, f"256x256 pbr_graph bake took {bake_ms:.1f} ms (>= 50 ms)")
+
+    def test_disp_heightfield_geometry_and_watertight(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            def eval_disp(disp_val: float, tag: str):
+                sc = (
+                    f'p = box(1, 1, 1) | subdivide(levels=3, smooth=false) | unwrap() '
+                    f'| pbr_graph("r0=ridged(6,6,3);c0=ramp(r0,#333333,#cccccc);h=r0;rgb=c0", res=64, seed=5, disp={disp_val})\n'
+                )
+                glb = tmp / f"d_{tag}.glb"
+                r = self.run_bob("eval", "--json", "--out", str(glb), "-", script=sc)
+                self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
+                rep = json.loads(r.stdout)
+                self.assertTrue(rep["parts"]["p"]["watertight"], f"disp={disp_val} broke watertightness")
+                self.assertEqual(check_glb(str(glb))[0], [])
+                doc, bin_ = parse_glb(glb.read_bytes())
+                prim = doc["meshes"][0]["primitives"][0]
+                acc = doc["accessors"][prim["attributes"]["POSITION"]]
+                bv = doc["bufferViews"][acc["bufferView"]]
+                pts = [struct.unpack_from("<3f", bin_, bv.get("byteOffset", 0) + i * 12) for i in range(acc["count"])]
+                return rep["parts"]["p"], pts
+
+            p0, pts0 = eval_disp(0.0, "zero")
+            p1, pts1 = eval_disp(0.08, "pos")
+            ext0 = [max(abs(a[0]), abs(a[1]), abs(a[2])) for a in pts0]
+            ext1 = [max(abs(a[0]), abs(a[1]), abs(a[2])) for a in pts1]
+            self.assertAlmostEqual(max(ext0), 0.5, places=4)
+            self.assertAlmostEqual(min(ext0), 0.5, places=4)
+            self.assertGreater(max(ext1), 0.515, "disp > 0 did not push high-h vertices outward")
+            self.assertLess(min(ext1), 0.485, "disp > 0 did not pull low-h vertices inward")
+            self.assertLess(max(ext1), 0.56, "disp exceeded expected half-amplitude bound")
+            # Confirm displaced closed sphere stays watertight with organic stdlib macro.
+            sc_orb = (
+                'include("stdlib/materials/organic_pbr.pipe")\n'
+                'p = sphere(0.5, segs=28, rings=18) | unwrap() | mat_comb_skin(res=64, seed=3, disp=0.03)\n'
+            )
+            ro = self.run_bob("eval", "--json", "-", script=sc_orb)
+            self.assertEqual(ro.returncode, 0, ro.stderr or ro.stdout)
+            self.assertTrue(json.loads(ro.stdout)["parts"]["p"]["watertight"])
+
+    def test_bump_normal_map_pixel_delta(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            imgs = {}
+            for tag, bump in (("flat", 0.0), ("bumped", 1.0)):
+                sc = (
+                    f'p = sphere(0.75, segs=32, rings=20) | unwrap() '
+                    f'| pbr_graph("r0=ridged(12,12,4);c0=ramp(r0,#888888,#8a8a8a);h=r0;rgb=c0", res=128, seed=7, rough=0.45, bump={bump})\n'
+                    'world(color=(0.05, 0.05, 0.05))\n'
+                    'light("area", at=(-3.0, -1.0, 1.5), look=(0, 0, 0), size=0.6, power=260)\n'
+                    'camera((0, -2.5, 0.15), (0, 0, 0), fov=36)\n'
+                    'render(size=(96, 96), spp=8, ground=false, denoise=false, bloom=0)\n'
+                )
+                out = tmp / f"{tag}.png"
+                r = self.run_bob("eval", "--render", str(out), "-", script=sc)
+                self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
+                imgs[tag] = read_png_rgba(out.read_bytes())[2]
+            a, b = imgs["flat"], imgs["bumped"]
+            # Compare RGB difference over center sphere crop (x=28..68, y=28..68).
+            diffs = [
+                abs(a[(y * 96 + x) * 4 + c] - b[(y * 96 + x) * 4 + c])
+                for y in range(28, 68)
+                for x in range(28, 68)
+                for c in range(3)
+            ]
+            mean_diff = sum(diffs) / len(diffs)
+            self.assertGreater(mean_diff, 4.0, f"bump=0 vs bump=1 normal-map delta too small ({mean_diff:.2f})")
 
 
 if __name__ == "__main__":

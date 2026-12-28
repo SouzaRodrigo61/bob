@@ -4576,6 +4576,7 @@ impl Interp {
                 let bump = a.num(5, w!("bump"), rl(0.45));
                 let alpha_cutoff = a.num(6, w!("alpha_cutoff"), rl(0.0));
                 let double_sided = a.boolean(7, w!("double_sided"), false);
+                let disp = a.num(8, w!("disp"), rl(0.0));
                 if !res_f.is_finite()
                     || res_f != res_f.floor()
                     || res_f < rl(16.0)
@@ -4589,8 +4590,11 @@ impl Interp {
                     || !alpha_cutoff.is_finite()
                     || alpha_cutoff < rl(0.0)
                     || alpha_cutoff > rl(1.0)
+                    || !disp.is_finite()
+                    || disp < rl(-0.5)
+                    || disp > rl(0.5)
                 {
-                    return Err(m!("pbr_graph: res 16..=1024, rough/alpha_cutoff 0..=1, bump >= 0 and finite args").fail());
+                    return Err(m!("pbr_graph: res 16..=1024, rough/alpha_cutoff 0..=1, bump >= 0, disp -0.5..=0.5").fail());
                 }
                 if self.scene.tex.len().plus(3) > 255 {
                     return Err(m!("pbr_graph: at most 255 textures per scene").fail());
@@ -4608,7 +4612,7 @@ impl Interp {
                 }
                 let sbits = (seed_f + 0.0).get().to_bits();
                 let seed = hash32((sbits as u32) ^ ((sbits >> 32) as u32));
-                let [alb, rgh, nrm] = crate::texgraph::bake(recipe, res_f.to_usize(), seed, rough, bump, alpha_cutoff)?;
+                let [alb, rgh, nrm] = crate::texgraph::bake(&mut m, recipe, res_f.to_usize(), seed, rough, bump, alpha_cutoff, disp)?;
                 while self.scene.images.len() < self.scene.tex.len() {
                     self.scene.images.put(Img::new(String::new()));
                 }
