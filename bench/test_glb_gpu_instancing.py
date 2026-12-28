@@ -132,7 +132,7 @@ c = box(1, 1, 1, at=(4, 0, 0)) | unwrap(55) | pbr_graph(_g, res=64, seed=99)
         self.assertEqual(info["n_imgs"], 6)
 
     def test_chicken_adult_and_chick_compact_glb_size(self):
-        for age, max_bytes, min_inst in ((1.0, 7_500_000, 2400), (0.0, 5_000_000, 1900)):
+        for age, max_bytes, min_inst in ((1.0, 1_000_000, 2400), (0.0, 800_000, 1900)):
             script = (
                 'include("stdlib/fauna_aaa.pipe")\n'
                 f"_b = avian_base(age={age}, seed=11)\n"

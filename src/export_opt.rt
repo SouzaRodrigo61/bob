@@ -262,9 +262,12 @@ fn pick_mip(im: &Img, max_res: usize) -> (usize, usize, usize) {
 }
 
 /// Encodes `Img` as lossless adaptive PNG (k=0 albedo, k=1 MR RGB, k=2 grayscale ct=0, k=4 normal).
+/// Under `--compact` (`max_res > 0`), secondary RGB MR/normal maps (`k == 1 || k == 4`) cap at 128px
+/// while keeping albedo/alpha (`k == 0`) and grayscale ct=0 (`k == 2`) crisp at `max_res` (256px).
 #[inline(never)]
 pub fn picture_opt(im: &Img, k: u32, max_res: usize, bin: &mut Vec<u8>) {
-    let ((off, w, h), ch) = (pick_mip(im, max_res), if k == 2 { 1 } else if k == 0 && im.has_alpha { 4 } else { 3 });
+    let cap = if max_res > 0 && (k == 1 || k == 4) { max_res.min(128) } else { max_res };
+    let ((off, w, h), ch) = (pick_mip(im, cap), if k == 2 { 1 } else if k == 0 && im.has_alpha { 4 } else { 3 });
     let mut px: Vec<u8> = room(w.times(h).times(ch));
     for i in 0..w.times(h) {
         let c = im.at(off.plus(i));
