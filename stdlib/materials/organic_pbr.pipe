@@ -94,27 +94,27 @@ def mat_crevice_moss(m, res=512, seed=18, pom=0.036, bump=0.95) = m | pbr_graph(
   res=res, seed=seed, rough=0.97, bump=bump, pom=pom
 )
 
-# Fine pebbled reticulate avian keratin skin (sides/back of tarsus, ankle webbing & toe sides) — crisp 1.5mm warm ochre-amber pebbles + dusty dark crevices.
-def mat_avian_reticulate(m, res=512, seed=15, pom=0.019, bump=0.86) = m | pbr_graph(
-  "r0=fbm(8,10,3);r1=fbm(10,8,3);warp(r0,r1,0.022);r2=voronoi(82,102,3,1);r3=voronoi(82,102,1,1);r4=voronoi(82,102,2,1);warp();"
-  + "r5=fbm(120,120,3);r6=mix(r2,r5,0.22);r6=remap(r6,0.04,0.96,0.22,1.0);"
-  + "r7=remap(r3,0.0,0.22,0.14,1.0);r8=remap(r2,0.06,0.48,0.42,1.0);r8=mul(r7,r8);"
-  + "r9=fbm(14,20,3);r10=mix(r6,r4,0.22);r10=mix(r10,r9,0.24);r10=remap(r10,0.18,0.92,0.0,1.0);"
-  + "c0=ramp(r10,#3d250d,#966524,#c99442);c1=ramp(r9,#7e684a,#c9b796);c0=mix(c0,c1,0.20);"
-  + "c2=ramp(r5,#1c1208,#332211);r11=remap(r3,0.0,0.18,0.0,1.0);c0=mix(c2,c0,r11);"
-  + "r12=remap(r6,0.22,1.0,0.84,0.52);r13=remap(r11,0.0,1.0,0.92,0.0);r12=max(r12,r13);"
-  + "h=r6;ao=r8;rough=r12;rgb=c0",
-  res=res, seed=seed, rough=0.64, bump=bump, pom=pom
+# Fine pebbled reticulate avian keratin skin (sides/back of tarsus, ankle webbing & toe sides) — subtle dusty pale-ochre/pinkish-grey scales + earthy creases.
+def mat_avian_reticulate(m, res=512, seed=15, pom=0.008, bump=0.62) = m | pbr_graph(
+  "r0=fbm(10,12,3);r1=fbm(12,10,3);warp(r0,r1,0.018);r2=voronoi(180,210,3,1);r3=voronoi(240,250,3,1);r4=voronoi(180,210,1,1);r5=voronoi(180,210,2,1);warp();"
+  + "r6=fbm(140,140,3);r7=mix(r2,r3,0.34);r7=mix(r7,r6,0.26);r7=remap(r7,0.06,0.94,0.34,0.94);"
+  + "r8=remap(r4,0.0,0.22,0.48,1.0);r9=remap(r2,0.06,0.46,0.62,1.0);r9=mul(r8,r9);"
+  + "r10=fbm(14,22,3);r11=mix(r7,r5,0.22);r11=mix(r11,r10,0.30);r11=remap(r11,0.16,0.90,0.0,1.0);"
+  + "c0=ramp(r11,#5c3f1e,#a27a42,#c9a25e);c1=ramp(r10,#8c7264,#b09886);c0=mix(c0,c1,0.32);"
+  + "c2=ramp(r6,#3d2b18,#574028);r12=remap(r4,0.0,0.18,0.0,1.0);c0=mix(c2,c0,r12);"
+  + "r13=remap(r7,0.34,0.94,0.88,0.68);r14=remap(r12,0.0,1.0,0.93,0.0);r13=max(r13,r14);"
+  + "h=r7;ao=r9;rough=r13;rgb=c0",
+  res=res, seed=seed, rough=0.76, bump=bump, pom=pom
 )
 
 # Warm honey-amber/ochre waxy-matte keratin for curved anterior avian scute plates (longitudinal micro-grain + subtle dusty mottling).
-def mat_avian_scute(m, res=512, seed=16, pom=0.016, bump=0.72) = m | pbr_graph(
+def mat_avian_scute(m, res=512, seed=16, pom=0.014, bump=0.68) = m | pbr_graph(
   "r0=fbm(10,42,4);r1=ridged(22,74,3);r2=fbm(84,120,3);r3=fbm(14,18,3);"
   + "r4=mix(r0,r1,0.38);r4=mix(r4,r2,0.24);r5=remap(r4,0.12,0.90,0.44,0.96);"
-  + "r6=remap(r4,0.14,0.88,0.58,1.0);r7=mix(r4,r3,0.36);r7=remap(r7,0.14,0.86,0.0,1.0);"
-  + "c0=ramp(r7,#593510,#b47720,#db9e3b);c1=ramp(r3,#826c4c,#c9b694);c0=mix(c0,c1,0.16);"
-  + "r8=remap(r4,0.12,0.90,0.68,0.46);h=r5;ao=r6;rough=r8;rgb=c0",
-  res=res, seed=seed, rough=0.56, bump=bump, pom=pom
+  + "r6=remap(r4,0.14,0.88,0.58,1.0);r7=mix(r4,r3,0.38);r7=remap(r7,0.14,0.86,0.0,1.0);"
+  + "c0=ramp(r7,#5c3a18,#ad762c,#cfa04c);c1=ramp(r3,#8c775b,#c9ba9e);c0=mix(c0,c1,0.24);"
+  + "r8=remap(r4,0.12,0.90,0.70,0.50);h=r5;ao=r6;rough=r8;rgb=c0",
+  res=res, seed=seed, rough=0.60, bump=bump, pom=pom
 )
 
 # Gently weathered dusty ochre-taupe keratin for lowest ankle-joint scute plates (organic ground-dust gradient).
@@ -151,12 +151,14 @@ def mat_avian_claw(m, res=256, seed=22, pom=0.009, bump=0.60) = m | pbr_graph(
   res=res, seed=seed, rough=0.69, bump=bump, pom=pom
 )
 
-# Soft wispy alpha-cutout warm russet-brown plumage card for feathered avian hock/drumstick cuff (silky contour barbs, zero pinecone plates!).
-def mat_avian_hock_feather(m, res=256, seed=23, c_base="#2e1407", c_mid="#6e3817", c_tip="#a66432", c_shaft="#522810") = m | pbr_graph(
-  "r0=fbm(4,6,2);r1=fbm(6,4,2);warp(r0,r1,0.022);r2=barb(156,0.58,0.010,0);r3=barb(156,0.58,0.010,1);warp();"
-  + "r4=fbm(12,32,4);r5=grad(1,1,0);r6=mix(r4,r5,0.46);r6=remap(r6,0.14,0.86,0.0,1.0);"
-  + "r7=remap(r3,0.82,0.90,0.0,0.22);c0=ramp(r6," + c_base + "," + c_mid + "," + c_tip + ");"
-  + "c1=ramp(r5," + c_shaft + "," + c_mid + ");c2=mix(c0,c1,r7);r8=remap(r3,0.18,0.76,0.56,1.0);"
-  + "r9=remap(r3,0.20,0.92,0.94,0.82);h=r3;ao=r8;rough=r9;rgb=c2;alpha=r2",
-  res=res, seed=seed, rough=0.88, bump=0.72, alpha_cutoff=0.46, double_sided=true
+# Soft rounded-tip alpha-cutout warm russet-tan plumage card for feathered avian hock/drumstick cuff (broad rounded vane + silky barbs, zero pointed triangles!).
+def mat_avian_hock_feather(m, res=256, seed=23, c_base="#3d200e", c_mid="#854f27", c_tip="#c28c56", c_shaft="#62381a") = m | pbr_graph(
+  "r0=fbm(5,7,2);r1=fbm(7,5,2);warp(r0,r1,0.028);r2=radial(0.50,0.46,0.45,0.46);r3=barb(148,0.44,0.006,1);warp();"
+  + "r4=fbm(22,64,3);r5=mix(r2,r3,0.16);r5=mix(r5,r4,0.14);r10=remap(r5,0.20,0.44,0.0,1.0);"
+  + "r11=grad(1,1,0);r12=remap(r11,0.0,0.14,0.0,1.0);r10=mul(r10,r12);"
+  + "r6=fbm(10,26,4);r7=mix(r6,r11,0.48);r7=remap(r7,0.12,0.88,0.0,1.0);"
+  + "r8=remap(r3,0.80,0.90,0.0,0.16);c0=ramp(r7," + c_tip + "," + c_mid + "," + c_base + ");"
+  + "c1=ramp(r11," + c_mid + "," + c_shaft + ");c2=mix(c0,c1,r8);r9=remap(r3,0.18,0.78,0.62,1.0);"
+  + "r13=remap(r3,0.20,0.92,0.95,0.85);h=r3;ao=r9;rough=r13;rgb=c2;alpha=r10",
+  res=res, seed=seed, rough=0.90, bump=0.64, alpha_cutoff=0.38, double_sided=true
 )
