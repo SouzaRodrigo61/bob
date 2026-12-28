@@ -43,22 +43,55 @@ def mat_moss_rock(m, res=256, seed=4, c_rock="#5a5650", c_moss="#2d4c1c", pom=0)
   res=res, seed=seed, rough=0.78, bump=0.76, pom=pom
 )
 
-# 3-scale crystalline fractured granite (ZERO Voronoi cliché, ZERO blurry clouds, ZERO golf-ball dimples): sharp warped geological fissures + angular ridged spalling + crisp 2-4mm quartz/biotite grain + matte crevice moss.
-def mat_granite_fractured(m, res=512, seed=14, pom=0.024, bump=0.76) = m | pbr_graph(
-  "r0=fbm(4,3,3);r1=fbm(3,4,3);warp(r0,r1,0.032);r2=ridged(7,3,4);r3=ridged(16,8,4);r4=ridged(34,26,4);warp();"
-  + "r5=remap(r2,0.56,0.96,1.0,0.03);r6=remap(r3,0.64,0.97,1.0,0.22);r7=mul(r5,r6);"
-  + "r8=ridged(74,64,4);r9=fbm(144,144,3);r10=fbm(248,248,2);"
-  + "r11=mix(r4,r8,0.45);r11=mix(r11,r9,0.25);r11=mix(r11,r10,0.20);"
-  + "r12=mix(0.60,1.0,r11);r12=mul(r12,r7);"
-  + "r13=mix(r9,r10,0.62);r13=remap(r13,0.16,0.84,0.0,1.0);"
-  + "r14=fbm(7,5,4);c0=ramp(r13,#141618,#46494c,#88867e);c1=ramp(r14,#292c2f,#65513a,#7a6c5c);"
-  + "c2=mix(c0,c1,0.32);r15=remap(r7,0.05,0.64,0.14,1.0);c3=ramp(r7,#0f1012,#16181a);c2=mix(c3,c2,r15);"
-  + "r14=remap(r7,0.04,0.52,1.0,0.0);r15=fbm(9,9,4);r15=remap(r15,0.40,0.72,0.0,1.0);r14=mul(r14,r15);"
-  + "r15=remap(r15,0.78,0.95,0.0,0.52);r14=max(r14,r15);"
-  + "c3=ramp(r9,#12200a,#233a14,#395220);c2=mix(c2,c3,r14);"
-  + "r15=remap(r12,0.04,0.74,0.18,1.0);r13=remap(r13,0.08,0.92,0.92,0.60);"
-  + "r13=mix(r13,0.96,r14);h=r12;ao=r15;rough=r13;rgb=c2",
+# High-contrast crystalline fractured granite + speckled crusty sage lichen + iron-oxide weathering + hairline POM fissures (ZERO Voronoi crack grids, ZERO blurry moss paint).
+def mat_granite_fractured(m, res=1024, seed=14, pom=0.045, bump=0.95) = m | pbr_graph(
+  "r0=fbm(4,4,3);r1=fbm(4,4,3);warp(r0,r1,0.042);r2=ridged(4,3,4);r3=ridged(11,9,3);warp();"
+  + "r4=remap(r2,0.78,0.96,1.0,0.02);r5=remap(r3,0.84,0.98,1.0,0.28);r6=mul(r4,r5);"
+  + "r7=voronoi(248,248,2,0);r8=voronoi(135,135,2,0);r9=voronoi(248,248,0,0);"
+  + "r10=ridged(24,24,4);r11=fbm(140,140,3);"
+  + "r12=mix(r7,r8,0.44);r12=mix(r12,r11,0.24);"
+  + "r13=remap(r7,0.15,0.26,0.0,1.0);"
+  + "c0=ramp(r12,#4a4039,#8c7361,#c4b6a7);c1=ramp(r11,#0e0c0a,#241f1b,#3b342f);c0=mix(c1,c0,r13);"
+  + "r14=remap(r8,0.80,0.92,0.0,0.76);c1=ramp(r11,#b4aba0,#dcd5cc);c0=mix(c0,c1,r14);"
+  + "r14=fbm(7,7,4);r15=remap(r2,0.62,0.92,0.0,0.80);r14=remap(r14,0.46,0.78,0.0,0.58);r15=max(r15,r14);"
+  + "c1=ramp(r12,#4d2a12,#854e24,#ad7646);c0=mix(c0,c1,r15);"
+  + "c1=ramp(r11,#0a0806,#181410);c0=mix(c1,c0,r6);"
+  + "r14=fbm(10,10,4);r15=fbm(84,84,3);r14=mix(r14,r15,0.44);r14=remap(r14,0.57,0.66,0.0,1.0);r14=mul(r14,r6);"
+  + "c2=ramp(r15,#5c664c,#828d6c,#a7b090);c0=mix(c0,c2,r14);"
+  + "r1=mix(r10,r9,0.34);r1=mix(r1,r11,0.24);r1=remap(r1,0.10,0.90,0.44,1.0);r1=mul(r1,r6);"
+  + "r15=mul(r14,0.12);r1=mix(r1,0.86,r15);"
+  + "r0=remap(r1,0.04,0.68,0.14,1.0);r2=remap(r13,0.0,1.0,0.93,0.79);r2=mix(r2,0.96,r14);"
+  + "r3=remap(r6,0.0,1.0,0.96,0.0);r2=max(r2,r3);h=r1;ao=r0;rough=r2;rgb=c0",
   res=res, seed=seed, rough=0.86, bump=bump, pom=pom
+)
+
+# High-contrast crystalline fractured granite without upper-face lichen (for lower/shaded blocks & angular talus stones).
+def mat_granite_raw(m, res=512, seed=17, pom=0.042, bump=0.94) = m | pbr_graph(
+  "r0=fbm(4,4,3);r1=fbm(4,4,3);warp(r0,r1,0.042);r2=ridged(4,3,4);r3=ridged(11,9,3);warp();"
+  + "r4=remap(r2,0.78,0.96,1.0,0.03);r5=remap(r3,0.84,0.98,1.0,0.30);r6=mul(r4,r5);"
+  + "r7=voronoi(240,240,2,0);r8=voronoi(130,130,2,0);r9=voronoi(240,240,0,0);"
+  + "r10=ridged(24,24,4);r11=fbm(125,125,3);"
+  + "r12=mix(r7,r8,0.44);r12=mix(r12,r11,0.24);"
+  + "r13=remap(r7,0.15,0.26,0.0,1.0);"
+  + "c0=ramp(r12,#443a34,#846b5a,#baa99a);c1=ramp(r11,#0e0c0a,#231e1a,#39322d);c0=mix(c1,c0,r13);"
+  + "r14=remap(r8,0.80,0.92,0.0,0.74);c1=ramp(r11,#aaa196,#d1c9bf);c0=mix(c0,c1,r14);"
+  + "r14=fbm(7,7,4);r15=remap(r2,0.62,0.92,0.0,0.82);r14=remap(r14,0.42,0.76,0.0,0.62);r15=max(r15,r14);"
+  + "c1=ramp(r12,#482711,#7c4821,#a36d40);c0=mix(c0,c1,r15);"
+  + "c1=ramp(r11,#0a0806,#17130f);c0=mix(c1,c0,r6);"
+  + "r1=mix(r10,r9,0.34);r1=mix(r1,r11,0.24);r1=remap(r1,0.10,0.90,0.44,1.0);r1=mul(r1,r6);"
+  + "r0=remap(r1,0.04,0.68,0.14,1.0);r2=remap(r13,0.0,1.0,0.93,0.79);"
+  + "r3=remap(r6,0.0,1.0,0.96,0.0);r2=max(r2,r3);h=r1;ao=r0;rough=r2;rgb=c0",
+  res=res, seed=seed, rough=0.86, bump=bump, pom=pom
+)
+
+# Velvety matte dark-olive crevice moss for physical 3D moss cushions tucked strictly inside granite fracture crevices.
+def mat_crevice_moss(m, res=512, seed=18, pom=0.036, bump=0.95) = m | pbr_graph(
+  "r0=fbm(28,28,4);r1=voronoi(210,210,0,0);r2=ridged(110,110,4);r3=fbm(240,240,3);"
+  + "r4=mix(r0,r1,0.46);r4=mix(r4,r2,0.30);r4=mix(r4,r3,0.24);"
+  + "r5=remap(r4,0.10,0.88,0.0,1.0);c0=ramp(r5,#121806,#2e3b11,#566424);"
+  + "r6=remap(r4,0.08,0.80,0.18,0.96);r7=remap(r4,0.10,0.90,0.98,0.94);"
+  + "h=r5;ao=r6;rough=r7;rgb=c0",
+  res=res, seed=seed, rough=0.97, bump=bump, pom=pom
 )
 
 # Fine pebbled reticulate avian keratin skin (sides/back of tarsus & underside of toes) — organic irregular 1.5mm pebbles, zero grid/waffle.
