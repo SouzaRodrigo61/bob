@@ -1,0 +1,279 @@
+{
+  "schema_version": "1.0.0",
+  "worker": "D",
+  "domain": "skin_scales_and_rigid_structures",
+  "gates": ["G0", "G4"],
+  "license": "MIT",
+  "runtime_dcc_dependencies": [],
+  "units": {
+    "length": "mm",
+    "angle": "deg",
+    "film_thickness": "nm",
+    "color_space": "linear_srgb"
+  },
+  "epistemic_tags": {
+    "documented_sources": [
+      {
+        "id": "animal_logic_reptile_2014",
+        "title": "RepTile: How To Skin A Dinosaur",
+        "authors": ["Joseph Hegarty", "Jean-Pascal le Blanc", "Daniel Heckenberg"],
+        "venue": "SIGGRAPH 2014 Talks",
+        "tag": "DOCUMENTED"
+      },
+      {
+        "id": "burley_2015_sss",
+        "title": "Extending the Disney BRDF to a BSDF with Integrated Subsurface Scattering",
+        "authors": ["Brent Burley"],
+        "venue": "SIGGRAPH 2015 Course Notes",
+        "tag": "DOCUMENTED"
+      },
+      {
+        "id": "penner_2011_skin",
+        "title": "Pre-Integrated Skin Shading",
+        "authors": ["Eric Penner"],
+        "venue": "SIGGRAPH 2011 / GPU Pro 3",
+        "tag": "DOCUMENTED"
+      }
+    ],
+    "proposed_mechanisms": [
+      "dual_frame_rigid_scale_binding",
+      "metric_displacement_lod_escalation",
+      "single_pass_backlit_thin_tissue_transmission",
+      "surface_context_mm_band_limiting"
+    ]
+  },
+  "displacement_policy": {
+    "macro_geometry_min_mm": 3.0,
+    "meso_displaced_shell_mm": [0.8, 3.0],
+    "micro_pom_normal_mm": [0.15, 0.8],
+    "nano_brdf_only_max_mm": 0.15,
+    "antialias_fp_factor": 2.5,
+    "pom_steps_lod0": 6,
+    "pom_steps_lod1": 4,
+    "pom_shadow_steps": 4
+  },
+  "sss_model": {
+    "reference_profile": "burley_normalized_diffusion",
+    "realtime_tier": "preintegrated_lut_plus_wrap_transmission",
+    "dual_lobe_specular": {
+      "epidermal_f0": 0.036,
+      "primary_weight_dry": 0.85,
+      "primary_weight_moist": 0.65,
+      "secondary_weight_dry": 0.15,
+      "secondary_weight_moist": 0.35
+    },
+    "thickness_attribute": "unorm8_mm_0_to_15"
+  },
+  "deformation_binding": {
+    "strategy": "dual_frame_rigid_scale_binding",
+    "plate_xform": "rest_centroid_single_bone_or_dqs",
+    "hinge_xform": "smooth_skinning",
+    "max_plate_aspect_distortion_pct": 2.0,
+    "hinge_ao_range": [0.25, 0.45]
+  },
+  "targets": {
+    "rooster": {
+      "species_class": "avian_galliformes",
+      "regions": {
+        "comb": {
+          "bob_part": "head_comb_wattles",
+          "tissue_class": "vascular_dermis",
+          "relief_tier": "macro_geom_plus_micro_pom",
+          "papilla_period_mm": 0.9,
+          "papilla_amp_mm": 0.55,
+          "thickness_mm": [2.5, 5.5],
+          "sss_d_rgb_mm": [4.2, 0.9, 0.5],
+          "trans_intensity": 0.55,
+          "trans_power": 3.5,
+          "roughness_dual_lobe": [0.22, 0.52],
+          "moist_factor": 0.75
+        },
+        "wattle": {
+          "bob_part": "head_comb_wattles",
+          "tissue_class": "vascular_dermis",
+          "relief_tier": "macro_geom_plus_micro_pom",
+          "papilla_period_mm": 0.7,
+          "papilla_amp_mm": 0.4,
+          "wrinkle_period_mm": 2.2,
+          "thickness_mm": [1.6, 3.4],
+          "sss_d_rgb_mm": [4.5, 0.85, 0.48],
+          "trans_intensity": 0.68,
+          "trans_power": 3.0,
+          "roughness_dual_lobe": [0.2, 0.48],
+          "moist_factor": 0.82
+        },
+        "facial_skin": {
+          "bob_part": "head_eyelids",
+          "tissue_class": "thin_vascular_dermis",
+          "relief_tier": "micro_pom_normal",
+          "papilla_period_mm": 0.45,
+          "papilla_amp_mm": 0.18,
+          "pore_diam_mm": 0.12,
+          "thickness_mm": [1.2, 3.0],
+          "sss_d_rgb_mm": [2.8, 0.8, 0.6],
+          "trans_intensity": 0.28,
+          "roughness_dual_lobe": [0.38, 0.62],
+          "moist_factor": 0.3
+        },
+        "beak_rhamphotheca": {
+          "bob_part": "head_beak",
+          "keratin_type": "beta",
+          "relief_tier": "macro_geom_plus_nano_brdf",
+          "growth_band_period_mm": 1.4,
+          "striae_period_mm": 0.22,
+          "tomia_width_mm": 0.9,
+          "roughness_plate": 0.26,
+          "roughness_tomia": 0.16,
+          "anisotropy": 0.3,
+          "cere": {
+            "keratin_type": "alpha_soft",
+            "sss_d_rgb_mm": [2.4, 1.0, 0.7],
+            "roughness": 0.58,
+            "papilla_period_mm": 0.55
+          }
+        },
+        "tarsus_scutellate": {
+          "bob_part": "leg_scutes",
+          "keratin_type": "beta",
+          "scale_pattern": "staggered_overlapping_shield",
+          "relief_tier": "meso_displaced_shell",
+          "scale_w_mm": 9.5,
+          "scale_h_mm": 4.2,
+          "overlap_v": 0.38,
+          "lip_amp_mm": 1.4,
+          "roughness_range": [0.38, 0.54],
+          "hinge_ao": 0.28,
+          "rigid_binding": true
+        },
+        "tarsus_reticulate": {
+          "bob_part": "leg_core",
+          "keratin_type": "alpha",
+          "scale_pattern": "voronoi_non_overlapping_dome",
+          "relief_tier": "micro_pom_normal",
+          "cell_period_mm": 2.6,
+          "dome_amp_mm": 0.85,
+          "hinge_width_mm": 0.45,
+          "overlap_v": 0.0,
+          "roughness_range": [0.66, 0.84],
+          "rigid_binding": false
+        },
+        "spur": {
+          "bob_part": "leg_claws",
+          "keratin_type": "beta",
+          "relief_tier": "macro_geom",
+          "length_mm": [18.0, 28.0],
+          "base_diam_mm": 7.5,
+          "curve_deg": 22.0,
+          "roughness_range": [0.28, 0.44],
+          "anisotropy": 0.35
+        },
+        "claws": {
+          "bob_part": "leg_claws",
+          "keratin_type": "beta",
+          "relief_tier": "macro_geom",
+          "length_mm": [12.0, 19.0],
+          "base_diam_mm": 4.8,
+          "curve_deg": 38.0,
+          "roughness_range": [0.24, 0.46],
+          "anisotropy": 0.32
+        }
+      }
+    },
+    "iguana": {
+      "species_class": "reptilia_squamata",
+      "regions": {
+        "tuberculate_scales": {
+          "keratin_type": "beta",
+          "scale_pattern": "scattered_conical_tubercles",
+          "relief_tier": "meso_displaced_shell",
+          "base_diam_mm": [3.5, 7.5],
+          "height_mm": [1.8, 4.2],
+          "jitter": 0.35,
+          "overlap_v": 0.0,
+          "roughness_range": [0.48, 0.68],
+          "hinge_ao": 0.3,
+          "rigid_binding": true
+        },
+        "dorsal_crest_spines": {
+          "keratin_type": "beta",
+          "scale_pattern": "midline_lanceolate_array",
+          "relief_tier": "macro_geom",
+          "height_mm": [12.0, 45.0],
+          "base_w_mm": [5.5, 10.0],
+          "spacing_mm": [9.0, 14.0],
+          "yaw_jitter_deg": 5.0,
+          "sss_d_rgb_mm": [1.8, 1.5, 0.6],
+          "trans_intensity": 0.22,
+          "roughness_range": [0.36, 0.56],
+          "rigid_binding": true
+        },
+        "gular_dewlap": {
+          "keratin_type": "beta_over_elastic_dermis",
+          "scale_pattern": "pebbled_gular_plus_anterior_spines",
+          "relief_tier": "macro_geom_plus_micro_pom",
+          "gular_diam_mm": [1.4, 2.8],
+          "anterior_spine_height_mm": [6.0, 18.0],
+          "thickness_mm": [2.0, 4.5],
+          "sss_d_rgb_mm": [2.2, 1.4, 0.7],
+          "trans_intensity": 0.38,
+          "roughness_dual_lobe": [0.44, 0.72]
+        },
+        "subtympanic_plate": {
+          "keratin_type": "beta",
+          "scale_pattern": "single_enlarged_shield",
+          "relief_tier": "macro_geom",
+          "width_mm": [18.0, 28.0],
+          "height_mm": [16.0, 24.0],
+          "dome_amp_mm": 3.2,
+          "bevel_mm": 1.8,
+          "roughness_range": [0.18, 0.3],
+          "f0": 0.048,
+          "iridescence_mix": 0.18,
+          "rigid_binding": true
+        }
+      }
+    },
+    "fish": {
+      "species_class": "actinopterygii_teleost",
+      "regions": {
+        "body_scales": {
+          "scale_variants": ["cycloid", "ctenoid"],
+          "scale_pattern": "flow_aligned_imbricated_shingles",
+          "relief_tier": "meso_shell_lod0_micro_pom_lod1",
+          "scale_w_mm": [4.5, 8.5],
+          "scale_h_mm": [5.0, 9.0],
+          "overlap_v": 0.48,
+          "lip_amp_mm": 0.45,
+          "ctenii_teeth_cycloid": 0,
+          "ctenii_teeth_ctenoid": 14,
+          "mucus_clearcoat_roughness": [0.06, 0.12],
+          "iridescence": {
+            "mechanism": "guanine_platelet_bragg_multilayer",
+            "film_thickness_nm": [280, 620],
+            "film_ior": 1.83,
+            "iridescence_mix": 0.65
+          },
+          "rigid_binding": true
+        },
+        "lateral_line": {
+          "scale_pattern": "modified_pierced_flank_row",
+          "relief_tier": "micro_pom_normal",
+          "pore_diam_mm": [0.45, 0.85],
+          "pore_spacing_mm": [4.8, 8.8],
+          "recess_amp_mm": 0.35,
+          "roughness": 0.32
+        },
+        "translucent_fins": {
+          "scale_pattern": "lepidotrichia_rays_and_membrane",
+          "relief_tier": "macro_sheet_plus_micro_ray_normal",
+          "ray_spacing_mm": [2.0, 4.5],
+          "ray_diam_mm": [0.6, 1.4],
+          "membrane_thickness_mm": [0.25, 0.8],
+          "sss_d_rgb_mm": [1.6, 2.4, 2.1],
+          "trans_intensity": 0.82,
+          "mucus_clearcoat_roughness": 0.08
+        }
+      }
+    }
+  }
+}
