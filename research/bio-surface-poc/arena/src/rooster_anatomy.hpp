@@ -187,14 +187,15 @@ inline void appendSculptedComb(BareMesh& mesh, Vec3 combCol) {
     uint32_t baseV = static_cast<uint32_t>(mesh.vertices.size());
 
     auto combTopZ = [](float u) -> float {
-        float arch = 0.525f + 0.022f * std::sin(u * kPi);
+        float arch = 0.526f + 0.024f * std::sin(u * kPi);
         float lobes = 0.0f;
-        const float centers[6] = {0.14f, 0.29f, 0.44f, 0.59f, 0.74f, 0.88f};
-        const float heights[6] = {0.024f, 0.036f, 0.040f, 0.037f, 0.030f, 0.020f};
-        const float widths[6]  = {0.058f, 0.060f, 0.062f, 0.060f, 0.058f, 0.060f};
+        // 6 fleshy, softly rounded biological comb lobes (NO sharp sawtooth triangles!)
+        const float centers[6] = {0.15f, 0.30f, 0.45f, 0.60f, 0.75f, 0.88f};
+        const float heights[6] = {0.020f, 0.030f, 0.034f, 0.031f, 0.025f, 0.017f};
+        const float widths[6]  = {0.072f, 0.076f, 0.078f, 0.076f, 0.074f, 0.072f};
         for (int k = 0; k < 6; ++k) {
             float d = (u - centers[k]) / widths[k];
-            lobes = std::max(lobes, heights[k] * std::exp(-d * d * 1.25f));
+            lobes = std::max(lobes, heights[k] * std::exp(-d * d * 0.82f));
         }
         return arch + lobes * std::sin(u * kPi);
     };
@@ -204,14 +205,14 @@ inline void appendSculptedComb(BareMesh& mesh, Vec3 combCol) {
         float y = lerpf(-0.156f, -0.058f, u);
         float zBot = lerpf(0.506f, 0.504f, u) + 0.008f * std::sin(u * kPi);
         float zTop = combTopZ(u);
-        float maxHalfT = (0.0062f * std::sin(u * kPi) + 0.0020f);
+        float maxHalfT = (0.0068f * std::sin(u * kPi) + 0.0024f);
 
         for (int iz = 0; iz <= segsZ; ++iz) {
             float ang = (float(iz) / float(segsZ)) * kTwoPi;
             float hFrac = 0.5f - 0.5f * std::cos(ang);
             float sideSign = std::sin(ang);
             float z = lerpf(zBot, zTop, hFrac);
-            float thickness = maxHalfT * (1.0f - 0.55f * hFrac) * std::abs(sideSign);
+            float thickness = maxHalfT * (1.0f - 0.36f * hFrac) * std::abs(sideSign);
             float x = (sideSign >= 0.0f ? 1.0f : -1.0f) * thickness + 0.0012f * std::sin(u * 9.5f) * hFrac;
 
             Vec3 nrm = normalize({sideSign * 1.4f, 0.0f, -std::cos(ang) * 0.65f}, {1, 0, 0});
@@ -238,7 +239,7 @@ inline void appendSculptedComb(BareMesh& mesh, Vec3 combCol) {
 inline BareMesh buildRoosterBareAnatomy() {
     BareMesh mesh;
     const Vec3 dermalCol = {0.58f, 0.44f, 0.36f};
-    const Vec3 combCol   = {0.72f, 0.085f, 0.085f};
+    const Vec3 combCol   = {0.58f, 0.045f, 0.045f}; // rich deep blood-crimson under AgX Punchy!
     const Vec3 beakCol   = {0.66f, 0.53f, 0.30f};
     const Vec3 legCol    = {0.74f, 0.56f, 0.22f};
 
@@ -286,7 +287,8 @@ inline BareMesh buildRoosterBareAnatomy() {
             {{sx * 0.012f, -0.127f, 0.422f}, 0.0024f, 0.0098f, 0.0f},
         };
         appendTubeLoft(mesh, wattle, 5, 22, 1, 1.0f, combCol, 0.14f, true, true);
-        appendEllipsoid(mesh, {sx * 0.022f, -0.106f, 0.484f}, {0.0046f, 0.0088f, 0.0108f}, 12, 16, 1, 1.0f, combCol * 1.04f, 0.16f);
+        // Subtle organic earlobe tucked smoothly into cheek (removed protruding pink disk!)
+        appendEllipsoid(mesh, {sx * 0.0195f, -0.106f, 0.484f}, {0.0032f, 0.0062f, 0.0072f}, 10, 14, 1, 1.0f, combCol * 0.96f, 0.18f);
 
         // Sculpted upper & lower fleshy eyelids framing the eye socket cleanly
         appendEllipsoid(mesh, {sx * 0.0205f, -0.127f, 0.5022f}, {0.0058f, 0.0084f, 0.0038f}, 10, 16, 1, 1.0f, combCol * 0.84f, 0.18f);

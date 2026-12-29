@@ -182,37 +182,24 @@ void drawRoosterPass(
     [enc setCullMode:MTLCullModeNone];
     [enc setVertexBytes:&uniforms length:sizeof(FrameUniforms) atIndex:0];
     [enc setFragmentBytes:&uniforms length:sizeof(FrameUniforms) atIndex:0];
-    [enc setFragmentTexture:ctx.shadowMap atIndex:0];
-    [enc setFragmentSamplerState:ctx.shadowSampler atIndex:0];
+    bindAtlasResources(enc, ctx);
 
     if (drawEnv) {
-        [enc setVertexBuffer:ctx.skyGPU.vb offset:0 atIndex:1];
-        [enc setVertexBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
-        [enc setFragmentBuffer:ctx.skyGPU.vb offset:0 atIndex:1];
-        [enc setFragmentBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
-        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.skyGPU.indexCount
-                         indexType:MTLIndexTypeUInt32 indexBuffer:ctx.skyGPU.ib indexBufferOffset:0 instanceCount:1];
-
-        [enc setVertexBuffer:ctx.groundGPU.vb offset:0 atIndex:1];
-        [enc setFragmentBuffer:ctx.groundGPU.vb offset:0 atIndex:1];
-        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.groundGPU.indexCount
-                         indexType:MTLIndexTypeUInt32 indexBuffer:ctx.groundGPU.ib indexBufferOffset:0 instanceCount:1];
+        [enc setVertexBuffer:ctx.skyGPU.vb offset:0 atIndex:1]; [enc setVertexBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
+        [enc setFragmentBuffer:ctx.skyGPU.vb offset:0 atIndex:1]; [enc setFragmentBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
+        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.skyGPU.indexCount indexType:MTLIndexTypeUInt32 indexBuffer:ctx.skyGPU.ib indexBufferOffset:0 instanceCount:1];
+        [enc setVertexBuffer:ctx.groundGPU.vb offset:0 atIndex:1]; [enc setFragmentBuffer:ctx.groundGPU.vb offset:0 atIndex:1];
+        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.groundGPU.indexCount indexType:MTLIndexTypeUInt32 indexBuffer:ctx.groundGPU.ib indexBufferOffset:0 instanceCount:1];
     }
     if (drawBare) {
-        [enc setVertexBuffer:ctx.bareGPU.vb offset:0 atIndex:1];
-        [enc setVertexBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
-        [enc setFragmentBuffer:ctx.bareGPU.vb offset:0 atIndex:1];
-        [enc setFragmentBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
-        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.bareGPU.indexCount
-                         indexType:MTLIndexTypeUInt32 indexBuffer:ctx.bareGPU.ib indexBufferOffset:0 instanceCount:1];
+        [enc setVertexBuffer:ctx.bareGPU.vb offset:0 atIndex:1]; [enc setVertexBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
+        [enc setFragmentBuffer:ctx.bareGPU.vb offset:0 atIndex:1]; [enc setFragmentBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
+        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.bareGPU.indexCount indexType:MTLIndexTypeUInt32 indexBuffer:ctx.bareGPU.ib indexBufferOffset:0 instanceCount:1];
     }
     if (drawGuides && ctx.guidesGPU.indexCount > 0) {
-        [enc setVertexBuffer:ctx.guidesGPU.vb offset:0 atIndex:1];
-        [enc setVertexBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
-        [enc setFragmentBuffer:ctx.guidesGPU.vb offset:0 atIndex:1];
-        [enc setFragmentBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
-        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.guidesGPU.indexCount
-                         indexType:MTLIndexTypeUInt32 indexBuffer:ctx.guidesGPU.ib indexBufferOffset:0 instanceCount:1];
+        [enc setVertexBuffer:ctx.guidesGPU.vb offset:0 atIndex:1]; [enc setVertexBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
+        [enc setFragmentBuffer:ctx.guidesGPU.vb offset:0 atIndex:1]; [enc setFragmentBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
+        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.guidesGPU.indexCount indexType:MTLIndexTypeUInt32 indexBuffer:ctx.guidesGPU.ib indexBufferOffset:0 instanceCount:1];
     }
     if (drawFeathers) {
         [enc setVertexBuffer:ctx.featherLibGPU.vb offset:0 atIndex:1];
@@ -300,8 +287,7 @@ void renderG1TemplatesBoard(const ArenaContext& ctx, const std::string& outPath)
     [enc setCullMode:MTLCullModeNone];
     [enc setVertexBuffer:ctx.featherLibGPU.vb offset:0 atIndex:1];
     [enc setFragmentBuffer:ctx.featherLibGPU.vb offset:0 atIndex:1];
-    [enc setFragmentTexture:ctx.shadowMap atIndex:0];
-    [enc setFragmentSamplerState:ctx.shadowSampler atIndex:0];
+    bindAtlasResources(enc, ctx);
 
     const uint32_t cellW = 1920 / 4, cellH = 1080 / 2;
     for (uint32_t tid = 0; tid < 8; ++tid) {
@@ -372,6 +358,7 @@ void renderG2Cap10Split(const ArenaContext& ctx, const RenderTarget& rt, const s
 int main(int argc, char** argv) {
     @autoreleasepool {
         std::string metallibPath = "/tmp/bob-runs/bio-arena/arena_bio.metallib";
+        std::string bakeLibPath  = "/tmp/bob-runs/bio-arena/atlas_bake.metallib";
         std::string showcaseDir  = "/Users/rodrigosouza/Library/Application Support/orca/chat-scratch/20be8cfed94881edf31f131a146600d1/showcase/bio-surface-poc";
         std::string benchOutPath = "research/bio-surface-poc/benchmarks/m4_pro_benchmark.json";
         std::string objOutPath   = "/tmp/bob-runs/bio-arena/rooster_bare.obj";
@@ -380,6 +367,7 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "--metallib" && i + 1 < argc) metallibPath = argv[++i];
+            else if (a == "--bake-metallib" && i + 1 < argc) bakeLibPath = argv[++i];
             else if (a == "--showcase" && i + 1 < argc) showcaseDir = argv[++i];
             else if (a == "--bench-out" && i + 1 < argc) benchOutPath = argv[++i];
             else if (a == "--skip-bench") skipBench = true;
@@ -428,6 +416,15 @@ int main(int argc, char** argv) {
         smpDesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
         smpDesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
         ctx.shadowSampler = [ctx.device newSamplerStateWithDescriptor:smpDesc];
+        MTLSamplerDescriptor* anisoDesc = [[MTLSamplerDescriptor alloc] init];
+        anisoDesc.minFilter = MTLSamplerMinMagFilterLinear;
+        anisoDesc.magFilter = MTLSamplerMinMagFilterLinear;
+        anisoDesc.mipFilter = MTLSamplerMipFilterLinear;
+        anisoDesc.maxAnisotropy = 16;
+        anisoDesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
+        anisoDesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
+        ctx.anisoSampler = [ctx.device newSamplerStateWithDescriptor:anisoDesc];
+        if (!bakeStartupAtlases(ctx, bakeLibPath)) return 1;
 
         auto tGen0 = std::chrono::steady_clock::now();
         ctx.bareMeshCPU = buildRoosterBareAnatomy();
@@ -490,7 +487,7 @@ int main(int argc, char** argv) {
                 runBenchmarkScenario(ctx, rt1080, "flock_10",  10, genMs),
                 runBenchmarkScenario(ctx, rt1080, "crowd_100", 100, genMs),
             };
-            writeBenchmarkJSON(benchOutPath, ctx.device.name.UTF8String, results);
+            writeBenchmarkJSON(benchOutPath, ctx.device.name.UTF8String, ctx.startupAtlasBakeMs, results);
             std::cout << "[Arena R2] Wrote G6 Benchmark: " << benchOutPath << "\n";
         }
     }

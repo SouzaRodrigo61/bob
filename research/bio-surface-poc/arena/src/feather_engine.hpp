@@ -31,10 +31,10 @@ inline PlumageStyle evaluateRoosterColor(uint32_t tractId, Vec3 pos, float seed0
             s.albedo = {0.14f + v * 0.25f, 0.09f + v * 0.15f, 0.06f + v * 0.1f};
             break;
         case 2: {
-            // Calibrated against ref_rooster_adult.jpg: deep obsidian-slate breast with subtle bronze lacing near collar
+            // Calibrated against ref_rooster_adult.jpg: deep slate-obsidian breast with crisp sheen & bronze collar lacing
             float upperBlend = smoothstep(0.32f, 0.37f, pos.z) * smoothstep(-0.03f, -0.09f, pos.y);
-            Vec3 darkBreast = {0.038f + v * 0.08f, 0.042f + v * 0.08f, 0.048f + v * 0.09f};
-            Vec3 chestnutLace = {0.26f + v * 0.18f, 0.09f + v * 0.09f, 0.025f};
+            Vec3 darkBreast = {0.072f + v * 0.14f, 0.078f + v * 0.14f, 0.088f + v * 0.15f};
+            Vec3 chestnutLace = {0.28f + v * 0.18f, 0.10f + v * 0.09f, 0.025f};
             s.albedo = lerp3(darkBreast, chestnutLace, upperBlend * 0.72f);
             break;
         }
@@ -145,6 +145,9 @@ inline ArenaInstance makeFeatherGPUInstance(
     inst.row2 = {c0.z, c1.z, c2.z, pos.z};
     inst.tint_layer = {style.albedo, layerDepth};
     inst.feather_meta = {overlapHeight, style.iridMix, style.filmNm, seed01};
+    // Custom Normal Transfer (smooth bare body normal) + Layer AO (0.48 inner .. 1.0 outer)
+    float layerAO = clampf(1.0f - layerDepth * 0.55f, 0.48f, 1.0f);
+    inst.bodyNormal_ao = {surfaceNrm, layerAO};
     return inst;
 }
 
@@ -206,7 +209,7 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
         {3, 0, 2,  460, 0.09f, 0.0022f, 0.44f, 0.52f},
         {4, 0, 2,  720, 0.11f, 0.0036f, 1.08f, 1.24f},
         {5, 2, 3,   44, 0.08f, 0.0040f, 0.92f, 1.05f},
-        {6, 1, 4,  560, 0.05f, 0.0038f, 1.02f, 1.18f},
+        {6, 1, 4,  680, 0.10f, 0.0054f, 1.08f, 1.24f},
         {7, 3, 3,   24, 0.12f, 0.0030f, 0.66f, 1.08f},
         {8, 4, 4, 1550, 0.10f, 0.0048f, 1.04f, 1.28f},
         {9, 5, 4,  680, 0.04f, 0.0044f, 0.86f, 1.24f},

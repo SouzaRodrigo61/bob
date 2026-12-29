@@ -202,13 +202,14 @@ struct alignas(16) ArenaVertex {
 static_assert(sizeof(ArenaVertex) == 80 && alignof(ArenaVertex) == 16);
 
 struct alignas(16) ArenaInstance {
-    Vec4 row0;         // 3x4 affine transform row 0 (world from local)
-    Vec4 row1;         // row 1
-    Vec4 row2;         // row 2
-    Vec4 tint_layer;   // rgb instance color tint/override, w = layerDepth [0..1]
-    Vec4 feather_meta; // x = overlapHeight [0..1], y = iridMix [0..1], z = filmNm, w = instanceSeed01
+    Vec4 row0;          // 3x4 affine transform row 0 (world from local)
+    Vec4 row1;          // row 1
+    Vec4 row2;          // row 2
+    Vec4 tint_layer;    // rgb instance color tint/override, w = layerDepth [0..1]
+    Vec4 feather_meta;  // x = overlapHeight [0..1], y = iridMix [0..1], z = filmNm, w = instanceSeed01
+    Vec4 bodyNormal_ao; // xyz = smooth body normal for Normal Transfer, w = layerAO [0.45..1.0] (z<0 disables transfer)
 };
-static_assert(sizeof(ArenaInstance) == 80 && alignof(ArenaInstance) == 16);
+static_assert(sizeof(ArenaInstance) == 96 && alignof(ArenaInstance) == 16);
 
 struct alignas(16) FrameUniforms {
     Mat4 viewProj;

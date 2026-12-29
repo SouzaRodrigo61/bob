@@ -48,6 +48,13 @@ struct ArenaContext {
     id<MTLDepthStencilState> depthState = nil;
     id<MTLTexture> shadowMap = nil;
     id<MTLSamplerState> shadowSampler = nil;
+    id<MTLTexture> featherAlbAlpha = nil;
+    id<MTLTexture> featherNrmH = nil;
+    id<MTLTexture> featherRMA = nil;
+    id<MTLTexture> surfaceAlbRough = nil;
+    id<MTLTexture> surfaceNrmAO = nil;
+    id<MTLSamplerState> anisoSampler = nil;
+    double startupAtlasBakeMs = 0.0;
 
     BareMesh bareMeshCPU;
     FeatherTemplateLibrary featherLib;
@@ -60,6 +67,70 @@ struct ArenaContext {
     std::array<id<MTLBuffer>, 8> sparseFeatherInstBufs{};
     std::array<uint32_t, 8> sparseFeatherCounts{};
 };
+
+inline void bindAtlasResources(id<MTLRenderCommandEncoder> enc, const ArenaContext& ctx) {
+    [enc setFragmentTexture:ctx.shadowMap atIndex:0];
+    [enc setFragmentTexture:ctx.featherAlbAlpha atIndex:1];
+    [enc setFragmentTexture:ctx.featherNrmH atIndex:2];
+    [enc setFragmentTexture:ctx.featherRMA atIndex:3];
+    [enc setFragmentTexture:ctx.surfaceAlbRough atIndex:4];
+    [enc setFragmentTexture:ctx.surfaceNrmAO atIndex:5];
+    [enc setFragmentSamplerState:ctx.shadowSampler atIndex:0];
+    [enc setFragmentSamplerState:ctx.anisoSampler atIndex:1];
+}
+
+inline id<MTLTexture> makeAtlas2048(id<MTLDevice> device) {
+    MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                 width:2048 height:2048 mipmapped:YES];
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    d.storageMode = MTLStorageModePrivate;
+    return [device newTextureWithDescriptor:d];
+}
+
+inline bool bakeStartupAtlases(ArenaContext& ctx, const std::string& bakeMetallibPath) {
+    NSError* err = nil;
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:bakeMetallibPath.c_str()]];
+    id<MTLLibrary> blib = [ctx.device newLibraryWithURL:url error:&err];
+    if (!blib) { std::cerr << "ERROR: Failed to load bake metallib.\n"; return false; }
+    id<MTLComputePipelineState> cpsF = [ctx.device newComputePipelineStateWithFunction:[blib newFunctionWithName:@"cs_bake_feather_atlas"] error:&err];
+    id<MTLComputePipelineState> cpsS = [ctx.device newComputePipelineStateWithFunction:[blib newFunctionWithName:@"cs_bake_surface_atlas"] error:&err];
+    if (!cpsF || !cpsS) { std::cerr << "ERROR: Failed to create atlas compute PSOs.\n"; return false; }
+
+    ctx.featherAlbAlpha = makeAtlas2048(ctx.device);
+    ctx.featherNrmH     = makeAtlas2048(ctx.device);
+    ctx.featherRMA      = makeAtlas2048(ctx.device);
+    ctx.surfaceAlbRough = makeAtlas2048(ctx.device);
+    ctx.surfaceNrmAO    = makeAtlas2048(ctx.device);
+
+    id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+    id<MTLComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+    MTLSize tg = MTLSizeMake(8, 8, 1), grid = MTLSizeMake(256, 256, 1);
+    [ce setComputePipelineState:cpsF];
+    [ce setTexture:ctx.featherAlbAlpha atIndex:0];
+    [ce setTexture:ctx.featherNrmH atIndex:1];
+    [ce setTexture:ctx.featherRMA atIndex:2];
+    [ce dispatchThreadgroups:grid threadsPerThreadgroup:tg];
+    [ce setComputePipelineState:cpsS];
+    [ce setTexture:ctx.surfaceAlbRough atIndex:0];
+    [ce setTexture:ctx.surfaceNrmAO atIndex:1];
+    [ce setTexture:ctx.featherRMA atIndex:2];
+    [ce dispatchThreadgroups:grid threadsPerThreadgroup:tg];
+    [ce endEncoding];
+
+    id<MTLBlitCommandEncoder> be = [cmd blitCommandEncoder];
+    [be generateMipmapsForTexture:ctx.featherAlbAlpha];
+    [be generateMipmapsForTexture:ctx.featherNrmH];
+    [be generateMipmapsForTexture:ctx.featherRMA];
+    [be generateMipmapsForTexture:ctx.surfaceAlbRough];
+    [be generateMipmapsForTexture:ctx.surfaceNrmAO];
+    [be endEncoding];
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    ctx.startupAtlasBakeMs = (cmd.GPUEndTime - cmd.GPUStartTime) * 1000.0;
+    std::cout << "[Arena R6] Baked 5x 2048x2048 (11-mip) GPU Atlases in " << std::fixed << std::setprecision(2)
+              << ctx.startupAtlasBakeMs << " ms\n";
+    return true;
+}
 
 inline ArenaInstance makeIdentityInstance(Vec3 offset = {0, 0, 0}, float rotZ = 0.0f) {
     float c = std::cos(rotZ), s = std::sin(rotZ);
@@ -84,6 +155,8 @@ inline ArenaInstance composeWorldInstance(const ArenaInstance& localInst, Vec3 r
     out.row0 = {col0.x, col1.x, col2.x, t.x};
     out.row1 = {col0.y, col1.y, col2.y, t.y};
     out.row2 = {col0.z, col1.z, col2.z, t.z};
+    Vec3 bn = rotVec(localInst.bodyNormal_ao.x, localInst.bodyNormal_ao.y, localInst.bodyNormal_ao.z);
+    out.bodyNormal_ao = {bn, localInst.bodyNormal_ao.w};
     return out;
 }
 
@@ -178,7 +251,7 @@ inline BenchScenarioResult runBenchmarkScenario(
 
     uint64_t totalBytes = ctx.bareGPU.vb.length + ctx.bareGPU.ib.length
                         + ctx.featherLibGPU.vb.length + ctx.featherLibGPU.ib.length
-                        + 2048ULL * 2048ULL * 4ULL; // 2048x2048 Depth32F shadow map
+                        + 2048ULL * 2048ULL * 4ULL + 5ULL * 2048ULL * 2048ULL * 4ULL * 4ULL / 3ULL; // shadow + 5 mipmapped 2048px atlases
     id<MTLBuffer> bareInstBuf = [ctx.device newBufferWithBytes:bareInsts.data()
                                                        length:bareInsts.size() * sizeof(ArenaInstance)
                                                       options:MTLResourceStorageModeShared];
@@ -259,7 +332,13 @@ inline BenchScenarioResult runBenchmarkScenario(
             [enc setVertexBytes:&u length:sizeof(FrameUniforms) atIndex:0];
             [enc setFragmentBytes:&u length:sizeof(FrameUniforms) atIndex:0];
             [enc setFragmentTexture:ctx.shadowMap atIndex:0];
+            [enc setFragmentTexture:ctx.featherAlbAlpha atIndex:1];
+            [enc setFragmentTexture:ctx.featherNrmH atIndex:2];
+            [enc setFragmentTexture:ctx.featherRMA atIndex:3];
+            [enc setFragmentTexture:ctx.surfaceAlbRough atIndex:4];
+            [enc setFragmentTexture:ctx.surfaceNrmAO atIndex:5];
             [enc setFragmentSamplerState:ctx.shadowSampler atIndex:0];
+            [enc setFragmentSamplerState:ctx.anisoSampler atIndex:1];
 
             // Ground & sky
             [enc setVertexBuffer:ctx.groundGPU.vb offset:0 atIndex:1];
@@ -308,7 +387,8 @@ inline BenchScenarioResult runBenchmarkScenario(
 }
 
 inline void writeBenchmarkJSON(
-    const std::string& outPath, const char* deviceName, const std::vector<BenchScenarioResult>& results
+    const std::string& outPath, const char* deviceName, double startupAtlasBakeMs,
+    const std::vector<BenchScenarioResult>& results
 ) {
     std::ofstream jf(outPath);
     jf << std::fixed << std::setprecision(4);
@@ -320,6 +400,8 @@ inline void writeBenchmarkJSON(
        << "  \"resolution\": \"1920x1080\",\n"
        << "  \"msaa_samples\": 4,\n"
        << "  \"shadow_map\": \"2048x2048_PCF3x3\",\n"
+       << "  \"gpu_baked_atlases\": \"5x_2048x2048_11mip_aniso16x\",\n"
+       << "  \"startup_atlas_bake_ms\": " << startupAtlasBakeMs << ",\n"
        << "  \"warmup_frames\": 30,\n"
        << "  \"measured_frames\": 200,\n"
        << "  \"secondary_hardware_rtx3060ti\": \"untested_on_this_host\",\n"
