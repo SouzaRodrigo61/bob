@@ -1,36 +1,29 @@
-// Bob Procedural Biome Generation — Layer 2: GPU Bezier Grass & Ground Renderer
-// Voronoi Clumping + Hard Stone-Top Exclusion + Distance Widening + Indirect DrawProcedural
-// (7/5/3-vert Cubic Bezier ribbons, 0 alpha-test cards) + Root Color Matching + Normal Inheritance
-// + 2-Layer Wind + Golden-Hour SSS + AgX. Targets: Metal / SPIR-V / HLSL. MIT/Apache-2.0.
+// Bob Procedural Biome Generation — Layer 2 (R2): 11v/5v/3v Bezier Grass, Crevice Bursts & Shadow Map
+// Dual-Cascade Surface Clipmap + Toksvig/fwidth Anti-Speckle + Moss R3 Charlie Sheen Fuzz
+// + 11v/5v/3v Cubic Bezier Ribbons + V-Fold Midrib + Real Directional Shadow Map (PCF 3x3).
+// Targets: Metal MSL (macOS), Vulkan SPIR-V, D3D12 HLSL SM 6.0 (Windows). MIT/Apache-2.0.
 
 module grass_gpu;
 
 import biome_field;
+import moss_r3_bridge;
 import surface_lod;
 
 public static const float GG_PI  = 3.14159265358979323846f;
 public static const float GG_TAU = 6.28318530717958647692f;
 
 public struct GrassFrameUniforms {
-    public float4x4 view_proj;
-    public float4   camera_pos_exp;    // xyz = cam_pos, w = exposure
-    public float4   camera_fwd_time;   // xyz = cam_fwd, w = wind_time_s
-    public float4   light_dir_sun;     // xyz = sun_dir, w = sun_intensity
-    public float4   light_col_amb;     // rgb = sun_color, w = ambient_intensity
-    public float4   clip_origin_span;  // xy = origin_xz, z = span_m, w = inv_span_m
-    public float4   grid_origin_cell;  // xy = grid_origin_xz, z = cell_m, w = max_dist_m
-    public float4   sky_right_aspect;  // xyz = cam_right, w = aspect
-    public float4   sky_up_tanfov;     // xyz = cam_up, w = tan(fov/2)
-    public uint4    grid_cfg;          // x = grid_w, y = grid_h, z = max_per_tier, w = seed
-    public float4   wind_fog_cfg;      // xy = wind_dir, z = wind_strength, w = aerial_density
-    public float4   frustum_planes[4]; // left, right, bottom, top (xyz normal, w dist)
+    public float4x4 view_proj, light_view_proj;
+    public float4   camera_pos_exp, camera_fwd_time, light_dir_sun, light_col_amb;
+    public float4   clip_origin_span, near_origin_span, grid_origin_cell;
+    public float4   sky_right_aspect, sky_up_tanfov;
+    public uint4    grid_cfg;
+    public float4   wind_fog_cfg;
+    public float4   frustum_planes[4];
 };
 
 public struct GrassBladeInstance {
-    public float4 pos_height;       // xyz = world pos (root), w = blade height (m)
-    public float4 root_alb_width;   // rgb = clipmap linear albedo, a = base width (m)
-    public float4 gnorm_bend;       // xyz = clipmap ground normal, w = bend amount
-    public float4 yaw_tilt_tint_dry;// x = yaw, y = tilt, z = clump tint [0..1], w = tip dryness/clump_ao
+    public float4 pos_height, root_alb_width, gnorm_bend, yaw_tilt_tint_dry;
 };
 
 public struct DrawIndirectArgs {
@@ -45,147 +38,49 @@ static uint gg_pcg(uint v) {
 
 static float2 gg_hash22(int2 p, uint seed) {
     uint h1 = gg_pcg(asuint(p.x) ^ gg_pcg(asuint(p.y) ^ (seed * 0x9E3779B9u)));
-    uint h2 = gg_pcg(h1 ^ 0x85EBCA6Bu);
-    return float2(h1 & 0x00FFFFFFu, h2 & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+    return float2(h1 & 0x00FFFFFFu, gg_pcg(h1 ^ 0x85EBCA6Bu) & 0x00FFFFFFu) * (1.0f / 16777216.0f);
 }
 
 static float gg_hash21(int2 p, uint seed) {
-    uint h = gg_pcg(asuint(p.x) ^ gg_pcg(asuint(p.y) ^ (seed * 0xC2B2AE35u)));
-    return float(h & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+    return float(gg_pcg(asuint(p.x) ^ gg_pcg(asuint(p.y) ^ (seed * 0xC2B2AE35u))) & 0x00FFFFFFu) * (1.0f / 16777216.0f);
 }
 
-struct VoronoiClump {
-    float2 center_xz;
-    float  dist_norm, height_scale, tint, lean_yaw, dryness, tuft_active;
-};
+struct VoronoiClump { float2 center_xz; float dist_norm, height_scale, tint, lean_yaw, dryness, tuft_active; };
 
 static VoronoiClump gg_eval_voronoi_clump(float2 world_xz, float clump_size_m, uint seed) {
-    float2 q = world_xz / max(clump_size_m, 0.05f);
+    float2 q = world_xz / max(clump_size_m, 0.05f), f = frac(q), best_pt = float2(0.5f, 0.5f);
     int2 base = int2(floor(q)), best_cell = base;
-    float2 f = frac(q), best_pt = float2(0.5f, 0.5f);
     float best_d2 = 1e9f;
     for (int dy = -1; dy <= 1; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
             int2 cell = base + int2(dx, dy);
             float2 pt = float2(float(dx), float(dy)) + lerp(float2(0.14f), float2(0.86f), gg_hash22(cell, seed ^ 0x517CC1B7u));
-            float2 d = f - pt;
-            float d2 = dot(d, d);
+            float2 d = f - pt; float d2 = dot(d, d);
             if (d2 < best_d2) { best_d2 = d2; best_cell = cell; best_pt = pt; }
         }
     }
     float2 r1 = gg_hash22(best_cell, seed ^ 0x9E3779B9u), r2 = gg_hash22(best_cell, seed ^ 0x27D4EB2Fu);
-    VoronoiClump c;
-    c.center_xz    = (float2(base) + best_pt) * clump_size_m;
-    c.dist_norm    = saturate(sqrt(best_d2) * 1.45f);
-    c.height_scale = lerp(0.52f, 1.38f, r1.x);
-    c.tint         = r1.y;
-    c.lean_yaw     = r2.x * GG_TAU;
-    c.dryness      = r2.y;
-    c.tuft_active  = gg_hash21(best_cell, seed ^ 0xDEAD1234u);
+    VoronoiClump c = { (float2(base) + best_pt) * clump_size_m, saturate(sqrt(best_d2) * 1.45f),
+                       lerp(0.54f, 1.38f, r1.x), r1.y, r2.x * GG_TAU, r2.y, gg_hash21(best_cell, seed ^ 0xDEAD1234u) };
     return c;
 }
 
-[shader("compute")]
-[numthreads(3, 1, 1)]
-public void cs_clear_indirect(uint3 tid : SV_DispatchThreadID, RWStructuredBuffer<DrawIndirectArgs> args) {
-    uint t = tid.x;
-    if (t >= 3u) return;
-    static const uint kVerts[3] = { 7u, 5u, 3u };
-    DrawIndirectArgs a = { kVerts[t], 0u, 0u, 0u };
-    args[t] = a;
+static float gg_sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, float4 lclip, float bias) {
+    float3 p = lclip.xyz / max(lclip.w, 1e-5f);
+    float2 uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);
+    if (uv.x < 0.01f || uv.x > 0.99f || uv.y < 0.01f || uv.y > 0.99f || p.z <= 0.0f || p.z >= 1.0f) return 1.0f;
+    float vis = 0.0f;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+            vis += (p.z - bias <= smap.SampleLevel(ssamp, uv + float2(float(x), float(y)) * (1.0f / 2048.0f), 0.0f)) ? 1.0f : 0.0f;
+    return vis * (1.0f / 9.0f);
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-public void cs_scatter_grass(
-    uint3 tid : SV_DispatchThreadID,
-    ConstantBuffer<GrassFrameUniforms> u,
-    Texture2D<float4> clip_tex0, Texture2D<float4> clip_tex1, SamplerState lin_samp,
-    RWStructuredBuffer<GrassBladeInstance> out_instances,
-    RWStructuredBuffer<DrawIndirectArgs> io_args
+static void gg_eval_bezier_vertex(
+    GrassBladeInstance b, uint vid, uint tier_id, GrassFrameUniforms u,
+    out float3 out_wp, out float3 out_n, out float out_side, out float out_t
 ) {
-    if (tid.x >= u.grid_cfg.x || tid.y >= u.grid_cfg.y) return;
-    int2 cell = int2(int(tid.x), int(tid.y));
-    uint seed = u.grid_cfg.w;
-    float2 world_xz = u.grid_origin_cell.xy + (float2(tid.xy) + gg_hash22(cell, seed ^ 0x13579BDFu)) * u.grid_origin_cell.z;
-    float2 uv_clip = (world_xz - u.clip_origin_span.xy) * u.clip_origin_span.w;
-    if (uv_clip.x < 0.01f || uv_clip.x > 0.99f || uv_clip.y < 0.01f || uv_clip.y > 0.99f) return;
-
-    // 4-tap 7mm stone-edge erosion on fertility: allows mossy-crevice tufts while blocking stone tops!
-    float duv = 0.007f * u.clip_origin_span.w;
-    float f_c = clip_tex1.SampleLevel(lin_samp, uv_clip, 0.0f).a;
-    float f_min = min(f_c, min(
-        min(clip_tex1.SampleLevel(lin_samp, uv_clip + float2(duv, 0.0f), 0.0f).a,
-            clip_tex1.SampleLevel(lin_samp, uv_clip - float2(duv, 0.0f), 0.0f).a),
-        min(clip_tex1.SampleLevel(lin_samp, uv_clip + float2(0.0f, duv), 0.0f).a,
-            clip_tex1.SampleLevel(lin_samp, uv_clip - float2(0.0f, duv), 0.0f).a)
-    ));
-    if (f_min < 0.24f) return; // HARD RULE: 0 blades on stone tops
-
-    SurfaceClipmapSample surf = sample_surface_clipmap(clip_tex0, clip_tex1, lin_samp, world_xz, u.clip_origin_span.xy, u.clip_origin_span.w, seed);
-    float3 root_pos = float3(world_xz.x, surf.height - 0.006f, world_xz.y);
-    float dist = length(root_pos - u.camera_pos_exp.xyz);
-    if (dist < 0.25f || dist > u.grid_origin_cell.w) return;
-    for (int p = 0; p < 4; ++p) {
-        if (dot(u.frustum_planes[p].xyz, root_pos) + u.frustum_planes[p].w < -0.35f) return;
-    }
-
-    // Voronoi Clumping: distinct organic tufts with natural gaps (zero spiky carpet!)
-    float on_trail = eval_biome_path_fast(world_xz, seed);
-    VoronoiClump clump = gg_eval_voronoi_clump(world_xz, lerp(0.30f, 0.22f, on_trail), seed);
-
-    // On the stone trail, ~42% of Voronoi cells form lush focused mossy-crevice tufts!
-    if (on_trail > 0.45f && clump.tuft_active > 0.42f) return;
-    float clump_mask = 1.0f - smoothstep(0.48f, 0.98f, clump.dist_norm);
-    if (clump_mask < 0.12f) return;
-
-    // Distance thinning (cull 75-85% far) + Distance Widening
-    float far_t = saturate((dist - 4.0f) / max(u.grid_origin_cell.w - 4.0f, 1.0f));
-    float keep_prob = lerp(1.0f, 0.20f, far_t * far_t) * smoothstep(0.24f, 0.72f, f_min) * lerp(0.42f, 1.0f, clump_mask);
-    if (gg_hash21(cell, seed ^ 0xA5A55A5Au) > keep_prob) return;
-
-    float2 rnd_b = gg_hash22(cell, seed ^ 0xF00DCAFEu);
-    float2 from_c = world_xz - clump.center_xz;
-    float radial_yaw = (dot(from_c, from_c) > 1e-6f) ? atan2(from_c.y, from_c.x) : clump.lean_yaw;
-    float yaw = lerp(clump.lean_yaw, radial_yaw, 0.72f) + (rnd_b.x - 0.5f) * 1.05f;
-
-    // Slender, varied grass blades: shorter perky tufts in trail crevices, lush arching grass on banks
-    float bank_scale = lerp(1.18f, 0.66f, on_trail);
-    float height_m = (0.08f + 0.17f * rnd_b.y) * clump.height_scale * bank_scale * lerp(0.68f, 1.12f, clump_mask);
-    float width_m  = lerp(0.0032f, 0.0058f, rnd_b.x) * lerp(1.0f, 2.75f, far_t); // Ultra-crisp near, widened far!
-    float tilt     = lerp(0.20f, 0.68f, clump.dist_norm * 0.62f + rnd_b.y * 0.38f);
-    float bend     = lerp(0.28f, 0.74f, rnd_b.x) * (0.72f + 0.52f * tilt);
-
-    uint tier = (dist < 4.5f) ? 0u : ((dist < 10.5f) ? 1u : 2u);
-    uint slot = 0u;
-    InterlockedAdd(io_args[tier].instanceCount, 1u, slot);
-    if (slot >= u.grid_cfg.z) return;
-
-    GrassBladeInstance inst;
-    inst.pos_height = float4(root_pos, height_m);
-    inst.root_alb_width = float4(surf.albedo, width_m);
-    inst.gnorm_bend = float4(surf.normal, bend);
-    inst.yaw_tilt_tint_dry = float4(yaw, tilt, clump.tint, clump.dryness);
-    out_instances[tier * u.grid_cfg.z + slot] = inst;
-}
-
-public struct GrassVSOut {
-    public float4 clip_pos    : SV_Position;
-    public float3 world_pos   : TEXCOORD0;
-    public float3 normal_w    : TEXCOORD1;
-    public float3 root_albedo : TEXCOORD2;
-    public float4 blade_uv_td : TEXCOORD3;
-};
-
-[shader("vertex")]
-public GrassVSOut vs_grass_blade(
-    uint vid : SV_VertexID, uint iid : SV_InstanceID,
-    ConstantBuffer<GrassFrameUniforms> u,
-    StructuredBuffer<GrassBladeInstance> instances,
-    uniform uint tier_id
-) {
-    GrassBladeInstance b = instances[tier_id * u.grid_cfg.z + iid];
-    uint total_v = (tier_id == 0u) ? 7u : ((tier_id == 1u) ? 5u : 3u);
+    uint total_v = (tier_id == 0u) ? 11u : ((tier_id == 1u) ? 5u : 3u);
     uint segs = (total_v - 1u) / 2u;
     bool is_tip = (vid == total_v - 1u);
     float t = is_tip ? 1.0f : (float(vid / 2u) / float(segs));
@@ -194,167 +89,233 @@ public GrassVSOut vs_grass_blade(
     float3 root = b.pos_height.xyz;
     float h = b.pos_height.w, w0 = b.root_alb_width.w, yaw = b.yaw_tilt_tint_dry.x;
     float tilt = b.yaw_tilt_tint_dry.y, bend = b.gnorm_bend.w;
-    float3 dir_xz = float3(cos(yaw), 0.0f, sin(yaw));
-    float3 side_v = float3(-dir_xz.z, 0.0f, dir_xz.x);
-    float3 up_v   = normalize(lerp(float3(0.0f, 1.0f, 0.0f), b.gnorm_bend.xyz, 0.30f));
+    float3 dir_xz = float3(cos(yaw), 0.0f, sin(yaw)), side_v = float3(-dir_xz.z, 0.0f, dir_xz.x);
+    float3 up_v = normalize(lerp(float3(0.0f, 1.0f, 0.0f), b.gnorm_bend.xyz, 0.30f));
 
-    // 2-Layer Procedural Wind (macro gust + per-blade flutter)
     float time = u.camera_fwd_time.w;
     float2 wdir = normalize(u.wind_fog_cfg.xy + float2(1e-4f, 0.0f));
     float w_wave = sin(dot(root.xz, wdir) * 0.72f + time * 1.55f) * 0.65f + 0.35f
                  + sin(time * 4.3f + root.x * 5.7f + root.z * 6.3f) * 0.25f;
-    float3 wind_off = float3(wdir.x, -0.22f, wdir.y) * (w_wave * u.wind_fog_cfg.z * h * 0.38f);
+    float3 wind_off = float3(wdir.x, -0.20f, wdir.y) * (w_wave * u.wind_fog_cfg.z * h * 0.34f);
 
-    // Graceful Cubic Bezier Arc P0..P3
-    float3 p0 = float3(0.0f);
-    float3 p1 = up_v * (h * 0.40f) + dir_xz * (h * tilt * 0.24f);
-    float3 p2 = up_v * (h * 0.78f) + dir_xz * (h * (tilt * 0.65f + bend * 0.35f)) + wind_off * 0.45f;
-    float3 p3 = up_v * (h * (1.0f - bend * 0.34f)) + dir_xz * (h * (tilt + bend * 0.78f)) + wind_off;
+    float3 p0 = float3(0.0f), p1 = up_v * (h * 0.42f) + dir_xz * (h * tilt * 0.22f);
+    float3 p2 = up_v * (h * 0.80f) + dir_xz * (h * (tilt * 0.64f + bend * 0.34f)) + wind_off * 0.45f;
+    float3 p3 = up_v * (h * (1.0f - bend * 0.32f)) + dir_xz * (h * (tilt + bend * 0.76f)) + wind_off;
 
     float omt = 1.0f - t;
-    float3 pos_loc = (omt * omt * omt) * p0 + (3.0f * omt * omt * t) * p1
-                   + (3.0f * omt * t * t) * p2 + (t * t * t) * p3;
+    float3 pos_loc = (omt * omt * omt) * p0 + (3.0f * omt * omt * t) * p1 + (3.0f * omt * t * t) * p2 + (t * t * t) * p3;
     float3 tang = normalize((3.0f * omt * omt) * (p1 - p0) + (6.0f * omt * t) * (p2 - p1) + (3.0f * t * t) * (p3 - p2));
-
-    float taper = saturate(1.0f - t * t * 0.88f) * (1.0f - smoothstep(0.78f, 1.0f, t));
-    float3 world_pos = root + pos_loc + side_v * (side * w0 * taper);
+    out_wp = root + pos_loc + side_v * (side * w0 * pow(saturate(1.0f - t), 1.35f));
 
     float3 blade_n = normalize(cross(side_v, tang));
-    float3 view_v = normalize(u.camera_pos_exp.xyz - world_pos);
-    if (dot(blade_n, view_v) < 0.0f) blade_n = -blade_n;
-    blade_n = normalize(blade_n + side_v * (side * 0.32f));
+    if (dot(blade_n, normalize(u.camera_pos_exp.xyz - out_wp)) < 0.0f) blade_n = -blade_n;
+    blade_n = normalize(blade_n + side_v * (side * 0.48f));
+    out_n = normalize(lerp(b.gnorm_bend.xyz, blade_n, smoothstep(0.0f, 0.42f, t)));
+    out_side = side; out_t = t;
+}
 
-    // Normal Inheritance at root -> eliminates dark contact seam
-    float3 final_n = normalize(lerp(b.gnorm_bend.xyz, blade_n, smoothstep(0.0f, 0.42f, t)));
+[shader("compute")] [numthreads(3, 1, 1)]
+public void cs_clear_indirect(uint3 tid : SV_DispatchThreadID, RWStructuredBuffer<DrawIndirectArgs> args) {
+    if (tid.x >= 3u) return;
+    static const uint kVerts[3] = { 11u, 5u, 3u };
+    DrawIndirectArgs a = { kVerts[tid.x], 0u, 0u, 0u };
+    args[tid.x] = a;
+}
 
-    GrassVSOut o;
-    o.clip_pos = mul(u.view_proj, float4(world_pos, 1.0f));
-    o.world_pos = world_pos; o.normal_w = final_n; o.root_albedo = b.root_alb_width.rgb;
-    o.blade_uv_td = float4(side, t, b.yaw_tilt_tint_dry.z, b.yaw_tilt_tint_dry.w);
+[shader("compute")] [numthreads(8, 8, 1)]
+public void cs_scatter_grass(
+    uint3 tid : SV_DispatchThreadID, ConstantBuffer<GrassFrameUniforms> u,
+    Texture2D<float4> clip_tex0, Texture2D<float4> clip_tex1, SamplerState lin_samp,
+    RWStructuredBuffer<GrassBladeInstance> out_instances, RWStructuredBuffer<DrawIndirectArgs> io_args
+) {
+    if (tid.x >= u.grid_cfg.x || tid.y >= u.grid_cfg.y) return;
+    int2 cell = int2(int(tid.x), int(tid.y)); uint seed = u.grid_cfg.w;
+    float2 world_xz = u.grid_origin_cell.xy + (float2(tid.xy) + gg_hash22(cell, seed ^ 0x13579BDFu)) * u.grid_origin_cell.z;
+    float2 uv_clip = (world_xz - u.clip_origin_span.xy) * u.clip_origin_span.w;
+    if (uv_clip.x < 0.01f || uv_clip.x > 0.99f || uv_clip.y < 0.01f || uv_clip.y > 0.99f) return;
+
+    float duv = 0.007f * u.clip_origin_span.w;
+    float f_min = min(clip_tex1.SampleLevel(lin_samp, uv_clip, 0.0f).a, min(
+        min(clip_tex1.SampleLevel(lin_samp, uv_clip + float2(duv, 0.0f), 0.0f).a, clip_tex1.SampleLevel(lin_samp, uv_clip - float2(duv, 0.0f), 0.0f).a),
+        min(clip_tex1.SampleLevel(lin_samp, uv_clip + float2(0.0f, duv), 0.0f).a, clip_tex1.SampleLevel(lin_samp, uv_clip - float2(0.0f, duv), 0.0f).a)));
+    if (f_min < 0.24f) return; // HARD RULE: 0 blades on stone tops
+
+    SurfaceClipmapSample surf = sample_surface_clipmap(clip_tex0, clip_tex1, lin_samp, world_xz, u.clip_origin_span.xy, u.clip_origin_span.w, seed);
+    float3 root_pos = float3(world_xz.x, surf.height - 0.005f, world_xz.y);
+    float dist = length(root_pos - u.camera_pos_exp.xyz);
+    if (dist < 0.25f || dist > u.grid_origin_cell.w) return;
+    for (int p = 0; p < 4; ++p) if (dot(u.frustum_planes[p].xyz, root_pos) + u.frustum_planes[p].w < -0.35f) return;
+
+    float on_trail = eval_biome_path_fast(world_xz, seed);
+    VoronoiClump clump = gg_eval_voronoi_clump(world_xz, lerp(0.30f, 0.22f, on_trail), seed);
+    if (on_trail > 0.40f && clump.tuft_active > 0.45f) return;
+    float clump_mask = 1.0f - smoothstep(0.46f, 0.98f, clump.dist_norm);
+    if (clump_mask < 0.12f) return;
+
+    float far_t = saturate((dist - 4.2f) / max(u.grid_origin_cell.w - 4.2f, 1.0f));
+    float keep_prob = lerp(1.0f, 0.18f, far_t * far_t) * smoothstep(0.24f, 0.72f, f_min) * lerp(0.45f, 1.0f, clump_mask);
+    if (gg_hash21(cell, seed ^ 0xA5A55A5Au) > keep_prob) return;
+
+    bool is_crevice = (on_trail > 0.35f && dist < 8.5f);
+    uint burst_n = is_crevice ? 4u : 1u;
+    uint tier = (dist < 6.0f) ? 0u : ((dist < 11.5f) ? 1u : 2u);
+
+    for (uint b = 0u; b < burst_n; ++b) {
+        float2 rnd_b = gg_hash22(cell + int2(int(b) * 17, int(b) * 31), seed ^ 0xF00DCAFEu);
+        float2 sub_xz = world_xz + (is_crevice ? ((rnd_b - 0.5f) * 0.024f) : float2(0.0f));
+        if (is_crevice && b > 0u) {
+            if (clip_tex1.SampleLevel(lin_samp, saturate((sub_xz - u.clip_origin_span.xy) * u.clip_origin_span.w), 0.0f).a < 0.24f) continue;
+        }
+        float2 from_c = sub_xz - clump.center_xz;
+        float radial_yaw = (dot(from_c, from_c) > 1e-6f) ? atan2(from_c.y, from_c.x) : clump.lean_yaw;
+        float yaw = lerp(clump.lean_yaw, radial_yaw, is_crevice ? 0.80f : 0.68f) + (rnd_b.x - 0.5f) * (is_crevice ? 2.2f : 1.05f);
+        float height_m = is_crevice ? lerp(0.065f, 0.175f, rnd_b.y) * lerp(0.75f, 1.12f, clump_mask)
+                                    : (0.11f + 0.19f * rnd_b.y) * clump.height_scale * lerp(0.72f, 1.14f, clump_mask);
+        float width_m = lerp(0.0020f, 0.0038f, rnd_b.x) * lerp(1.0f, 2.85f, far_t);
+        float tilt = lerp(0.24f, is_crevice ? 0.82f : 0.66f, clump.dist_norm * 0.55f + rnd_b.y * 0.45f);
+        float bend = lerp(0.26f, 0.72f, rnd_b.x) * (0.72f + 0.48f * tilt);
+
+        uint slot = 0u; InterlockedAdd(io_args[tier].instanceCount, 1u, slot);
+        if (slot >= u.grid_cfg.z) return;
+        GrassBladeInstance inst = { float4(sub_xz.x, root_pos.y, sub_xz.y, height_m), float4(surf.albedo, width_m),
+                                    float4(surf.normal, bend), float4(yaw, tilt, clump.tint, clump.dryness) };
+        out_instances[tier * u.grid_cfg.z + slot] = inst;
+    }
+}
+
+public struct GrassVSOut {
+    public float4 clip_pos : SV_Position;
+    public float3 world_pos : TEXCOORD0, normal_w : TEXCOORD1, root_albedo : TEXCOORD2;
+    public float4 blade_uv_td : TEXCOORD3, light_clip : TEXCOORD4;
+};
+
+[shader("vertex")]
+public float4 vs_grass_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID, ConstantBuffer<GrassFrameUniforms> u,
+                              StructuredBuffer<GrassBladeInstance> instances, uniform uint tier_id) : SV_Position {
+    float3 wp, wn; float s, t;
+    gg_eval_bezier_vertex(instances[tier_id * u.grid_cfg.z + iid], vid, tier_id, u, wp, wn, s, t);
+    return mul(u.light_view_proj, float4(wp, 1.0f));
+}
+
+[shader("vertex")]
+public GrassVSOut vs_grass_blade(uint vid : SV_VertexID, uint iid : SV_InstanceID, ConstantBuffer<GrassFrameUniforms> u,
+                                 StructuredBuffer<GrassBladeInstance> instances, uniform uint tier_id) {
+    GrassBladeInstance b = instances[tier_id * u.grid_cfg.z + iid];
+    float3 wp, wn; float s, t;
+    gg_eval_bezier_vertex(b, vid, tier_id, u, wp, wn, s, t);
+    GrassVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, wn, b.root_alb_width.rgb,
+                     float4(s, t, b.yaw_tilt_tint_dry.z, b.yaw_tilt_tint_dry.w), mul(u.light_view_proj, float4(wp, 1.0f)) };
     return o;
 }
 
 [shader("fragment")]
-public float4 fs_grass_blade(GrassVSOut inp, ConstantBuffer<GrassFrameUniforms> u) : SV_Target0 {
-    float u_lat = inp.blade_uv_td.x, v = saturate(inp.blade_uv_td.y);
-    float tint = inp.blade_uv_td.z, dry = inp.blade_uv_td.w;
-
-    // Deep rich temperate forest grass palette (rich emerald shadows -> golden-green tips)
-    float3 base_g = lerp(float3(0.018f, 0.044f, 0.010f), float3(0.032f, 0.062f, 0.014f), tint);
-    float3 tip_g  = lerp(float3(0.062f, 0.118f, 0.018f), float3(0.120f, 0.155f, 0.028f), tint);
-    float3 blade_alb = lerp(base_g, tip_g, smoothstep(0.12f, 0.88f, v));
-    blade_alb = lerp(blade_alb, float3(0.165f, 0.125f, 0.042f), smoothstep(0.68f, 1.0f, v) * dry * 0.55f);
-    blade_alb *= lerp(0.88f, 1.08f, 1.0f - abs(u_lat));
-
-    // Root Color Matching: seamless fusion with clipmap moss/soil underneath
-    float3 albedo = lerp(inp.root_albedo, blade_alb, smoothstep(0.0f, 0.35f, v));
+public float4 fs_grass_blade(GrassVSOut inp, ConstantBuffer<GrassFrameUniforms> u,
+                             Texture2D<float> shd_tex, SamplerState shd_samp) : SV_Target0 {
+    float u_lat = inp.blade_uv_td.x, v = saturate(inp.blade_uv_td.y), tint = inp.blade_uv_td.z, dry = inp.blade_uv_td.w;
+    float3 base_g = lerp(float3(0.015f, 0.042f, 0.008f), float3(0.030f, 0.060f, 0.012f), tint);
+    float3 tip_g  = lerp(float3(0.058f, 0.118f, 0.016f), float3(0.125f, 0.158f, 0.026f), tint);
+    float3 blade_alb = lerp(lerp(base_g, tip_g, smoothstep(0.10f, 0.86f, v)), float3(0.175f, 0.132f, 0.040f), smoothstep(0.65f, 1.0f, v) * dry * 0.58f);
+    blade_alb *= lerp(0.84f, 1.08f, smoothstep(0.0f, 0.75f, abs(u_lat)));
+    float3 albedo = lerp(inp.root_albedo, blade_alb, smoothstep(0.0f, 0.34f, v));
 
     float3 N = normalize(inp.normal_w), V = normalize(u.camera_pos_exp.xyz - inp.world_pos);
     float3 L = normalize(u.light_dir_sun.xyz), H = normalize(V + L);
-    float rough = lerp(0.68f, 0.44f, v);
-    float NdotL = saturate(dot(N, L) * 0.78f + 0.22f), NdotV = max(dot(N, V), 0.06f);
-    float NdotH = saturate(dot(N, H)), VdotH = saturate(dot(V, H));
-
+    float rough = lerp(0.66f, 0.40f, v), NdotL = saturate(dot(N, L) * 0.78f + 0.22f), NdotV = max(dot(N, V), 0.06f);
+    float shd = lerp(0.45f, 1.0f, gg_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0014f));
     float dapple = eval_biome_sun_fast(inp.world_pos.xz, u.grid_cfg.w);
-    float3 spec = float3(lod_ggx_specular_h(half(NdotH), half(NdotV), half(NdotL), half(VdotH), half(rough), half3(0.032h)));
-    // Golden-Hour Backlit SSS Translucency on upper blade tips
-    float sss_view = pow(saturate(dot(V, -(L + N * 0.28f))), 3.5f);
-    float sss_mask = smoothstep(0.22f, 0.94f, v) * (0.22f + 0.78f * sss_view);
-    float3 sss_col = lerp(float3(0.18f, 0.26f, 0.032f), float3(0.32f, 0.26f, 0.048f), dry) * (0.85f * sss_mask);
+    float3 spec = float3(lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), half(rough), half3(0.032h)));
+    float sss_mask = smoothstep(0.20f, 0.94f, v) * (0.24f + 0.76f * pow(saturate(dot(V, -(L + N * 0.26f))), 3.4f));
+    float3 sss_col = lerp(float3(0.20f, 0.29f, 0.032f), float3(0.36f, 0.28f, 0.048f), dry) * (0.92f * sss_mask);
 
-    // Rich clump depth AO (darker inside tuft base, bright sunlit crown)
-    float root_ao = lerp(0.42f, 1.0f, smoothstep(0.0f, 0.52f, v));
-    float3 sun_rad = u.light_col_amb.rgb * (u.light_dir_sun.w * dapple);
-    float3 direct = (albedo * (NdotL / GG_PI) + spec * saturate(dot(N, L)) * 0.55f + sss_col) * sun_rad * root_ao;
-    float3 env_d = lerp(float3(0.14f, 0.12f, 0.08f), float3(0.26f, 0.34f, 0.44f), saturate(N.y * 0.5f + 0.5f));
-    float3 ambient = albedo * env_d * (u.light_col_amb.w * root_ao);
-
+    float root_ao = lerp(0.34f, 1.0f, smoothstep(0.0f, 0.54f, v));
+    float3 direct = (albedo * (NdotL / GG_PI) + spec * saturate(dot(N, L)) * 0.55f + sss_col) * (u.light_col_amb.rgb * (u.light_dir_sun.w * dapple * shd)) * root_ao;
+    float3 env_d = lerp(float3(0.11f, 0.11f, 0.08f), float3(0.22f, 0.34f, 0.52f), saturate(N.y * 0.5f + 0.5f));
+    half3 rad = half3(direct + albedo * env_d * (u.light_col_amb.w * root_ao));
     float dist = length(u.camera_pos_exp.xyz - inp.world_pos);
-    half3 rad = half3(direct + ambient);
-    half fog_t = half(1.0f - exp(-max(dist - 5.5f, 0.0f) * u.wind_fog_cfg.w));
-    half3 fog_col = lerp(half3(0.18h, 0.15h, 0.11h), half3(0.72h, 0.52h, 0.28h), pow(saturate(dot(half3(-V), half3(L))), 2.8h));
-    rad = lerp(rad, fog_col * half(u.light_dir_sun.w * 0.16f), fog_t);
-    return float4(float3(lod_agx_h(rad * half(u.camera_pos_exp.w))), 1.0f);
+    half fog_t = half(1.0f - exp(-max(dist - 6.5f, 0.0f) * u.wind_fog_cfg.w));
+    half3 fog_col = lerp(half3(0.16h, 0.18h, 0.22h), half3(0.86h, 0.58h, 0.28h), pow(saturate(dot(half3(-V), half3(L))), 2.6h));
+    return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.14f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
 }
 
 public struct GroundVSOut {
-    public float4 clip_pos  : SV_Position;
+    public float4 clip_pos : SV_Position;
     public float3 world_pos : TEXCOORD0;
-    public float2 clip_uv   : TEXCOORD1;
+    public float2 clip_uv : TEXCOORD1;
+    public float4 light_clip : TEXCOORD2;
 };
 
-[shader("vertex")]
-public GroundVSOut vs_ground(
-    uint vid : SV_VertexID, ConstantBuffer<GrassFrameUniforms> u,
-    Texture2D<float4> clip_tex1, SamplerState lin_samp, uniform uint mesh_res
-) {
+static float3 gg_ground_wp(uint vid, GrassFrameUniforms u, Texture2D<float4> clip_tex1, SamplerState lin_samp, uint mesh_res, out float2 out_uv) {
     uint qid = vid / 6u, c = vid % 6u;
     static const uint2 kOff[6] = { uint2(0,0), uint2(0,1), uint2(1,0), uint2(1,0), uint2(0,1), uint2(1,1) };
-    float2 uv = float2(uint2(qid % mesh_res, qid / mesh_res) + kOff[c]) / float(mesh_res);
-    float2 xz = u.clip_origin_span.xy + uv * u.clip_origin_span.z;
-    float3 wp = float3(xz.x, clip_tex1.SampleLevel(lin_samp, uv, 0.0f).r, xz.y);
-    GroundVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, uv };
+    out_uv = float2(uint2(qid % mesh_res, qid / mesh_res) + kOff[c]) / float(mesh_res);
+    float2 xz = u.clip_origin_span.xy + out_uv * u.clip_origin_span.z;
+    return float3(xz.x, clip_tex1.SampleLevel(lin_samp, out_uv, 0.0f).r, xz.y);
+}
+
+[shader("vertex")]
+public float4 vs_ground_shadow(uint vid : SV_VertexID, ConstantBuffer<GrassFrameUniforms> u,
+                               Texture2D<float4> clip_tex1, SamplerState lin_samp, uniform uint mesh_res) : SV_Position {
+    float2 uv; return mul(u.light_view_proj, float4(gg_ground_wp(vid, u, clip_tex1, lin_samp, mesh_res, uv), 1.0f));
+}
+
+[shader("vertex")]
+public GroundVSOut vs_ground(uint vid : SV_VertexID, ConstantBuffer<GrassFrameUniforms> u,
+                             Texture2D<float4> clip_tex1, SamplerState lin_samp, uniform uint mesh_res) {
+    float2 uv; float3 wp = gg_ground_wp(vid, u, clip_tex1, lin_samp, mesh_res, uv);
+    GroundVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, uv, mul(u.light_view_proj, float4(wp, 1.0f)) };
     return o;
 }
 
 [shader("fragment")]
 public float4 fs_ground(
     GroundVSOut inp, ConstantBuffer<GrassFrameUniforms> u,
-    Texture2D<float4> clip_tex0, Texture2D<float4> clip_tex1, SamplerState aniso_samp
+    Texture2D<float4> clip_tex0, Texture2D<float4> clip_tex1,
+    Texture2D<float4> near_tex0, Texture2D<float4> near_tex1,
+    Texture2D<float> shd_tex, SamplerState aniso_samp, SamplerState shd_samp
 ) : SV_Target0 {
     float4 t0 = clip_tex0.Sample(aniso_samp, inp.clip_uv), t1 = clip_tex1.Sample(aniso_samp, inp.clip_uv);
-    half3 alb = lod_srgb_to_linear_h(half3(t0.rgb));
-    half  rgh = max(half(t0.a), 0.04h);
-    float nx = clamp(t1.g, -0.95f, 0.95f), nz = clamp(t1.b, -0.95f, 0.95f);
-    float dist = length(u.camera_pos_exp.xyz - inp.world_pos);
-
-    // Near-field sub-mm micro-grain detail (pure ALU, zero extra textures, razor-sharp closeups!)
-    float detail_w = 1.0f - smoothstep(1.8f, 6.2f, dist);
-    if (detail_w > 0.01f) {
-        float2 p_d = inp.world_pos.xz * 28.0f;
-        float g0 = bf_fbm2(p_d, u.grid_cfg.w ^ 0x5511u);
-        float gx = bf_fbm2(p_d + float2(0.18f, 0.0f), u.grid_cfg.w ^ 0x5511u) - g0;
-        float gz = bf_fbm2(p_d + float2(0.0f, 0.18f), u.grid_cfg.w ^ 0x5511u) - g0;
-        nx = clamp(nx - gx * 1.15f * detail_w, -0.95f, 0.95f);
-        nz = clamp(nz - gz * 1.15f * detail_w, -0.95f, 0.95f);
-        alb *= half(1.0f + (g0 - 0.5f) * 0.28f * detail_w);
+    float2 nuv = (inp.world_pos.xz - u.near_origin_span.xy) * u.near_origin_span.w;
+    float w_n = smoothstep(0.02f, 0.14f, min(min(nuv.x, 1.0f - nuv.x), min(nuv.y, 1.0f - nuv.y)));
+    if (w_n > 0.001f) {
+        t0 = lerp(t0, near_tex0.Sample(aniso_samp, saturate(nuv)), w_n);
+        t1 = lerp(t1, near_tex1.Sample(aniso_samp, saturate(nuv)), w_n);
     }
+    half3 alb = lod_srgb_to_linear_h(half3(t0.rgb)); half rgh = max(half(t0.a), 0.04h);
+    float nx = clamp(t1.g, -0.95f, 0.95f), nz = clamp(t1.b, -0.95f, 0.95f);
     half3 N = normalize(half3(float3(nx, sqrt(max(1.0f - nx * nx - nz * nz, 0.04f)), nz)));
 
-    float3 V_f = normalize(u.camera_pos_exp.xyz - inp.world_pos);
-    float3 L_f = normalize(u.light_dir_sun.xyz);
+    float3 V_f = normalize(u.camera_pos_exp.xyz - inp.world_pos), L_f = normalize(u.light_dir_sun.xyz);
     half3 V = half3(V_f), L = half3(L_f), H = normalize(V + L);
-    rgh = lod_kaplanyan_aa_h(rgh, half3(ddx(float3(N))), half3(ddy(float3(N))));
 
-    // 4-tap height-field micro-shadowing from clipmap height (crisp stone-edge shadows in joints!)
-    float h0 = t1.r;
-    float2 l_step = L_f.xz * (0.045f * u.clip_origin_span.w);
-    float occ = 0.0f;
+    float3 dN = fwidth(float3(N));
+    rgh = clamp(half(sqrt(saturate(float(rgh * rgh) + min(0.55f * dot(dN, dN), 0.42f)))), 0.04h, 0.97h);
+
+    float shd_vis = gg_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0009f);
+    float h0 = t1.r, occ = 0.0f; float2 l_step = L_f.xz * (0.038f * u.clip_origin_span.w);
     for (int s = 1; s <= 4; ++s) {
         float hs = clip_tex1.SampleLevel(aniso_samp, inp.clip_uv + l_step * float(s), 0.0f).r;
-        float expected = h0 + float(s) * 0.045f * max(L_f.y, 0.15f);
-        occ = max(occ, saturate((hs - expected) * 28.0f));
+        occ = max(occ, saturate((hs - (h0 + float(s) * 0.038f * max(L_f.y, 0.15f))) * 26.0f));
     }
-    half micro_vis = half(1.0f - occ * 0.72f);
+    half vis = half(shd_vis * (1.0f - occ * 0.65f));
 
     half NdotL = saturate(dot(N, L)), NdotV = max(dot(N, V), 0.05h);
-    half NdotH = saturate(dot(N, H)), VdotH = saturate(dot(V, H));
-    half3 F0 = half3(0.038h);
-    half dapple = half(eval_biome_sun_fast(inp.world_pos.xz, u.grid_cfg.w));
-    half3 direct = (lod_eon_diffuse_h(alb, rgh, NdotL, NdotV, dot(L, V))
-                  + lod_ggx_specular_h(NdotH, NdotV, NdotL, VdotH, rgh, F0))
-                  * half3(u.light_col_amb.rgb) * (half(u.light_dir_sun.w) * NdotL * dapple * micro_vis);
+    half3 F0 = half3(0.035h); half dapple = half(eval_biome_sun_fast(inp.world_pos.xz, u.grid_cfg.w));
+    half3 spec = lod_ggx_specular_h(saturate(dot(N, H)), NdotV, NdotL, saturate(dot(V, H)), rgh, F0) * (1.0h - smoothstep(0.76h, 0.94h, rgh) * 0.72h);
+    half3 direct = (lod_eon_diffuse_h(alb, rgh, NdotL, NdotV, dot(L, V)) + spec) * half3(u.light_col_amb.rgb) * (half(u.light_dir_sun.w) * NdotL * dapple * vis);
 
-    half3 env_d = lerp(half3(0.16h, 0.13h, 0.09h), half3(0.28h, 0.36h, 0.48h), saturate(N.y * 0.5h + 0.5h));
-    half3 env_s = lod_sky_eval_h(reflect(-V, N), L) * (1.0h - rgh * 0.72h);
+    float moss_w = saturate((float(alb.g) - float(alb.r) * 1.12f) * 12.0f) * smoothstep(0.72f, 0.88f, float(rgh));
+    half3 sheen = half3(moss_charlie_sheen_fuzz(float(NdotV), 0.86f, float3(0.14f, 0.20f, 0.06f)) * moss_w * float(dapple * vis));
+
+    half3 env_d = lerp(half3(0.12h, 0.11h, 0.09h), half3(0.24h, 0.36h, 0.56h), saturate(N.y * 0.5h + 0.5h));
+    half3 env_s = lod_sky_eval_h(reflect(-V, N), L) * (1.0h - rgh * 0.78h);
     half omv = saturate(1.0h - NdotV); half omv2 = omv * omv;
     half3 F_ibl = F0 + (max(half3(1.0h - rgh), F0) - F0) * (omv2 * omv2 * omv);
-    half3 rad = direct + ((1.0h - F_ibl) * alb * env_d + F_ibl * env_s) * half(u.light_col_amb.w);
+    half3 rad = direct + sheen + ((1.0h - F_ibl) * alb * env_d + F_ibl * env_s) * half(u.light_col_amb.w);
 
-    half fog_t = half(1.0f - exp(-max(dist - 5.5f, 0.0f) * u.wind_fog_cfg.w));
-    half3 fog_col = lerp(half3(0.18h, 0.15h, 0.11h), half3(0.72h, 0.52h, 0.28h), pow(saturate(dot(-V, L)), 2.8h));
-    rad = lerp(rad, fog_col * half(u.light_dir_sun.w * 0.16f), fog_t);
-    return float4(float3(lod_agx_h(rad * half(u.camera_pos_exp.w))), 1.0f);
+    float dist = length(u.camera_pos_exp.xyz - inp.world_pos);
+    half fog_t = half(1.0f - exp(-max(dist - 6.5f, 0.0f) * u.wind_fog_cfg.w));
+    half3 fog_col = lerp(half3(0.16h, 0.18h, 0.22h), half3(0.86h, 0.58h, 0.28h), pow(saturate(dot(-V, L)), 2.6h));
+    return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.14f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
 }
 
 public struct SkyVSOut { public float4 clip_pos : SV_Position; public float2 ndc : TEXCOORD0; };
@@ -362,19 +323,16 @@ public struct SkyVSOut { public float4 clip_pos : SV_Position; public float2 ndc
 [shader("vertex")]
 public SkyVSOut vs_sky(uint vid : SV_VertexID) {
     float2 pos = float2((vid == 1u) ? 3.0f : -1.0f, (vid == 2u) ? 3.0f : -1.0f);
-    SkyVSOut o = { float4(pos, 1.0f, 1.0f), pos };
-    return o;
+    SkyVSOut o = { float4(pos, 1.0f, 1.0f), pos }; return o;
 }
 
 [shader("fragment")]
 public float4 fs_sky(SkyVSOut inp, ConstantBuffer<GrassFrameUniforms> u) : SV_Target0 {
-    float3 d = normalize(u.camera_fwd_time.xyz
-      + u.sky_right_aspect.xyz * (inp.ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w)
-      + u.sky_up_tanfov.xyz * (inp.ndc.y * u.sky_up_tanfov.w));
+    float3 d = normalize(u.camera_fwd_time.xyz + u.sky_right_aspect.xyz * (inp.ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w)
+                                               + u.sky_up_tanfov.xyz * (inp.ndc.y * u.sky_up_tanfov.w));
     half3 L = half3(normalize(u.light_dir_sun.xyz));
-    half3 sky = lod_sky_eval_h(half3(d), L) * 0.72h;
-    half haz = exp(-abs(half(d.y)) * 6.5h);
-    half sun_glow = pow(saturate(dot(half3(d), L)), 4.5h);
-    half3 warm_haze = lerp(half3(0.24h, 0.20h, 0.14h), half3(0.98h, 0.68h, 0.34h), sun_glow);
-    return float4(float3(lod_agx_h(lerp(sky, warm_haze, haz * 0.88h) * half(u.camera_pos_exp.w))), 1.0f);
+    half3 sky = lod_sky_eval_h(half3(d), L) * 0.85h;
+    half haz = exp(-abs(half(d.y)) * 7.5h);
+    half3 warm_haze = lerp(half3(0.24h, 0.26h, 0.34h), half3(1.15h, 0.76h, 0.36h), pow(saturate(dot(half3(d), L)), 4.0h));
+    return float4(float3(lod_agx_h(lerp(sky, warm_haze, haz * 0.78h) * half(u.camera_pos_exp.w))), 1.0f);
 }
