@@ -80,6 +80,19 @@ class MossParams(ctypes.Structure):
     ]
 
 
+class MaterialEcoTraits(ctypes.Structure):
+    _fields_ = [
+        ("soil_fertility", ctypes.c_float),
+        ("crevice_growth", ctypes.c_float),
+        ("root_tint_weight", ctypes.c_float),
+        ("moisture_bias", ctypes.c_float),
+    ]
+
+
+class EcoTraitsEntryPointParams(ctypes.Structure):
+    _fields_ = [("outTraits", StructuredBuffer)]
+
+
 class EntryPointParams(ctypes.Structure):
     _fields_ = [
         ("params", MossParams),
@@ -89,15 +102,20 @@ class EntryPointParams(ctypes.Structure):
 
 
 def default_params(seed: int = 42) -> MossParams:
-    return MossParams(seed, 0.078, 0.0135, 0.87, 0.58, 0.44, 0.00028, 0.0)
+    return MossParams(seed, 0.098, 0.038, 0.85, 0.58, 0.48, 0.00028, 0.0)
 
 
-def run_slangc(target: str, out_path: Path, extra_args: List[str] | None = None) -> Tuple[bool, str]:
+def run_slangc(
+    target: str,
+    out_path: Path,
+    extra_args: List[str] | None = None,
+    entry: str = "evalMossBatch",
+) -> Tuple[bool, str]:
     cmd = [
         "slangc",
         str(SLANG_SRC),
         "-target", target,
-        "-entry", "evalMossBatch",
+        "-entry", entry,
         "-stage", "compute",
         "-o", str(out_path),
     ]
@@ -130,7 +148,23 @@ def compile_targets(build_dir: Path) -> Path:
     ok, msg = run_slangc("shader-sharedlib", shared_out)
     assert ok and shared_out.exists(), f"slangc shader-sharedlib failed: {msg}"
     print(f"  [OK] compiled sharedlib  -> {shared_out.name} ({shared_out.stat().st_size} B)")
-    return shared_out
+
+    eco_out = build_dir / f"moss_eco_traits{shared_ext}"
+    ok, msg = run_slangc("shader-sharedlib", eco_out, entry="evalMossEcoTraits")
+    assert ok and eco_out.exists(), f"slangc eco traits sharedlib failed: {msg}"
+    return shared_out, eco_out
+
+
+def eval_eco_traits(eco_lib_path: Path) -> MaterialEcoTraits:
+    lib = ctypes.CDLL(str(eco_lib_path))
+    fn = lib.evalMossEcoTraits
+    fn.argtypes = [ctypes.POINTER(ComputeVaryingInput), ctypes.POINTER(EcoTraitsEntryPointParams), ctypes.c_void_p]
+    fn.restype = None
+    out_arr = (MaterialEcoTraits * 1)()
+    varying = ComputeVaryingInput(UInt3(0, 0, 0), UInt3(1, 1, 1))
+    ep = EcoTraitsEntryPointParams(outTraits=StructuredBuffer(ctypes.cast(out_arr, ctypes.c_void_p), 1))
+    fn(ctypes.byref(varying), ctypes.byref(ep), None)
+    return out_arr[0]
 
 
 def eval_batch(lib_path: Path, positions: List[Tuple[float, float, float]], params: MossParams) -> List[MossSample]:
@@ -159,10 +193,22 @@ def main() -> int:
         assert loc <= 400, f"moss_groundcover.slang exceeds 400 LOC limit: {loc}"
         print(f"[1/4] Module LOC check: {loc} <= 400 OK")
 
-        print("[2/4] Cross-target Slang compilation (Metal MSL + metallib + SPIR-V + HLSL SM 6.0 + CPU)...")
-        shared_lib = compile_targets(TEMP_ROOT)
+        print("[2/5] Cross-target Slang compilation (Metal MSL + metallib + SPIR-V + HLSL SM 6.0 + CPU)...")
+        shared_lib, eco_lib = compile_targets(TEMP_ROOT)
 
-        print("[3/4] Dense metric grid evaluation & physical PBR invariants...")
+        print("[3/5] MaterialEcoTraits contract verification (BiomeField)...")
+        eco = eval_eco_traits(eco_lib)
+        assert abs(eco.soil_fertility - 0.82) < 1e-5, f"soil_fertility mismatch: {eco.soil_fertility}"
+        assert abs(eco.crevice_growth - 0.92) < 1e-5, f"crevice_growth mismatch: {eco.crevice_growth}"
+        assert abs(eco.root_tint_weight - 0.78) < 1e-5, f"root_tint_weight mismatch: {eco.root_tint_weight}"
+        assert abs(eco.moisture_bias - 0.80) < 1e-5, f"moisture_bias mismatch: {eco.moisture_bias}"
+        print(
+            f"  [OK] MaterialEcoTraits: soil_fertility={eco.soil_fertility:.2f} "
+            f"crevice_growth={eco.crevice_growth:.2f} root_tint_weight={eco.root_tint_weight:.2f} "
+            f"moisture_bias={eco.moisture_bias:.2f}"
+        )
+
+        print("[4/5] Dense metric grid evaluation & physical PBR invariants...")
         grid_n = 64
         tile_m = 0.90
         positions = [
@@ -231,9 +277,9 @@ def main() -> int:
         tip_mean = statistics.mean(m_tip)
         lit_frac = sum(1 for v in m_lit if v > 0.15) / len(samples)
         ao_mean = statistics.mean(m_ao)
-        assert 0.55 <= cush_frac <= 0.96, f"Moss cushion coverage out of forest mat range: {cush_frac:.3f}"
+        assert 0.80 <= cush_frac <= 0.92, f"Moss cushion coverage out of organic forest mat range [80%, 92%]: {cush_frac:.3f}"
         assert 0.05 <= tip_mean <= 0.65, f"Rosette/filament tip mask out of range: {tip_mean:.3f}"
-        assert 0.002 <= lit_frac <= 0.25, f"Pine needle / twig litter coverage out of range: {lit_frac:.4f}"
+        assert 0.0002 <= lit_frac <= 0.15, f"Humus clearing litter coverage out of range: {lit_frac:.4f}"
         assert 0.15 <= ao_mean <= 0.75, f"Root AO cavity mean out of range: {ao_mean:.3f}"
 
         print(
@@ -246,16 +292,18 @@ def main() -> int:
             f"litter={lit_frac*100:.2f}% root_ao={ao_mean:.3f}"
         )
 
-        print("[4/4] Gradient consistency & bit-exact seed determinism...")
+        print("[5/5] Gradient consistency & bit-exact seed determinism...")
         probes = positions[::256]
         eps = params.grad_eps_m
         probe_pts: List[Tuple[float, float, float]] = []
         for (px, py, pz) in probes:
+            fx, fy, fz = ctypes.c_float(px).value, ctypes.c_float(py).value, ctypes.c_float(pz).value
+            fe = ctypes.c_float(eps).value
             probe_pts.extend([
-                (px, py, pz),
-                (px + eps, py, pz), (px - eps, py, pz),
-                (px, py + eps, pz), (px, py - eps, pz),
-                (px, py, pz + eps), (px, py, pz - eps),
+                (fx, fy, fz),
+                (ctypes.c_float(fx + fe).value, fy, fz), (ctypes.c_float(fx - fe).value, fy, fz),
+                (fx, ctypes.c_float(fy + fe).value, fz), (fx, ctypes.c_float(fy - fe).value, fz),
+                (fx, fy, ctypes.c_float(fz + fe).value), (fx, fy, ctypes.c_float(fz - fe).value),
             ])
         p_out = eval_batch(shared_lib, probe_pts, params)
         max_grad_err = 0.0
