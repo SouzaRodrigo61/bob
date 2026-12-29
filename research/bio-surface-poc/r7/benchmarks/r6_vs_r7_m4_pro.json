@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0.0",
+  "gate": "G7_MEASURED_R6_VS_R7_APPLE_M4_PRO",
+  "hardware": "Apple M4 Pro",
+  "resolution": "1920x1080",
+  "msaa_samples": 4,
+  "shadow_map": "2048x2048_PCF3x3",
+  "gpu_baked_atlases": "7x_2048x2048_11mip_aniso16x (4_feather + 3_skin)",
+  "warmup_frames": 30,
+  "measured_frames": 200,
+  "r7_integrated": {
+    "geometry_count": 8655979,
+    "feather_count": 5897,
+    "memory_bytes": 181687449,
+    "atlas_gen_ms": 38.3008,
+    "overdraw_est": 3.4500,
+    "gpu_idle_ms": { "avg": 18.4643, "p95": 22.6688, "p99": 25.4076, "max": 25.8480 },
+    "gpu_moving_ms": { "avg": 21.0511, "p95": 30.8163, "p99": 42.1685, "max": 102.1025 },
+    "fps_idle_avg": 54.1587,
+    "fps_moving_avg": 47.5034
+  },
+  "r6_frozen_baseline": {
+    "source": "research/bio-surface-poc/benchmarks/m4_pro_benchmark.json (hero_1)",
+    "geometry_count": 1387860,
+    "feather_count": 9398,
+    "memory_bytes": 131118506,
+    "atlas_gen_ms": 11.9655,
+    "gpu_frame_ms": { "avg": 8.8857, "p95": 14.8185, "p99": 17.1607, "max": 20.9433 },
+    "fps_avg": 112.5403
+  },
+  "delta_r7_vs_r6": {
+    "idle_speedup_x": 0.4812,
+    "moving_speedup_x": 0.4221,
+    "memory_ratio": 1.3857
+  }
+}
