@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0.0",
+  "gate": "G6_MEASURED_APPLE_M4_PRO",
+  "hardware": "Apple M4 Pro, 24 GB",
+  "metal_device": "Apple M4 Pro",
+  "resolution": "1920x1080",
+  "msaa_samples": 4,
+  "warmup_frames": 30,
+  "measured_frames": 200,
+  "secondary_hardware_rtx3060ti": "untested_on_this_host",
+  "scenarios": [
+    {
+      "id": "hero_1",
+      "animal_count": 1,
+      "lod_mix": { "lod0": 1, "lod1": 0, "lod2": 0 },
+      "tri_count": 1118856,
+      "feather_count": 7656,
+      "gpu_buffer_bytes": 1248160,
+      "gen_ms": 2.0037,
+      "deform_ms": 0.1298,
+      "gpu_frame_ms_avg": 2.3325,
+      "p95": 2.9377,
+      "p99": 3.4576,
+      "max": 3.9494,
+      "fps_avg": 428.7302
+    },
+    {
+      "id": "flock_10",
+      "animal_count": 10,
+      "lod_mix": { "lod0": 1, "lod1": 3, "lod2": 6 },
+      "tri_count": 1664904,
+      "feather_count": 34470,
+      "gpu_buffer_bytes": 3394320,
+      "gen_ms": 2.0037,
+      "deform_ms": 0.7739,
+      "gpu_frame_ms_avg": 2.9374,
+      "p95": 4.1847,
+      "p99": 4.7553,
+      "max": 4.8037,
+      "fps_avg": 340.4371
+    },
+    {
+      "id": "crowd_100",
+      "animal_count": 100,
+      "lod_mix": { "lod0": 0, "lod1": 2, "lod2": 98 },
+      "tri_count": 4137192,
+      "feather_count": 258046,
+      "gpu_buffer_bytes": 21287440,
+      "gen_ms": 2.0037,
+      "deform_ms": 5.1601,
+      "gpu_frame_ms_avg": 10.2491,
+      "p95": 13.5455,
+      "p99": 14.9707,
+      "max": 15.1712,
+      "fps_avg": 97.5695
+    }
+  ]
+}
