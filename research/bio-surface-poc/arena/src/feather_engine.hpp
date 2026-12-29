@@ -61,19 +61,19 @@ inline PlumageStyle evaluateRoosterColor(uint32_t tractId, Vec3 pos, float seed0
             s.filmNm = 520.0f;
             break;
         case 8: {
-            float neckT = clampf((0.49f - pos.z) / 0.15f, 0.0f, 1.0f);
-            Vec3 upperCopper = {0.48f, 0.12f, 0.02f};
-            Vec3 midGold     = {0.64f, 0.26f, 0.03f};
-            Vec3 lowerFlame  = {0.52f, 0.14f, 0.02f};
-            Vec3 c = (neckT < 0.55f) ? lerp3(upperCopper, midGold, neckT / 0.55f)
-                                     : lerp3(midGold, lowerFlame, (neckT - 0.55f) / 0.45f);
-            s.albedo = {clampf(c.x + v * 0.28f, 0.05f, 0.92f),
-                        clampf(c.y + v * 0.18f, 0.02f, 0.72f),
-                        clampf(c.z + v * 0.04f, 0.01f, 0.25f)};
+            float neckT = clampf((0.49f - pos.z) / 0.16f, 0.0f, 1.0f);
+            Vec3 upperCopper = {0.42f, 0.11f, 0.02f};
+            Vec3 midGold     = {0.58f, 0.24f, 0.03f};
+            Vec3 lowerChest  = {0.34f, 0.11f, 0.025f}; // smooth warm transition into dark breast!
+            Vec3 c = (neckT < 0.60f) ? lerp3(upperCopper, midGold, neckT / 0.60f)
+                                     : lerp3(midGold, lowerChest, (neckT - 0.60f) / 0.40f);
+            s.albedo = {clampf(c.x + v * 0.22f, 0.04f, 0.85f),
+                        clampf(c.y + v * 0.15f, 0.02f, 0.65f),
+                        clampf(c.z + v * 0.03f, 0.01f, 0.20f)};
             break;
         }
         case 9:
-            s.albedo = {0.54f + v * 0.26f, 0.16f + v * 0.14f, 0.025f};
+            s.albedo = {0.48f + v * 0.22f, 0.14f + v * 0.12f, 0.022f};
             break;
         case 10:
             s.albedo = {0.02f, 0.05f, 0.04f};
@@ -90,23 +90,22 @@ inline PlumageStyle evaluateRoosterColor(uint32_t tractId, Vec3 pos, float seed0
 inline Vec3 evaluateDirectionField(uint32_t tractId, Vec3 pos, Vec3 nrm) {
     Vec3 rawFlow = {0.0f, 1.0f, -0.25f};
     switch (tractId) {
-        case 3: rawFlow = {pos.x * 1.5f, 0.85f, -0.45f}; break;
-        case 8: {
-            float sx = (pos.x >= 0.0f) ? 1.0f : -1.0f;
-            rawFlow = {sx * 0.28f * smoothstep(0.01f, 0.05f, std::abs(pos.x)), 0.38f, -0.88f};
+        case 3: rawFlow = {0.0f, 0.94f, -0.34f}; break; // crown flows strictly backward, never over eyes!
+        case 8: { // neck hackles drape smoothly downward along gravity & neck tangent (zero horizontal flare!)
+            rawFlow = {0.0f, 0.26f, -0.96f};
             break;
         }
-        case 2: rawFlow = {pos.x * 0.8f, 0.65f, -0.75f}; break;
-        case 4: rawFlow = {pos.x * 0.3f, 0.35f, -0.92f}; break;
-        case 5: rawFlow = {-pos.x * 0.25f, 0.95f, -0.22f}; break;
-        case 6: rawFlow = {pos.x * 0.15f, 0.88f, -0.44f}; break;
-        case 9: {
+        case 2: rawFlow = {0.0f, 0.55f, -0.83f}; break; // breast contour flows down & back
+        case 4: rawFlow = {0.0f, 0.28f, -0.96f}; break; // thighs flow downward cleanly
+        case 5: rawFlow = {-pos.x * 0.15f, 0.97f, -0.20f}; break;
+        case 6: rawFlow = {0.0f, 0.90f, -0.42f}; break;
+        case 9: { // saddle drapes strictly backward & downward hugging the flanks (zero lateral flare in rear view)
             float sx = (pos.x >= 0.0f) ? 1.0f : -1.0f;
-            rawFlow = {sx * 0.52f, 0.62f, -0.60f};
+            rawFlow = {sx * 0.03f, 0.48f, -0.88f};
             break;
         }
-        case 7: rawFlow = {pos.x * 1.4f, 0.72f, 0.68f}; break;
-        case 10: rawFlow = {pos.x * 0.9f, 0.55f, 0.82f}; break;
+        case 7: rawFlow = {pos.x * 0.45f, 0.72f, 0.68f}; break;
+        case 10: rawFlow = {pos.x * 0.30f, 0.55f, 0.82f}; break;
         default: rawFlow = {0.0f, 0.8f, -0.4f}; break;
     }
     if (tractId != 7 && tractId != 10) {
@@ -192,17 +191,17 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
         float baseLift, minClearance, lenScale, widthScale;
     };
     const TractBudget tracts[11] = {
-        {0, 7, 0,  900, 0.28f, 0.0018f, 1.35f, 1.35f},
-        {1, 6, 1,  750, 0.24f, 0.0032f, 1.25f, 1.25f},
-        {2, 0, 2, 2200, 0.24f, 0.0046f, 1.22f, 1.28f},
-        {3, 0, 2,  560, 0.18f, 0.0028f, 0.56f, 0.64f},
-        {4, 0, 2,  620, 0.22f, 0.0042f, 1.02f, 1.15f},
-        {5, 2, 3,   44, 0.10f, 0.0045f, 0.92f, 1.05f},
-        {6, 1, 4,  520, 0.22f, 0.0056f, 1.06f, 1.18f},
-        {7, 3, 3,   24, 0.18f, 0.0034f, 0.65f, 1.08f},
-        {8, 4, 4, 1450, 0.22f, 0.0058f, 1.12f, 1.30f},
-        {9, 5, 4,  620, 0.20f, 0.0064f, 1.04f, 1.22f},
-        {10,3, 5,   28, 0.20f, 0.0048f, 1.08f, 1.14f},
+        {0, 7, 0,  800, 0.14f, 0.0014f, 1.30f, 1.30f},
+        {1, 6, 1,  650, 0.12f, 0.0024f, 1.20f, 1.20f},
+        {2, 0, 2, 2400, 0.11f, 0.0038f, 1.24f, 1.34f},
+        {3, 0, 2,  460, 0.09f, 0.0022f, 0.44f, 0.52f},
+        {4, 0, 2,  720, 0.11f, 0.0036f, 1.08f, 1.24f},
+        {5, 2, 3,   44, 0.08f, 0.0040f, 0.92f, 1.05f},
+        {6, 1, 4,  540, 0.11f, 0.0048f, 1.08f, 1.22f},
+        {7, 3, 3,   24, 0.12f, 0.0030f, 0.66f, 1.08f},
+        {8, 4, 4, 1550, 0.10f, 0.0048f, 1.04f, 1.28f},
+        {9, 5, 4,  640, 0.09f, 0.0052f, 0.98f, 1.24f},
+        {10,3, 5,   28, 0.12f, 0.0042f, 1.08f, 1.14f},
     };
 
     std::array<std::vector<uint32_t>, 11> tractTris;
@@ -299,11 +298,16 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
 
             Vec3 pos = v0.pos_u.xyz() * bu + v1.pos_u.xyz() * bv + v2.pos_u.xyz() * bw;
             Vec3 nrm = normalize(v0.normal_v.xyz() * bu + v1.normal_v.xyz() * bv + v2.normal_v.xyz() * bw);
-            if (pos.z > 0.465f && pos.y < -0.105f && std::abs(pos.x) > 0.012f) continue;
+
+            // Strict 3D ocular, facial-mask, beak & comb exclusion (zero feathers covering eye or red cheek!)
+            Vec3 eyeL{-0.022f, -0.127f, 0.498f}, eyeR{0.022f, -0.127f, 0.498f};
+            if (length(pos - eyeL) < 0.028f || length(pos - eyeR) < 0.028f) continue;
+            if (pos.z > 0.456f && pos.y < -0.098f && pos.z < 0.514f) continue;
+            if (pos.z > 0.480f && pos.y < -0.132f) continue; // beak & fore-comb exclusion
 
             Vec3 flow = evaluateDirectionField(tb.tractId, pos, nrm);
             Vec3 side = normalize(cross(flow, nrm), {1, 0, 0});
-            flow = normalize(flow + side * rng.range(-0.14f, 0.14f), flow);
+            flow = normalize(flow + side * rng.range(-0.08f, 0.08f), flow);
 
             float lenMod = tb.lenScale * rng.range(0.86f, 1.14f);
             float widMod = tb.widthScale * rng.range(0.88f, 1.12f);
@@ -338,26 +342,28 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
         }
     }
 
-    // Tail rectrices (Tract 7) & sweeping iridescent sickles (Tract 10)
+    // Tail rectrices (Tract 7) & sweeping iridescent sickles (Tract 10):
+    // Tight sagittal inverted-V fan (|yaw| <= 12..16 deg, ZERO palm-tree lateral splay in rear view!)
     for (int i = 0; i < 24; ++i) {
         float sx = (i % 2 == 0) ? -1.0f : 1.0f;
         float rank = float(i / 2) / 11.0f;
-        Vec3 root = {sx * lerpf(0.005f, 0.026f, rank), lerpf(0.145f, 0.132f, rank), lerpf(0.326f, 0.296f, rank)};
-        Vec3 flow = normalize({sx * lerpf(0.08f, 0.30f, rank), lerpf(0.62f, 0.88f, rank), lerpf(0.78f, 0.22f, rank)});
-        Vec3 nrm = normalize({sx * 0.85f, -0.25f, 0.45f});
-        emitInstance(7, 3, 3, 0, 0.33f, 0.33f, root, nrm, flow, 0.08f,
+        Vec3 root = {sx * lerpf(0.004f, 0.018f, rank), lerpf(0.145f, 0.134f, rank), lerpf(0.326f, 0.296f, rank)};
+        Vec3 flow = normalize({sx * lerpf(0.04f, 0.15f, rank), lerpf(0.60f, 0.86f, rank), lerpf(0.80f, 0.28f, rank)});
+        // Normal oriented upward-forward in sagittal plane so arch curves backward & down, NOT sideways!
+        Vec3 nrm = normalize({sx * lerpf(0.18f, 0.35f, rank), -0.68f, 0.68f});
+        emitInstance(7, 3, 3, 0, 0.33f, 0.33f, root, nrm, flow, 0.06f,
                      lerpf(0.74f, 0.56f, rank) * rng.range(0.95f, 1.05f),
-                     lerpf(1.15f, 0.92f, rank), 0.002f + rank * 0.001f, rng.next01(), (i % 3 == 0));
+                     lerpf(1.12f, 0.92f, rank), 0.002f + rank * 0.001f, rng.next01(), (i % 3 == 0));
     }
     for (int i = 0; i < 28; ++i) {
         float sx = (i % 2 == 0) ? -1.0f : 1.0f;
         float rank = float(i / 2) / 13.0f;
-        Vec3 root = {sx * lerpf(0.003f, 0.024f, rank), lerpf(0.140f, 0.128f, rank), lerpf(0.334f, 0.305f, rank)};
-        Vec3 flow = normalize({sx * lerpf(0.03f, 0.18f, rank), lerpf(0.42f, 0.72f, rank), lerpf(0.90f, 0.60f, rank)});
-        Vec3 nrm = normalize({sx * 0.45f, -0.75f, 0.48f});
-        emitInstance(10, 3, 5, 0, 0.33f, 0.33f, root, nrm, flow, 0.05f,
-                     lerpf(1.18f, 0.72f, rank) * rng.range(0.94f, 1.06f),
-                     lerpf(1.18f, 0.88f, rank), 0.003f + (1.0f - rank) * 0.002f, rng.next01(), (i % 3 == 0));
+        Vec3 root = {sx * lerpf(0.002f, 0.015f, rank), lerpf(0.140f, 0.130f, rank), lerpf(0.334f, 0.305f, rank)};
+        Vec3 flow = normalize({sx * lerpf(0.02f, 0.11f, rank), lerpf(0.38f, 0.68f, rank), lerpf(0.92f, 0.65f, rank)});
+        Vec3 nrm = normalize({sx * lerpf(0.06f, 0.22f, rank), -0.84f, 0.52f});
+        emitInstance(10, 3, 5, 0, 0.33f, 0.33f, root, nrm, flow, 0.04f,
+                     lerpf(1.18f, 0.74f, rank) * rng.range(0.94f, 1.06f),
+                     lerpf(1.15f, 0.88f, rank), 0.003f + (1.0f - rank) * 0.002f, rng.next01(), (i % 3 == 0));
     }
     return out;
 }

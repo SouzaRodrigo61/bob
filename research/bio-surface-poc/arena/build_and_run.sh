@@ -10,10 +10,10 @@ slangc "$ROOT_DIR/research/bio-surface-poc/shaders/bio_lighting_candidates.slang
     -target spirv -entry cs_eval_candidates -o "$TMP_DIR/bio_lighting_candidates.spv"
 slangc "$ROOT_DIR/research/bio-surface-poc/arena/shaders/arena_bio.slang" \
     -I "$ROOT_DIR/research/bio-surface-poc/shaders" \
-    -target spirv -entry vs_main -entry fs_main -o "$TMP_DIR/arena_bio.spv"
+    -target spirv -entry vs_shadow -entry vs_main -entry fs_main -o "$TMP_DIR/arena_bio.spv"
 slangc "$ROOT_DIR/research/bio-surface-poc/arena/shaders/arena_bio.slang" \
     -I "$ROOT_DIR/research/bio-surface-poc/shaders" \
-    -target metal -entry vs_main -entry fs_main -o "$TMP_DIR/arena_bio.metal"
+    -target metal -entry vs_shadow -entry vs_main -entry fs_main -o "$TMP_DIR/arena_bio.metal"
 
 echo "[2/4] Compiling Metal MSL -> metallib..."
 xcrun metal -c "$TMP_DIR/arena_bio.metal" -o "$TMP_DIR/arena_bio.air"

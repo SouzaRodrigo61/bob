@@ -17,13 +17,13 @@ inline std::array<aethera::FeatherTemplate, 8> makeCanonicalTemplates() {
     using namespace aethera;
     std::array<FeatherTemplate, 8> t{};
 
-    // 0: contour (gentle outer arch so it hugs convex body without penetrating skin)
+    // 0: contour (soft rounded teardrop breast/thigh feathers with full lush overlap)
     t[0] = FeatherTemplate{
-        0u, 1u, 1.85f, 0.22f,
-        {0.050f, 0.10f, 0.00055f, 0.00008f, 0.16f, 0.02f, 0.62f, 0.03f},
-        {0.0175f, 0.58f, 0.30f, 1.8f, 0.72f, 0.42f, 34.0f, 0.16f, 0.0f, 0.0f, 0.0f, 0.90f},
-        {0.0165f, 0.58f, 0.30f, 1.8f, 0.70f, 0.40f, 34.0f, 0.16f, 0.0f, 0.0f, 0.0f, 0.90f},
-        {0.34f, 0.0036f, 0.26f, 0.72f}
+        0u, 1u, 2.05f, 0.20f,
+        {0.052f, 0.08f, 0.00050f, 0.00007f, 0.14f, 0.02f, 0.62f, 0.02f},
+        {0.0205f, 0.50f, 0.18f, 1.6f, 0.72f, 0.44f, 34.0f, 0.14f, 0.0f, 0.0f, 0.0f, 0.92f},
+        {0.0195f, 0.50f, 0.18f, 1.6f, 0.70f, 0.42f, 34.0f, 0.14f, 0.0f, 0.0f, 0.0f, 0.92f},
+        {0.30f, 0.0032f, 0.24f, 0.72f}
     };
     // 1: coverts
     t[1] = FeatherTemplate{
@@ -49,21 +49,21 @@ inline std::array<aethera::FeatherTemplate, 8> makeCanonicalTemplates() {
         {0.0180f, 0.54f, 0.72f, 2.3f, 0.60f, 0.28f, 36.0f, 0.16f, 0.0f, 0.0f, 0.0f, 0.95f},
         {0.14f, 0.0020f, 0.14f, 0.35f}
     };
-    // 4: hackles (long lanceolate neck/cape plumes, gentle arch hugging neck silhouette)
+    // 4: hackles (silky lanceolate neck/cape plumes hugging neck smoothly, zero spikes)
     t[4] = FeatherTemplate{
-        4u, 1u, 2.35f, 0.16f,
-        {0.090f, 0.09f, 0.00048f, 0.00005f, 0.22f, 0.03f, 0.52f, 0.04f},
-        {0.0088f, 0.96f, 0.84f, 1.45f, 0.54f, 0.24f, 30.0f, 0.18f, 0.55f, 0.98f, 0.12f, 0.74f},
-        {0.0088f, 0.96f, 0.84f, 1.45f, 0.54f, 0.24f, 30.0f, 0.18f, 0.55f, 0.98f, 0.12f, 0.74f},
-        {0.22f, 0.0022f, 0.20f, 0.60f}
+        4u, 1u, 2.40f, 0.14f,
+        {0.082f, 0.08f, 0.00045f, 0.00005f, 0.16f, 0.02f, 0.52f, 0.02f},
+        {0.0102f, 0.82f, 0.74f, 1.50f, 0.54f, 0.26f, 32.0f, 0.14f, 0.55f, 0.98f, 0.10f, 0.80f},
+        {0.0102f, 0.82f, 0.74f, 1.50f, 0.54f, 0.26f, 32.0f, 0.14f, 0.55f, 0.98f, 0.10f, 0.80f},
+        {0.20f, 0.0020f, 0.18f, 0.60f}
     };
-    // 5: saddle (long lateral draping lower-back plumes)
+    // 5: saddle (smooth gravity-draping lower-back plumes hugging flanks)
     t[5] = FeatherTemplate{
-        5u, 1u, 2.25f, 0.18f,
-        {0.128f, 0.09f, 0.00056f, 0.00006f, 0.46f, 0.07f, 0.48f, 0.08f},
-        {0.0096f, 0.92f, 0.82f, 1.50f, 0.56f, 0.22f, 28.0f, 0.22f, 0.60f, 0.98f, 0.14f, 0.68f},
-        {0.0096f, 0.92f, 0.82f, 1.50f, 0.56f, 0.22f, 28.0f, 0.22f, 0.60f, 0.98f, 0.14f, 0.68f},
-        {0.24f, 0.0026f, 0.24f, 0.65f}
+        5u, 1u, 2.30f, 0.16f,
+        {0.112f, 0.08f, 0.00052f, 0.00005f, 0.28f, 0.04f, 0.48f, 0.04f},
+        {0.0108f, 0.80f, 0.74f, 1.50f, 0.56f, 0.24f, 30.0f, 0.18f, 0.60f, 0.98f, 0.12f, 0.76f},
+        {0.0108f, 0.80f, 0.74f, 1.50f, 0.56f, 0.24f, 30.0f, 0.18f, 0.60f, 0.98f, 0.12f, 0.76f},
+        {0.22f, 0.0022f, 0.20f, 0.65f}
     };
     // 6: semiplumes (fluffy transitional)
     t[6] = FeatherTemplate{

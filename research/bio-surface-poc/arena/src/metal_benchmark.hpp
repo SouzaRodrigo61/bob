@@ -1,5 +1,5 @@
 #pragma once
-// Aethera Bio-Surface Arena — Gate G6 Apple M4 Pro Benchmark (1 / 10 / 100 Roosters, 3 LODs, Indirect Draw)
+// Aethera Bio-Surface Arena — Gate G6 Apple M4 Pro Benchmark (1 / 10 / 100 Roosters + 2048 PCF Shadow Map)
 // License: MIT
 
 #import <Foundation/Foundation.h>
@@ -28,8 +28,7 @@ struct CameraSpec {
 };
 
 struct RenderTarget {
-    uint32_t width = 0;
-    uint32_t height = 0;
+    uint32_t width = 0, height = 0;
     id<MTLTexture> msaaColor = nil;
     id<MTLTexture> resolveColor = nil;
     id<MTLTexture> msaaDepth = nil;
@@ -45,16 +44,16 @@ struct ArenaContext {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLRenderPipelineState> pso = nil;
+    id<MTLRenderPipelineState> shadowPSO = nil;
     id<MTLDepthStencilState> depthState = nil;
+    id<MTLTexture> shadowMap = nil;
+    id<MTLSamplerState> shadowSampler = nil;
 
     BareMesh bareMeshCPU;
     FeatherTemplateLibrary featherLib;
     RoosterPlumageData plumage;
 
-    GPUMesh bareGPU;
-    GPUMesh featherLibGPU;
-    GPUMesh guidesGPU;
-
+    GPUMesh bareGPU, featherLibGPU, guidesGPU, groundGPU, skyGPU;
     id<MTLBuffer> bareIdentityInst = nil;
     std::array<id<MTLBuffer>, 8> fullFeatherInstBufs{};
     std::array<uint32_t, 8> fullFeatherCounts{};
@@ -75,9 +74,7 @@ inline ArenaInstance makeIdentityInstance(Vec3 offset = {0, 0, 0}, float rotZ = 
 
 inline ArenaInstance composeWorldInstance(const ArenaInstance& localInst, Vec3 roosterPos, float rotZ) {
     float c = std::cos(rotZ), s = std::sin(rotZ);
-    auto rotVec = [&](float x, float y, float z) -> Vec3 {
-        return {c * x - s * y, s * x + c * y, z};
-    };
+    auto rotVec = [&](float x, float y, float z) -> Vec3 { return {c * x - s * y, s * x + c * y, z}; };
     Vec3 col0 = rotVec(localInst.row0.x, localInst.row1.x, localInst.row2.x);
     Vec3 col1 = rotVec(localInst.row0.y, localInst.row1.y, localInst.row2.y);
     Vec3 col2 = rotVec(localInst.row0.z, localInst.row1.z, localInst.row2.z);
@@ -91,18 +88,26 @@ inline ArenaInstance composeWorldInstance(const ArenaInstance& localInst, Vec3 r
 }
 
 inline FrameUniforms makeStudioUniforms(
-    const CameraSpec& cam, float aspect, int renderMode, Vec3 bg = {0.13f, 0.14f, 0.16f}
+    const CameraSpec& cam, float aspect, int renderMode,
+    bool enableShadow = true, float shadowHalfExtent = 0.65f, Vec3 shadowCenter = {0.0f, 0.02f, 0.26f},
+    Vec3 bg = {0.13f, 0.14f, 0.16f}
 ) {
     Mat4 view = Mat4::lookAt(cam.eye, cam.target, cam.up);
-    Mat4 proj = Mat4::perspectiveMetal(cam.fovDeg * (kPi / 180.0f), aspect, 0.02f, 25.0f);
+    Mat4 proj = Mat4::perspectiveMetal(cam.fovDeg * (kPi / 180.0f), aspect, 0.02f, 35.0f);
+    Vec3 keyDir = normalize({0.58f, -0.52f, 0.63f});
+    Vec3 lightEye = shadowCenter + keyDir * (shadowHalfExtent * 3.0f);
+    Mat4 lView = Mat4::lookAt(lightEye, shadowCenter, {0.0f, 0.0f, 1.0f});
+    Mat4 lProj = Mat4::orthoMetal(-shadowHalfExtent, shadowHalfExtent, -shadowHalfExtent, shadowHalfExtent,
+                                  0.05f, shadowHalfExtent * 6.5f);
 
     FrameUniforms u{};
     u.viewProj = Mat4::mul(proj, view);
+    u.lightViewProj = Mat4::mul(lProj, lView);
     u.camPos_mode = {cam.eye, float(renderMode)};
-    u.keyLightDir_int  = {normalize({0.58f, -0.52f, 0.63f}), 3.35f};
-    u.keyLightColor    = {1.00f, 0.95f, 0.87f, 0.85f};
-    u.fillLightDir_int = {normalize({-0.65f, 0.48f, 0.58f}), 1.25f};
-    u.fillLightColor   = {0.72f, 0.82f, 1.00f, 1.0f};
+    u.keyLightDir_int  = {keyDir, 2.45f};
+    u.keyLightColor    = {1.00f, 0.95f, 0.87f, 1.05f};
+    u.fillLightDir_int = {normalize({-0.65f, 0.48f, 0.58f}), 1.05f};
+    u.fillLightColor   = {0.72f, 0.82f, 1.00f, enableShadow ? 1.0f : 0.0f};
     u.bgColor_time     = {bg, 0.0f};
     return u;
 }
@@ -125,10 +130,13 @@ inline BenchScenarioResult runBenchmarkScenario(
     res.genMs = baseGenMs;
 
     CameraSpec cam = (animalCount == 1)
-        ? CameraSpec{{0.82f, -0.45f, 0.42f}, {0.0f, 0.02f, 0.28f}, {0, 0, 1}, 36.0f}
+        ? CameraSpec{{0.88f, -0.56f, 0.44f}, {0.0f, 0.03f, 0.29f}, {0, 0, 1}, 36.0f}
         : (animalCount == 10)
         ? CameraSpec{{2.2f, -2.4f, 1.15f}, {0.0f, 0.6f, 0.28f}, {0, 0, 1}, 40.0f}
         : CameraSpec{{4.5f, -5.8f, 2.8f}, {0.0f, 3.2f, 0.28f}, {0, 0, 1}, 44.0f};
+
+    float shHalf = (animalCount == 1) ? 0.65f : (animalCount == 10 ? 2.4f : 5.5f);
+    Vec3 shCenter = (animalCount == 1) ? Vec3{0, 0.02f, 0.26f} : (animalCount == 10 ? Vec3{0, 0.6f, 0.28f} : Vec3{0, 3.2f, 0.28f});
 
     struct RoosterPlacement { Vec3 pos; float rotZ; int lod; };
     std::vector<RoosterPlacement> placements;
@@ -162,15 +170,15 @@ inline BenchScenarioResult runBenchmarkScenario(
         for (uint32_t tid = 0; tid < 8; ++tid) {
             const auto& src = ctx.plumage.gpuInstancesByTemplate[tid];
             int step = (rp.lod == 0) ? 1 : (rp.lod == 1 ? 2 : 3);
-            for (size_t k = 0; k < src.size(); k += step) {
+            for (size_t k = 0; k < src.size(); k += step)
                 instBuckets[rp.lod][tid].push_back(composeWorldInstance(src[k], rp.pos, rp.rotZ));
-            }
         }
     }
     res.deformMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tDefStart).count();
 
     uint64_t totalBytes = ctx.bareGPU.vb.length + ctx.bareGPU.ib.length
-                        + ctx.featherLibGPU.vb.length + ctx.featherLibGPU.ib.length;
+                        + ctx.featherLibGPU.vb.length + ctx.featherLibGPU.ib.length
+                        + 2048ULL * 2048ULL * 4ULL; // 2048x2048 Depth32F shadow map
     id<MTLBuffer> bareInstBuf = [ctx.device newBufferWithBytes:bareInsts.data()
                                                        length:bareInsts.size() * sizeof(ArenaInstance)
                                                       options:MTLResourceStorageModeShared];
@@ -201,17 +209,44 @@ inline BenchScenarioResult runBenchmarkScenario(
     const int kWarmup = 30, kMeasured = 200;
     std::vector<double> gpuTimesMs;
     gpuTimesMs.reserve(kMeasured);
-    FrameUniforms u = makeStudioUniforms(cam, 1920.0f / 1080.0f, 0);
+    FrameUniforms u = makeStudioUniforms(cam, 1920.0f / 1080.0f, 0, true, shHalf, shCenter);
 
     for (int f = 0; f < kWarmup + kMeasured; ++f) {
         @autoreleasepool {
             id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+
+            // Pass 1: 2048x2048 Directional Shadow Map Pass
+            MTLRenderPassDescriptor* sp = [MTLRenderPassDescriptor renderPassDescriptor];
+            sp.depthAttachment.texture = ctx.shadowMap;
+            sp.depthAttachment.loadAction = MTLLoadActionClear;
+            sp.depthAttachment.storeAction = MTLStoreActionStore;
+            sp.depthAttachment.clearDepth = 1.0;
+            id<MTLRenderCommandEncoder> senc = [cmd renderCommandEncoderWithDescriptor:sp];
+            [senc setRenderPipelineState:ctx.shadowPSO];
+            [senc setDepthStencilState:ctx.depthState];
+            [senc setCullMode:MTLCullModeNone];
+            [senc setVertexBytes:&u length:sizeof(FrameUniforms) atIndex:0];
+            [senc setVertexBuffer:ctx.bareGPU.vb offset:0 atIndex:1];
+            [senc setVertexBuffer:bareInstBuf offset:0 atIndex:2];
+            [senc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.bareGPU.indexCount
+                              indexType:MTLIndexTypeUInt32 indexBuffer:ctx.bareGPU.ib
+                      indexBufferOffset:0 instanceCount:animalCount];
+            [senc setVertexBuffer:ctx.featherLibGPU.vb offset:0 atIndex:1];
+            for (const auto& b : batches) {
+                [senc setVertexBuffer:b.instBuf offset:0 atIndex:2];
+                [senc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexType:MTLIndexTypeUInt32
+                                indexBuffer:ctx.featherLibGPU.ib indexBufferOffset:0
+                             indirectBuffer:b.indirectArgs indirectBufferOffset:0];
+            }
+            [senc endEncoding];
+
+            // Pass 2: Main 1920x1080 4x MSAA Bio-Shading Pass with PCF 3x3 Shadows
             MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
             rp.colorAttachments[0].texture = rt1080.msaaColor;
             rp.colorAttachments[0].resolveTexture = rt1080.resolveColor;
             rp.colorAttachments[0].loadAction = MTLLoadActionClear;
             rp.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
-            rp.colorAttachments[0].clearColor = MTLClearColorMake(0.14, 0.16, 0.19, 1.0);
+            rp.colorAttachments[0].clearColor = MTLClearColorMake(0.36, 0.48, 0.64, 1.0);
             rp.depthAttachment.texture = rt1080.msaaDepth;
             rp.depthAttachment.loadAction = MTLLoadActionClear;
             rp.depthAttachment.storeAction = MTLStoreActionDontCare;
@@ -223,6 +258,16 @@ inline BenchScenarioResult runBenchmarkScenario(
             [enc setCullMode:MTLCullModeNone];
             [enc setVertexBytes:&u length:sizeof(FrameUniforms) atIndex:0];
             [enc setFragmentBytes:&u length:sizeof(FrameUniforms) atIndex:0];
+            [enc setFragmentTexture:ctx.shadowMap atIndex:0];
+            [enc setFragmentSamplerState:ctx.shadowSampler atIndex:0];
+
+            // Ground & sky
+            [enc setVertexBuffer:ctx.groundGPU.vb offset:0 atIndex:1];
+            [enc setVertexBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
+            [enc setFragmentBuffer:ctx.groundGPU.vb offset:0 atIndex:1];
+            [enc setFragmentBuffer:ctx.bareIdentityInst offset:0 atIndex:2];
+            [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:ctx.groundGPU.indexCount
+                             indexType:MTLIndexTypeUInt32 indexBuffer:ctx.groundGPU.ib indexBufferOffset:0 instanceCount:1];
 
             [enc setVertexBuffer:ctx.bareGPU.vb offset:0 atIndex:1];
             [enc setVertexBuffer:bareInstBuf offset:0 atIndex:2];
@@ -274,6 +319,7 @@ inline void writeBenchmarkJSON(
        << "  \"metal_device\": \"" << deviceName << "\",\n"
        << "  \"resolution\": \"1920x1080\",\n"
        << "  \"msaa_samples\": 4,\n"
+       << "  \"shadow_map\": \"2048x2048_PCF3x3\",\n"
        << "  \"warmup_frames\": 30,\n"
        << "  \"measured_frames\": 200,\n"
        << "  \"secondary_hardware_rtx3060ti\": \"untested_on_this_host\",\n"

@@ -1,6 +1,7 @@
 // AETHERA — Procedural Biological Surface System
-// Isolated Native Arena Shader (Slang -> Metal MSL & Vulkan SPIR-V)
-// Imports bio_lighting_candidates directly (zero duplicate BRDF hacks).
+// Isolated Native Arena Shader R2 (Slang -> Metal MSL & Vulkan SPIR-V)
+// Includes 2048x2048 PCF 3x3 directional shadow map, physical sky + earth ground,
+// silky non-plastic feather BRDF via bio_lighting_candidates, and organic avian scutes.
 // License: MIT
 
 import bio_lighting_candidates;
@@ -23,17 +24,20 @@ struct ArenaInstance {
 
 struct FrameUniforms {
     float4x4 viewProj;
+    float4x4 lightViewProj;
     float4 camPos_mode;      // xyz camPos, w = renderMode
     float4 keyLightDir_int;  // xyz dir, w = intensity
     float4 keyLightColor;    // rgb, w = envIntensity
     float4 fillLightDir_int; // xyz dir, w = intensity
-    float4 fillLightColor;   // rgb, w = alphaBoost
+    float4 fillLightColor;   // rgb, w = shadowEnabled
     float4 bgColor_time;     // rgb bg, w = time
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameUniforms> gFrame;
 [[vk::binding(1, 0)]] StructuredBuffer<ArenaVertex> gVertices;
 [[vk::binding(2, 0)]] StructuredBuffer<ArenaInstance> gInstances;
+[[vk::binding(3, 0)]] Texture2D<float> gShadowMap;
+[[vk::binding(4, 0)]] SamplerState gShadowSampler;
 
 struct VSOut {
     float4 clipPos     : SV_Position;
@@ -55,11 +59,15 @@ float3 xformPoint(ArenaInstance inst, float3 p) {
 }
 
 float3 xformDir(ArenaInstance inst, float3 d) {
-    return float3(
-        dot(inst.row0.xyz, d),
-        dot(inst.row1.xyz, d),
-        dot(inst.row2.xyz, d)
-    );
+    return float3(dot(inst.row0.xyz, d), dot(inst.row1.xyz, d), dot(inst.row2.xyz, d));
+}
+
+[shader("vertex")]
+float4 vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) : SV_Position {
+    ArenaVertex v = gVertices[vid];
+    ArenaInstance inst = gInstances[iid];
+    float3 wPos = xformPoint(inst, v.pos_u.xyz);
+    return mul(gFrame.lightViewProj, float4(wPos, 1.0f));
 }
 
 [shader("vertex")]
@@ -83,7 +91,6 @@ VSOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     return o;
 }
 
-// Fast deterministic 2D hash for micro-papillae & barb notches
 float hash21(float2 p) {
     p = fract(p * float2(123.34f, 456.21f));
     p += dot(p, p + 45.32f);
@@ -94,41 +101,31 @@ float noise2(float2 p) {
     float2 i = floor(p);
     float2 f = fract(p);
     float2 u = f * f * (3.0f - 2.0f * f);
-    float a = hash21(i + float2(0.0f, 0.0f));
-    float b = hash21(i + float2(1.0f, 0.0f));
-    float c = hash21(i + float2(0.0f, 1.0f));
-    float d = hash21(i + float2(1.0f, 1.0f));
-    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+    return lerp(lerp(hash21(i), hash21(i + float2(1, 0)), u.x),
+                lerp(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), u.x), u.y);
 }
 
-// Distinct palette for 11 anatomical tracts (Layer 02: Region Map)
 float3 tractPalette(float tid) {
     int id = int(tid + 0.5f);
-    if (id == 0) return float3(0.55f, 0.65f, 0.85f); // down undercoat
-    if (id == 1) return float3(0.35f, 0.78f, 0.72f); // semiplume
-    if (id == 2) return float3(0.20f, 0.42f, 0.82f); // pectoral ventral contour
-    if (id == 3) return float3(0.85f, 0.72f, 0.20f); // capital crown nape
-    if (id == 4) return float3(0.45f, 0.30f, 0.75f); // femoral crural flank
-    if (id == 5) return float3(0.92f, 0.35f, 0.18f); // alar remiges flight
-    if (id == 6) return float3(0.88f, 0.56f, 0.16f); // alar coverts
-    if (id == 7) return float3(0.14f, 0.68f, 0.42f); // caudal rectrices
-    if (id == 8) return float3(0.96f, 0.68f, 0.12f); // cervical hackles
-    if (id == 9) return float3(0.82f, 0.24f, 0.48f); // dorsal saddle
-    if (id == 10) return float3(0.08f, 0.82f, 0.62f); // caudal sickles
-    if (id == 11) return float3(0.85f, 0.14f, 0.16f); // comb/wattle bare
-    if (id == 12) return float3(0.88f, 0.80f, 0.55f); // beak keratin
-    if (id == 13) return float3(0.76f, 0.62f, 0.22f); // tarsus/feet scales
+    if (id == 0) return float3(0.55f, 0.65f, 0.85f);
+    if (id == 1) return float3(0.35f, 0.78f, 0.72f);
+    if (id == 2) return float3(0.20f, 0.42f, 0.82f);
+    if (id == 3) return float3(0.85f, 0.72f, 0.20f);
+    if (id == 4) return float3(0.45f, 0.30f, 0.75f);
+    if (id == 5) return float3(0.92f, 0.35f, 0.18f);
+    if (id == 6) return float3(0.88f, 0.56f, 0.16f);
+    if (id == 7) return float3(0.14f, 0.68f, 0.42f);
+    if (id == 8) return float3(0.96f, 0.68f, 0.12f);
+    if (id == 9) return float3(0.82f, 0.24f, 0.48f);
+    if (id == 10) return float3(0.08f, 0.82f, 0.62f);
+    if (id == 11) return float3(0.85f, 0.14f, 0.16f);
+    if (id == 12) return float3(0.88f, 0.80f, 0.55f);
+    if (id == 13) return float3(0.76f, 0.62f, 0.22f);
     return float3(0.62f, 0.60f, 0.58f);
 }
 
-// ACES Filmic Tonemapper (Narkowicz 2015)
 float3 acesTonemap(float3 x) {
-    float a = 2.51f;
-    float b = 0.03f;
-    float c = 2.43f;
-    float d = 0.59f;
-    float e = 0.14f;
-    return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
+    return saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
 }
 
 float3 linearToSRGB(float3 c) {
@@ -137,12 +134,34 @@ float3 linearToSRGB(float3 c) {
     return lerp(lo, hi, step(float3(0.0031308f), c));
 }
 
-// Hemisphere diffuse IBL (soft natural sky/ground, zero fake AO darkening)
 float3 evalHemisphereIBL(float3 n, float3 albedo, float envIntensity) {
     float sky = 0.5f + 0.5f * n.z;
-    float3 skyCol = float3(0.58f, 0.68f, 0.82f);
-    float3 gndCol = float3(0.32f, 0.26f, 0.20f);
+    float3 skyCol = float3(0.60f, 0.70f, 0.82f);
+    float3 gndCol = float3(0.36f, 0.29f, 0.21f);
     return albedo * lerp(gndCol, skyCol, sky) * envIntensity * BIO_INV_PI;
+}
+
+// 2048x2048 Directional PCF 3x3 Shadow Map visibility
+float evalShadowPCF(float3 worldPos, float3 n, float3 l) {
+    if (gFrame.fillLightColor.w < 0.5f) return 1.0f;
+    float ndl = saturate(dot(n, l));
+    float3 biasedPos = worldPos + n * lerp(0.0032f, 0.0014f, ndl);
+    float4 lp = mul(gFrame.lightViewProj, float4(biasedPos, 1.0f));
+    float3 ndc = lp.xyz / max(lp.w, 1e-5f);
+    float2 uv = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+    if (uv.x < 0.002f || uv.x > 0.998f || uv.y < 0.002f || uv.y > 0.998f || ndc.z < 0.0f || ndc.z > 1.0f) {
+        return 1.0f;
+    }
+    float texel = 1.0f / 2048.0f;
+    float bias = 0.0012f;
+    float vis = 0.0f;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            float d = gShadowMap.SampleLevel(gShadowSampler, uv + float2(dx, dy) * texel * 1.35f, 0.0f);
+            vis += (ndc.z - bias <= d) ? 1.0f : 0.0f;
+        }
+    }
+    return vis * (1.0f / 9.0f);
 }
 
 [shader("fragment")]
@@ -153,44 +172,63 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float3 b = bioSafeNormalize(cross(n, t), float3(1.0f, 0.0f, 0.0f));
 
     float3 v = bioSafeNormalize(gFrame.camPos_mode.xyz - inp.worldPos, float3(0.0f, -1.0f, 0.0f));
-    float3 keyL = bioSafeNormalize(gFrame.keyLightDir_int.xyz, float3(0.4f, -0.5f, 0.75f));
+    float3 keyL = bioSafeNormalize(gFrame.keyLightDir_int.xyz, float3(0.5f, -0.5f, 0.7f));
     float3 keyCol = gFrame.keyLightColor.rgb * gFrame.keyLightDir_int.w;
-    float3 fillL = bioSafeNormalize(gFrame.fillLightDir_int.xyz, float3(-0.6f, 0.4f, 0.45f));
+    float3 fillL = bioSafeNormalize(gFrame.fillLightDir_int.xyz, float3(-0.6f, 0.4f, 0.5f));
     float3 fillCol = gFrame.fillLightColor.rgb * gFrame.fillLightDir_int.w;
     float envInt = gFrame.keyLightColor.w;
 
     int renderMode = int(gFrame.camPos_mode.w + 0.5f);
     int matId = int(inp.uv_mat_seed.z + 0.5f);
-    float u = inp.uv_mat_seed.x; // feather: [-1..1] across vane
-    float vCoord = inp.uv_mat_seed.y; // feather: [0..1] base->tip
-    float seed01 = inp.uv_mat_seed.w;
-
-    float barbAngle = inp.meta.x;
-    float barbZip = inp.meta.y;
-    float tractId = inp.meta.z;
-    float rachisMask = inp.meta.w;
+    float u = inp.uv_mat_seed.x, vCoord = inp.uv_mat_seed.y, seed01 = inp.uv_mat_seed.w;
+    float barbAngle = inp.meta.x, barbZip = inp.meta.y, tractId = inp.meta.z, rachisMask = inp.meta.w;
     float plumFrac = inp.color_extra.w;
     float3 albedo = inp.color_extra.rgb;
 
-    // Guide lines: unlit bright color
-    if (matId == 7) {
-        return float4(linearToSRGB(acesTonemap(albedo * 1.15f)), 1.0f);
+    // Guide lines (matId 7)
+    if (matId == 7) return float4(linearToSRGB(acesTonemap(albedo * 1.15f)), 1.0f);
+
+    // Physical Sky Dome (matId 9): natural outdoor daylight gradient (warm horizon -> soft sky zenith)
+    if (matId == 9) {
+        float3 dir = bioSafeNormalize(inp.worldPos - gFrame.camPos_mode.xyz, float3(0, 1, 0));
+        float h = saturate(dir.z * 1.4f + 0.12f);
+        float3 horizon = float3(0.56f, 0.58f, 0.55f);
+        float3 midSky  = float3(0.36f, 0.48f, 0.64f);
+        float3 zenith  = float3(0.20f, 0.34f, 0.54f);
+        float3 sky = (h < 0.45f) ? lerp(horizon, midSky, h / 0.45f) : lerp(midSky, zenith, (h - 0.45f) / 0.55f);
+        float sunGlow = pow(saturate(dot(dir, keyL)), 12.0f) * 0.28f;
+        sky += float3(1.0f, 0.92f, 0.78f) * sunGlow;
+        return float4(linearToSRGB(acesTonemap(sky)), 1.0f);
     }
 
-    // =========================================================================
-    // Procedural Feather Barb / Slit / Plumulaceous Cutout (Materials 5 & 6)
-    // =========================================================================
-    float barbGroove = 0.5f;
-    float edgeThinness = 0.0f;
-    if (matId == 5 || matId == 6) {
-        float absU = abs(u);
-        float sideSign = (u >= 0.0f) ? 1.0f : -1.0f;
+    // Natural Farm Earth Ground Plane (matId 8) with real PCF 3x3 rooster shadow!
+    if (matId == 8) {
+        float2 gp = inp.worldPos.xy;
+        float n1 = noise2(gp * 6.5f);
+        float n2 = noise2(gp * 24.0f);
+        float n3 = noise2(gp * 72.0f);
+        float grassMask = smoothstep(0.56f, 0.78f, noise2(gp * 3.2f + float2(4.1f, 2.7f)));
+        float3 dirtCol = lerp(float3(0.22f, 0.17f, 0.12f), float3(0.34f, 0.27f, 0.19f), n1 * 0.6f + n2 * 0.4f);
+        float3 grassCol = lerp(float3(0.16f, 0.22f, 0.09f), float3(0.26f, 0.30f, 0.12f), n2);
+        float3 gAlb = lerp(dirtCol, grassCol, grassMask * 0.55f) * (0.88f + 0.24f * n3);
 
-        // Barb coordinate skewed by true barb angle from rachis
+        float sh = evalShadowPCF(inp.worldPos, float3(0, 0, 1), keyL);
+        float ndl = saturate(dot(float3(0, 0, 1), keyL));
+        float3 rad = gAlb * (ndl * keyCol * lerp(0.22f, 1.0f, sh) * BIO_INV_PI)
+                   + evalHemisphereIBL(float3(0, 0, 1), gAlb, envInt * 1.1f);
+        // Smooth atmospheric horizon blend
+        float distFade = smoothstep(1.2f, 4.2f, length(gp));
+        rad = lerp(rad, float3(0.52f, 0.54f, 0.51f), distFade);
+        return float4(linearToSRGB(acesTonemap(rad)), 1.0f);
+    }
+
+    // Procedural Feather Barb / Slit / Plumulaceous Cutout (Materials 5 & 6)
+    float barbGroove = 0.5f, edgeThinness = 0.0f;
+    if (matId == 5 || matId == 6) {
+        float absU = abs(u), sideSign = (u >= 0.0f) ? 1.0f : -1.0f;
         float slope = 1.0f / max(tan(clamp(barbAngle, 0.22f, 1.35f)), 0.15f);
         float barbCoord = (vCoord - absU * slope * 0.28f);
 
-        // Barb frequency (fine striations along vane) with analytic derivative anti-aliasing (zero moire!)
         float barbFreq = lerp(32.0f, 56.0f, barbZip);
         float barbPhase = barbCoord * barbFreq;
         float fw = max(fwidth(barbPhase), 1e-4f);
@@ -199,193 +237,147 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         float fineBarbule = lerp(0.5f, 0.5f + 0.5f * sin((barbPhase * 2.5f + absU * 10.0f) * BIO_TWO_PI), aaFade * 0.7f);
         barbGroove = lerp(barbWave, fineBarbule, 0.25f);
 
-        // Natural barb splits (fendas) — delicate fine-toothed wispy margins for down/semiplumes/hackles
         float splitFreq = lerp(22.0f, 12.0f, barbZip);
-        float splitField = noise2(float2(barbCoord * splitFreq + seed01 * 31.0f, sideSign * 3.7f + seed01 * 11.0f));
-        float fineSplit = noise2(float2(barbCoord * splitFreq * 2.6f + seed01 * 19.0f, absU * 4.0f));
-        float combinedSplit = lerp(splitField, fineSplit, 0.45f);
-
+        float combinedSplit = lerp(
+            noise2(float2(barbCoord * splitFreq + seed01 * 31.0f, sideSign * 3.7f + seed01 * 11.0f)),
+            noise2(float2(barbCoord * splitFreq * 2.6f + seed01 * 19.0f, absU * 4.0f)), 0.45f);
         float plumZone = smoothstep(plumFrac + 0.12f, max(plumFrac - 0.15f, 0.0f), vCoord);
         float looseFactor = saturate((1.0f - barbZip) * 1.15f + plumZone * 0.75f);
 
         float splitCut = smoothstep(0.62f - looseFactor * 0.22f, 0.90f - looseFactor * 0.14f, combinedSplit);
-        float edgeDist = 1.0f - absU; // 0 at outer margin, 1 at rachis
-        float slitDepth = (0.08f + 0.34f * looseFactor) * splitCut;
-
-        // Delicate barb fringe at outer perimeter
-        float fringeWave = (0.03f + 0.14f * looseFactor) * (1.0f - barbWave);
-        float marginAlpha = smoothstep(0.0f, 0.07f + 0.08f * looseFactor, edgeDist - slitDepth - fringeWave);
-
-        // Preserve solid rachis core
+        float edgeDist = 1.0f - absU;
+        float marginAlpha = smoothstep(0.0f, 0.07f + 0.08f * looseFactor,
+                                       edgeDist - (0.08f + 0.34f * looseFactor) * splitCut
+                                       - (0.03f + 0.14f * looseFactor) * (1.0f - barbWave));
         float alpha = max(marginAlpha, smoothstep(0.20f, 0.55f, rachisMask));
-        if (alpha < 0.25f && renderMode != 2) {
-            discard;
-        }
+        if (alpha < 0.25f && renderMode != 2) discard;
 
-        // Perturb normal smoothly for 3D barb ridges (anti-aliased)
         float barbSlope = cos(barbPhase * BIO_TWO_PI + seed01 * 17.0f) * aaFade * (0.14f + 0.08f * (1.0f - rachisMask));
         float3 acrossBarb = bioSafeNormalize(t * cos(barbAngle) - b * sideSign * sin(barbAngle), b);
         n = bioSafeNormalize(n + acrossBarb * barbSlope * (1.0f - rachisMask * 0.7f), n);
 
-        // Subtle rachis sheen & tonal contrast (never black paint)
         float rachisHighlight = smoothstep(0.35f, 0.85f, rachisMask);
-        albedo = lerp(albedo * (0.90f + 0.18f * barbGroove), albedo * 0.78f + float3(0.06f, 0.05f, 0.04f), rachisHighlight);
-
-        // Basal plumulaceous softening
-        albedo = lerp(albedo, lerp(albedo, float3(0.24f, 0.22f, 0.20f), 0.35f), plumZone * 0.65f);
+        albedo = lerp(albedo * (0.90f + 0.18f * barbGroove), albedo * 0.76f + float3(0.04f, 0.035f, 0.03f), rachisHighlight);
+        albedo = lerp(albedo, lerp(albedo, float3(0.20f, 0.18f, 0.16f), 0.35f), plumZone * 0.65f);
         edgeThinness = saturate((1.0f - edgeDist) * (1.0f - rachisHighlight) * (0.65f + 0.35f * looseFactor));
     }
 
-    // =========================================================================
-    // Diagnostic Layer Modes (G2 Layers 01..05)
-    // =========================================================================
+    float shadowVis = evalShadowPCF(inp.worldPos, n, keyL);
+    float3 shadowedKeyCol = keyCol * lerp(0.18f, 1.0f, shadowVis);
+
     if (renderMode == 1) {
-        // Bare anatomy clay/dermal studio render
         float3 clay = (matId == 1) ? float3(0.68f, 0.24f, 0.22f)
                     : (matId == 2) ? float3(0.76f, 0.66f, 0.44f)
                     : (matId == 3) ? float3(0.72f, 0.60f, 0.32f)
                     : (matId == 4) ? float3(0.14f, 0.10f, 0.08f)
                     : float3(0.64f, 0.56f, 0.50f);
-        float ndl1 = saturate(dot(n, keyL));
-        float ndl2 = saturate(dot(n, fillL));
-        float3 col = clay * (ndl1 * keyCol * BIO_INV_PI + ndl2 * fillCol * BIO_INV_PI)
+        float3 col = clay * (saturate(dot(n, keyL)) * shadowedKeyCol * BIO_INV_PI
+                           + saturate(dot(n, fillL)) * fillCol * BIO_INV_PI)
                    + evalHemisphereIBL(n, clay, envInt * 1.1f);
         return float4(linearToSRGB(acesTonemap(col)), 1.0f);
     }
-
     if (renderMode == 2) {
-        // Region / Tract Map
         float3 rcol = tractPalette(tractId);
-        float ndl = 0.55f + 0.45f * saturate(dot(n, keyL));
-        return float4(linearToSRGB(acesTonemap(rcol * ndl * 1.1f)), 1.0f);
+        return float4(linearToSRGB(acesTonemap(rcol * (0.55f + 0.45f * saturate(dot(n, keyL))) * 1.1f)), 1.0f);
     }
-
     if (renderMode == 4 && (matId == 5 || matId == 6)) {
-        // Individual feathers mode: subtle per-feather tint variation to showcase 3D shingling
-        float3 idTint = float3(
-            0.72f + 0.45f * fract(seed01 * 7.13f),
-            0.68f + 0.42f * fract(seed01 * 13.71f),
-            0.64f + 0.40f * fract(seed01 * 23.37f)
-        );
+        float3 idTint = float3(0.72f + 0.45f * fract(seed01 * 7.13f),
+                               0.68f + 0.42f * fract(seed01 * 13.71f),
+                               0.64f + 0.40f * fract(seed01 * 23.37f));
         albedo = lerp(albedo, albedo * idTint * 1.25f, 0.48f);
     }
-
     if (renderMode == 5 && (matId == 5 || matId == 6)) {
-        // Complete plumage structural clay (proves full geometric coverage without color hiding gaps)
         float3 clay = float3(0.58f, 0.55f, 0.51f) * (0.92f + 0.16f * barbGroove);
-        float ndl1 = saturate(dot(n, keyL));
-        float ndl2 = saturate(dot(n, fillL));
         float layerVis = bioFeatherLayerShadow(dot(n, keyL), inp.layer_irid.y, inp.layer_irid.x);
-        float3 col = clay * (ndl1 * keyCol * layerVis * BIO_INV_PI + ndl2 * fillCol * BIO_INV_PI)
+        float3 col = clay * (saturate(dot(n, keyL)) * shadowedKeyCol * layerVis * BIO_INV_PI
+                           + saturate(dot(n, fillL)) * fillCol * BIO_INV_PI)
                    + evalHemisphereIBL(n, clay, envInt * 1.15f);
         return float4(linearToSRGB(acesTonemap(col)), 1.0f);
     }
 
-    // =========================================================================
-    // Full Biological Shading (RenderMode 0 / 3 / 4) using bio_lighting_candidates
-    // =========================================================================
     float3 radiance = float3(0.0f);
-
     if (matId == 0 || matId == 1) {
-        // Skin / Comb / Wattle / Facial Mask with micro-papillae
         if (matId == 0) {
-            // Beneath feathered plumage, dermal follicle layer is deep dark-umber/charcoal in full bio-shading
-            albedo = float3(0.06f, 0.045f, 0.038f);
-        } else if (matId == 1) {
-            float2 pUv = inp.worldPos.yz * 190.0f + inp.worldPos.xy * 110.0f;
-            float p0 = noise2(pUv);
-            float px = noise2(pUv + float2(0.35f, 0.0f));
-            float py = noise2(pUv + float2(0.0f, 0.35f));
-            float3 dN = (t * (p0 - px) + b * (p0 - py)) * 1.35f;
-            n = bioSafeNormalize(n + dN, n);
-            albedo *= (0.92f + 0.16f * p0);
+            // Warm copper-amber follicle tone under golden head/neck hackles, dark umber under charcoal breast
+            float headWarm = smoothstep(0.35f, 0.44f, inp.worldPos.z);
+            albedo = lerp(float3(0.07f, 0.055f, 0.045f), float3(0.42f, 0.14f, 0.03f), headWarm);
+        } else {
+            // Fine organic micro-papillae on comb, wattles & facial mask
+            float2 pUv = inp.worldPos.yz * 240.0f + inp.worldPos.xy * 150.0f;
+            float p0 = noise2(pUv), px = noise2(pUv + float2(0.35f, 0.0f)), py = noise2(pUv + float2(0.0f, 0.35f));
+            n = bioSafeNormalize(n + (t * (p0 - px) + b * (p0 - py)) * 1.6f, n);
+            albedo *= (0.90f + 0.18f * p0);
         }
-
         SkinParams sp;
         sp.albedo = albedo;
-        sp.oilRoughness = (matId == 1) ? 0.22f : 0.34f;
-        sp.microWrinkleRoughness = (matId == 1) ? 0.54f : 0.70f;
-        sp.oilWeight = (matId == 1) ? 0.68f : 0.35f;
-        sp.f0 = (matId == 1) ? 0.038f : 0.030f;
-        sp.sssDistanceRGB = (matId == 1) ? float3(0.80f, 0.20f, 0.12f) : float3(0.45f, 0.22f, 0.16f);
+        sp.oilRoughness = (matId == 1) ? 0.30f : 0.42f;
+        sp.microWrinkleRoughness = (matId == 1) ? 0.62f : 0.76f;
+        sp.oilWeight = (matId == 1) ? 0.48f : 0.25f;
+        sp.f0 = (matId == 1) ? 0.032f : 0.025f;
+        sp.sssDistanceRGB = (matId == 1) ? float3(0.82f, 0.20f, 0.12f) : float3(0.45f, 0.22f, 0.16f);
         sp.sssStrength = (matId == 1) ? 0.88f : 0.45f;
         sp.thickness = clamp(inp.color_extra.w, 0.08f, 0.95f);
         sp.translucencyTint = float3(0.98f, 0.18f, 0.08f);
         sp.normalDistortion = 0.35f;
         sp.translucencyPower = 3.0f;
-
-        radiance += evalSkinBRDF(sp, n, v, keyL, keyCol);
+        radiance += evalSkinBRDF(sp, n, v, keyL, shadowedKeyCol);
         radiance += evalSkinBRDF(sp, n, v, fillL, fillCol);
         radiance += evalHemisphereIBL(n, albedo, envInt);
     } else if (matId == 2 || matId == 3) {
-        // Keratin: Beak / Spurs (2) or Tarsus Scute Scales (3)
         if (matId == 3) {
-            // Overlapping reptilian/avian tarsal scutes
-            float scuteRow = inp.worldPos.z * 95.0f;
-            float rowIdx = floor(scuteRow);
-            float rowF = fract(scuteRow);
-            float colF = fract(u * 4.0f + 0.5f * fmod(rowIdx, 2.0f));
-            float bevel = smoothstep(0.0f, 0.18f, rowF) * smoothstep(1.0f, 0.82f, rowF)
-                        * smoothstep(0.0f, 0.12f, colF) * smoothstep(1.0f, 0.88f, colF);
-            float tilt = (0.5f - rowF) * 0.45f;
-            n = bioSafeNormalize(n + t * tilt, n);
-            albedo *= (0.82f + 0.22f * bevel);
+            // Organic arched overlapping avian tarsal scutes (NOT flat cylindrical bricks!)
+            float arch = 0.38f * sin(u * 4.0f * BIO_TWO_PI);
+            float scuteRow = inp.worldPos.z * 82.0f + arch;
+            float rowIdx = floor(scuteRow), rowF = fract(scuteRow);
+            float colF = fract(u * 3.5f + 0.5f * fmod(rowIdx, 2.0f));
+            float archEdge = smoothstep(0.0f, 0.22f, rowF) * smoothstep(1.0f, 0.76f, rowF)
+                           * smoothstep(0.0f, 0.18f, colF) * smoothstep(1.0f, 0.82f, colF);
+            float micro = noise2(float2(u * 40.0f, inp.worldPos.z * 160.0f));
+            n = bioSafeNormalize(n + t * ((0.45f - rowF) * 0.55f) + b * ((0.5f - colF) * 0.25f), n);
+            albedo *= (0.78f + 0.26f * archEdge) * (0.94f + 0.12f * micro);
         } else {
-            // Subtle longitudinal horn striations on beak/spur
-            float stria = noise2(float2(u * 60.0f, vCoord * 8.0f));
-            albedo *= (0.94f + 0.10f * stria);
+            float stria = noise2(float2(u * 55.0f, vCoord * 9.0f));
+            albedo *= (0.93f + 0.12f * stria);
         }
-
         KeratinParams kp;
-        kp.albedo = albedo;
-        kp.ior = 1.54f;
-        kp.growthTangent = t;
-        kp.roughnessAlong = (matId == 2) ? 0.20f : 0.34f;
-        kp.roughnessAcross = (matId == 2) ? 0.32f : 0.48f;
+        kp.albedo = albedo; kp.ior = 1.54f; kp.growthTangent = t;
+        kp.roughnessAlong = (matId == 2) ? 0.28f : 0.44f;
+        kp.roughnessAcross = (matId == 2) ? 0.42f : 0.58f;
         kp.tipThinness = clamp(inp.color_extra.w, 0.0f, 0.85f);
         kp.tipScatterTint = float3(0.95f, 0.72f, 0.38f);
-        kp.wearGloss = (matId == 2) ? 0.55f : 0.25f;
-
-        radiance += evalKeratinBRDF(kp, n, v, keyL, keyCol);
+        kp.wearGloss = (matId == 2) ? 0.45f : 0.20f;
+        radiance += evalKeratinBRDF(kp, n, v, keyL, shadowedKeyCol);
         radiance += evalKeratinBRDF(kp, n, v, fillL, fillCol);
         radiance += evalHemisphereIBL(n, albedo, envInt);
     } else if (matId == 4) {
-        // Glossy avian eye (amber-orange iris + dark pupil)
         float2 eyeUV = float2(u, vCoord) * 2.0f - 1.0f;
         float r = length(eyeUV);
-        float pupilMask = smoothstep(0.36f, 0.44f, r);
-        float irisRing = smoothstep(0.88f, 0.96f, r);
-        float3 irisCol = lerp(float3(0.88f, 0.40f, 0.04f), float3(0.45f, 0.14f, 0.02f), irisRing);
-        float3 eyeAlb = lerp(float3(0.01f, 0.01f, 0.01f), irisCol, pupilMask);
-
+        float3 irisCol = lerp(float3(0.88f, 0.38f, 0.04f), float3(0.45f, 0.14f, 0.02f), smoothstep(0.86f, 0.96f, r));
+        float3 eyeAlb = lerp(float3(0.01f, 0.01f, 0.01f), irisCol, smoothstep(0.36f, 0.44f, r));
         float3 h = bioSafeNormalize(v + keyL, n);
         float spec = bioDGGX(saturate(dot(n, h)), 0.04f) * bioVSmithGGXCorrelated(max(dot(n, v), BIO_EPS), saturate(dot(n, keyL)), 0.04f);
         float fres = bioFresnelDielectric(saturate(dot(v, h)), 1.0f, 1.42f);
-        radiance = eyeAlb * (saturate(dot(n, keyL)) * keyCol * BIO_INV_PI + evalHemisphereIBL(n, float3(1.0f), envInt))
-                 + float3(spec * fres * saturate(dot(n, keyL))) * keyCol * 2.2f;
+        radiance = eyeAlb * (saturate(dot(n, keyL)) * shadowedKeyCol * BIO_INV_PI + evalHemisphereIBL(n, float3(1.0f), envInt))
+                 + float3(spec * fres * saturate(dot(n, keyL))) * shadowedKeyCol * 2.0f;
     } else {
-        // Feather (5) & Iridescent Feather (6)
-        float ca = cos(barbAngle);
-        float sa = sin(barbAngle);
-        float3 barbTL = bioSafeNormalize(t * ca - b * sa, t);
-        float3 barbTR = bioSafeNormalize(t * ca + b * sa, t);
-
+        // Silky, matte-anisotropic biological feather BRDF (ZERO harsh white plastic glare!)
+        float ca = cos(barbAngle), sa = sin(barbAngle);
         FeatherParams fp;
         fp.albedo = albedo;
-        fp.barbTangentL = barbTL;
-        fp.barbTangentR = barbTR;
+        fp.barbTangentL = bioSafeNormalize(t * ca - b * sa, t);
+        fp.barbTangentR = bioSafeNormalize(t * ca + b * sa, t);
         fp.sideWeight = smoothstep(-0.08f, 0.08f, u);
-        fp.roughnessAlongBarb = lerp(0.34f, 0.18f, barbZip);
-        fp.roughnessAcrossBarb = lerp(0.72f, 0.50f, barbZip);
-        fp.sheenWeight = lerp(0.50f, 0.28f, barbZip);
-        fp.sheenRoughness = 0.44f;
-        fp.sheenTint = lerp(albedo * 1.15f + float3(0.08f), float3(0.95f, 0.85f, 0.65f), 0.35f);
+        fp.roughnessAlongBarb = lerp(0.60f, 0.48f, barbZip);
+        fp.roughnessAcrossBarb = lerp(0.86f, 0.68f, barbZip);
+        fp.sheenWeight = lerp(0.30f, 0.20f, barbZip);
+        fp.sheenRoughness = 0.58f;
+        fp.sheenTint = lerp(albedo * 1.10f + float3(0.05f), float3(0.92f, 0.84f, 0.72f), 0.25f);
         fp.edgeThinness = edgeThinness;
         fp.layerOverlapHeight = inp.layer_irid.y;
         fp.layerDepth = inp.layer_irid.x;
-        fp.f0 = 0.042f;
+        fp.f0 = 0.016f;
 
-        float3 featherKey = evalFeatherBRDF(fp, n, v, keyL, keyCol);
+        float3 featherKey = evalFeatherBRDF(fp, n, v, keyL, shadowedKeyCol);
         float3 featherFill = evalFeatherBRDF(fp, n, v, fillL, fillCol);
         float3 featherIbl = evalHemisphereIBL(n, albedo, envInt);
         radiance = featherKey + featherFill + featherIbl;
@@ -393,22 +385,17 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         if (matId == 6 && inp.layer_irid.z > 0.01f) {
             IridescenceParams ip;
             ip.baseAlbedo = albedo;
-            ip.roughness = 0.19f;
-            ip.filmThicknessNm = inp.layer_irid.w + 28.0f * (vCoord - 0.5f);
-            ip.filmIOR = 1.72f;
-            ip.baseIOR = 1.56f;
-            ip.mediumIOR = 1.0f;
-            ip.braggStrength = 0.68f;
-            ip.braggLayers = 4.0f;
+            ip.roughness = 0.36f; // silky velvety structural iridescence, never chrome mirror!
+            ip.filmThicknessNm = inp.layer_irid.w + 26.0f * (vCoord - 0.5f);
+            ip.filmIOR = 1.72f; ip.baseIOR = 1.56f; ip.mediumIOR = 1.0f;
+            ip.braggStrength = 0.55f; ip.braggLayers = 4.0f;
             ip.mixWeight = inp.layer_irid.z;
 
-            float3 iridKey = evalIridescenceBRDF(ip, n, v, keyL, keyCol);
+            float3 iridKey = evalIridescenceBRDF(ip, n, v, keyL, shadowedKeyCol);
             float3 iridFill = evalIridescenceBRDF(ip, n, v, fillL, fillCol);
-            float mixW = saturate(inp.layer_irid.z) * (1.0f - 0.5f * rachisMask);
+            float mixW = saturate(inp.layer_irid.z) * 0.62f * (1.0f - 0.5f * rachisMask);
             radiance = lerp(radiance, iridKey + iridFill + featherIbl * 0.85f, mixW);
         }
     }
-
-    float3 mapped = linearToSRGB(acesTonemap(max(radiance, float3(0.0f))));
-    return float4(mapped, 1.0f);
+    return float4(linearToSRGB(acesTonemap(max(radiance, float3(0.0f)))), 1.0f);
 }

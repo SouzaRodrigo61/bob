@@ -212,13 +212,14 @@ static_assert(sizeof(ArenaInstance) == 80 && alignof(ArenaInstance) == 16);
 
 struct alignas(16) FrameUniforms {
     Mat4 viewProj;
+    Mat4 lightViewProj;
     Vec4 camPos_mode;     // xyz camera pos, w = renderMode (0..5)
     Vec4 keyLightDir_int; // xyz normalized key light dir, w = intensity
     Vec4 keyLightColor;   // rgb key light color, w = envIntensity
     Vec4 fillLightDir_int;// xyz fill/rim light dir, w = intensity
-    Vec4 fillLightColor;  // rgb fill color, w = alphaCutoutBoost
+    Vec4 fillLightColor;  // rgb fill color, w = shadowEnabled (1.0 or 0.0)
     Vec4 bgColor_time;    // rgb background color, w = timeSec
 };
-static_assert(sizeof(FrameUniforms) == 160 && alignof(FrameUniforms) == 16);
+static_assert(sizeof(FrameUniforms) == 224 && alignof(FrameUniforms) == 16);
 
 } // namespace arena
