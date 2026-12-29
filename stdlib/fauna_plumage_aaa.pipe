@@ -17,11 +17,17 @@ def _pl_eye_x(a, side, r=0.0) = side * (0.0140 + 0.0006 * a) * (1.0 + 0.09 * r)
 def _pl_eye_y(a, r=0.0) = _pl_hy(a, r) - _pl_hr(a, r) * (0.44 + 0.08 * a)
 def _pl_eye_z(a, r=0.0) = _pl_hz(a, r) + _pl_hr(a, r) * (0.04 + 0.11 * a)
 def _pl_eye_r(a, r=0.0) = (0.0046 + 0.0005 * a) * (1.0 + 0.06 * r)
-def _pl_eye_excl(a, r=0.0, er=_pl_eye_r(a, r)) = [
-  [_pl_eye_x(a, 1, r), _pl_eye_y(a, r), _pl_eye_z(a, r), er * 1.75],
-  [_pl_eye_x(a, -1, r), _pl_eye_y(a, r), _pl_eye_z(a, r), er * 1.75],
-  [0.0, _pl_hy(a, r) - _pl_hr(a, r) * (0.86 + 0.14 * a) - 0.003, _pl_hz(a, r) - _pl_hr(a, r) * 0.14, 0.011 + 0.007 * a],
-]
+def _pl_eye_excl(a, r=0.0, er=_pl_eye_r(a, r)) = (
+  [
+    [_pl_eye_x(a, 1, r), _pl_eye_y(a, r), _pl_eye_z(a, r), er * 1.18],
+    [_pl_eye_x(a, -1, r), _pl_eye_y(a, r), _pl_eye_z(a, r), er * 1.18],
+    [0.0, _pl_hy(a, r) - _pl_hr(a, r) * 0.96 - 0.002, _pl_hz(a, r) - _pl_hr(a, r) * 0.14, 0.0055],
+  ] if a < 0.25 else [
+    [_pl_eye_x(a, 1, r), _pl_eye_y(a, r), _pl_eye_z(a, r), er * 1.75],
+    [_pl_eye_x(a, -1, r), _pl_eye_y(a, r), _pl_eye_z(a, r), er * 1.75],
+    [0.0, _pl_hy(a, r) - _pl_hr(a, r) * (0.86 + 0.14 * a) - 0.003, _pl_hz(a, r) - _pl_hr(a, r) * 0.14, 0.011 + 0.007 * a],
+  ]
+)
 def _pl_stance_x(a, r=0.0) = (0.0135 + 0.0255 * a) * (1.0 + 0.14 * r)
 def _pl_stance_y(a, side, r=0.0) = 0.006 + side * (0.003 + 0.011 * a) * (1.0 + 0.12 * r)
 def _pl_hock_x(a, side, r=0.0, s=_pl_leg_s(a, r), ang=radians(-side * 7.0)) = (
@@ -408,52 +414,42 @@ def _pl_chick_head_shell(a, hy=_pl_hy(a, 0.0), hz=_pl_hz(a, 0.0), hr=_pl_hr(a, 0
 ] for k in range(6)], closed=false)
 
 def _pl_chick_body(a, seed, c_dwn, hb, z0=_pl_hz0(a, 0.0), ex=_pl_eye_excl(a, 0.0)) = (
-  hb | decimate(faces=300)
-    | shell_fur(shells=20, height=0.0090, droop=0.0020, density=560, seed=seed + 201, exclude=ex)
-    | mat(color=(0.98, 0.80, 0.36), roughness=0.88, subsurface=0.45, sss_color=(1.0, 0.88, 0.48))
+  hb | decimate(faces=360)
+    | shell_fur(shells=18, height=0.0092, droop=0.0022, density=860, seed=seed + 201, exclude=ex)
+    | mat(color=(1.0, 0.88, 0.52), color2=(0.86, 0.62, 0.22), roughness=0.88, sheen=0.24, subsurface=0.50, sss_color=(1.0, 0.90, 0.54))
 ) | phys_bind("feather", 0.44, 0.28, 0.02, "spine")
 
-def _pl_chick_head(a, seed, c_dwn, hb, z0=_pl_hz0(a, 0.0), ex=_pl_eye_excl(a, 0.0)) = join([
-  hb
-    | coat(c_dwn | scale(0.80, 0.80, 0.80), count=460, flow=(0, 0.78, -0.62), tilt=0.95, taper=0.12, jitter=0.12, layers=2,
-           seed=seed + 202, zmin=z0 - 0.002, zmax=z0 + 0.092, normal_transfer=0.95, root_ao=0.55, exclude=ex),
-  hb
-    | coat(c_dwn | scale(0.70, 0.70, 0.70), count=140, flow=(0, 0.50, -0.86), tilt=0.95, taper=0.14, jitter=0.10, layers=2,
-           seed=seed + 203, zmin=z0 + 0.018, zmax=_pl_hz(a, 0.0) + 0.006, normal_transfer=0.95, root_ao=0.55, exclude=ex),
-  hb
-    | coat(c_dwn | scale(0.62, 0.62, 0.64), count=190, flow=(0, 0.66, -0.75), tilt=0.95, taper=0.12, jitter=0.12, layers=2,
-           seed=seed + 204, zmin=_pl_hz(a, 0.0) - 0.022, zmax=_pl_hz(a, 0.0) + 0.032, normal_transfer=0.95, root_ao=0.55, exclude=ex),
-]) | phys_bind("feather", 0.42, 0.28, 0.015, "head")
+def _pl_chick_head(a, seed, c_dwn, hb, z0=_pl_hz0(a, 0.0), ex=_pl_eye_excl(a, 0.0)) = (
+  _pl_head_back_emit(a, 0.0) | decimate(faces=90)
+    | shell_fur(shells=10, height=0.0038, droop=0.0006, density=980, seed=seed + 202, exclude=ex)
+    | mat(color=(1.0, 0.90, 0.56), color2=(0.88, 0.64, 0.24), roughness=0.86, sheen=0.24, subsurface=0.50, sss_color=(1.0, 0.90, 0.54))
+) | phys_bind("feather", 0.42, 0.28, 0.015, "head")
 
-def _pl_chick_wings(a, seed, c_dwn) = join([
-  _pl_wing_emit(a, 1, 0.0)
-    | coat(c_dwn | scale(0.76, 0.76, 0.78), count=85, flow=(0, 0.88, -0.46), tilt=0.95, taper=0.14, jitter=0.10, layers=2,
-           seed=seed + 205, zmin=0.0, zmax=0.20, normal_transfer=0.95, root_ao=0.55),
-  _pl_wing_emit(a, -1, 0.0)
-    | coat(c_dwn | scale(0.76, 0.76, 0.78), count=85, flow=(0, 0.88, -0.46), tilt=0.95, taper=0.14, jitter=0.10, layers=2,
-           seed=seed + 207, zmin=0.0, zmax=0.20, normal_transfer=0.95, root_ao=0.55),
-]) | phys_bind("feather", 0.46, 0.26, 0.015, "wing")
+def _pl_chick_wings(a, seed, c_dwn) = (
+  join([_pl_wing_emit(a, 1, 0.0), _pl_wing_emit(a, -1, 0.0)]) | decimate(faces=110)
+    | shell_fur(shells=14, height=0.0068, droop=0.0014, density=880, seed=seed + 205)
+    | mat(color=(1.0, 0.88, 0.50), color2=(0.84, 0.60, 0.20), roughness=0.88, sheen=0.24, subsurface=0.48, sss_color=(1.0, 0.90, 0.54))
+) | phys_bind("feather", 0.46, 0.26, 0.015, "wing")
 
 def _pl_chick_tail(a, seed, c_dwn) = (
-  _pl_chick_tail_emit(a)
-    | coat(c_dwn | scale(0.70, 0.70, 0.70), count=65, flow=(0, 0.90, 0.42), tilt=0.94, taper=0.14, jitter=0.12, layers=1,
-           seed=seed + 206, zmin=0.0, zmax=0.20, normal_transfer=0.95, root_ao=0.55)
+  _pl_chick_tail_emit(a) | decimate(faces=48)
+    | shell_fur(shells=12, height=0.0076, droop=0.0016, density=860, seed=seed + 206)
+    | mat(color=(1.0, 0.88, 0.50), color2=(0.84, 0.60, 0.20), roughness=0.88, sheen=0.24, subsurface=0.48, sss_color=(1.0, 0.90, 0.54))
 ) | phys_bind("feather", 0.44, 0.26, 0.01, "tail")
 
 # ---- 6. Public Entry Point: avian_plumage(age=1.0, sex="hen", seed=1) -> 4 alpha-cutout layers with phys_bind("feather") ----
 def avian_plumage(age=1.0, sex="hen", seed=1, a=_pl_a(age), r=_pl_r(_pl_a(age), sex),
   host_body=_pl_torso_emit(_pl_a(age), _pl_r(_pl_a(age), sex)),
-  _hb=(host_body | inflate(0.0018)),
-  _cdwn=(_pl_coat_card(0.0055, 0.0095, bend_x=4, bend_y=2) | mat_chick_down_tuft(res=128, seed=seed + 61))) = (
+  _hb=(host_body | inflate(0.0018))) = (
   [
     _pl_adult_body(a, r, seed, _hb),
     _pl_adult_neck_head(a, r, seed, _hb),
     _pl_adult_wings(a, r, seed),
     _pl_adult_tail(a, r, seed),
   ] if a > 0.25 else [
-    _pl_chick_body(a, seed, _cdwn, _hb),
-    _pl_chick_head(a, seed, _cdwn, _hb),
-    _pl_chick_wings(a, seed, _cdwn),
-    _pl_chick_tail(a, seed, _cdwn),
+    _pl_chick_body(a, seed, _hb, _hb),
+    _pl_chick_head(a, seed, _hb, _hb),
+    _pl_chick_wings(a, seed, _hb),
+    _pl_chick_tail(a, seed, _hb),
   ]
 )
