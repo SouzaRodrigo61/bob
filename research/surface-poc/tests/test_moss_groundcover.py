@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-MATERIALS_DIR = Path(__file__).resolve().parent / "materials"
+MATERIALS_DIR = Path(__file__).resolve().parent.parent / "materials"
 SLANG_SRC = MATERIALS_DIR / "moss_groundcover.slang"
 TEMP_ROOT = Path(f"/tmp/bob-runs/moss_groundcover_verify_{os.getpid()}")
 
