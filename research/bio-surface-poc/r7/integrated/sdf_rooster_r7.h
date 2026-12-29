@@ -104,16 +104,15 @@ inline SdfEvalR7 evalRoosterSDF(Vec3 p) {
     dBody = smin(dBody, dThighL, 0.020f);
 
     // ------------------------------------------------------------------------
-    // 2. CONCAVE EYE SOCKETS + SCULPTED EYELIDS (Eyeballs nest INSIDE, never pasted on!)
+    // 2. CONCAVE EYE SOCKETS + HOODED UPPER EYELID (Calm, alert noble gaze — ZERO startled wide circle!)
     // ------------------------------------------------------------------------
     Vec3 eyeC = {0.0182f, -0.120f, 0.453f};
-    // Carve concave orbital socket into skull
-    float dSocket = sdSphere(ps, eyeC + Vec3{0.0035f, -0.001f, 0.0f}, 0.0086f);
-    // Sculpted upper & lower fleshy eyelid arcs framing the concave socket
-    float dLidTop = sdConeCap(ps, eyeC + Vec3{0.0005f, -0.0055f, 0.0046f}, eyeC + Vec3{0.0005f, 0.0055f, 0.0042f}, 0.0034f, 0.0034f);
-    float dLidBot = sdConeCap(ps, eyeC + Vec3{0.0005f, -0.0052f, -0.0046f}, eyeC + Vec3{0.0005f, 0.0052f, -0.0042f}, 0.0030f, 0.0030f);
-    float dHeadSocket = smax(smin(dBody, smin(dLidTop, dLidBot, 0.003f), 0.004f), -dSocket, 0.0025f);
-    dBody = dHeadSocket;
+    float dSocket = sdSphere(ps, eyeC + Vec3{0.0035f, -0.001f, -0.0008f}, 0.0078f);
+    float dCarved = smax(dBody, -dSocket, 0.0020f);
+    // Upper eyelid hood added AFTER socket carve so it genuinely hoods the top ~24% of the iris!
+    float dLidTop = sdConeCap(ps, eyeC + Vec3{0.0040f, -0.0058f, 0.0044f}, eyeC + Vec3{0.0038f, 0.0058f, 0.0054f}, 0.0034f, 0.0032f);
+    float dLidBot = sdConeCap(ps, eyeC + Vec3{0.0026f, -0.0050f, -0.0058f}, eyeC + Vec3{0.0026f, 0.0050f, -0.0054f}, 0.0025f, 0.0025f);
+    dBody = smin(dCarved, smin(dLidTop, dLidBot, 0.0024f), 0.0028f);
 
     // ------------------------------------------------------------------------
     // 3. ORGANIC ASYMMETRIC SINGLE COMB (6 rounded fleshy lobes fused into crown — ZERO square rear wall!)
@@ -131,23 +130,27 @@ inline SdfEvalR7 evalRoosterSDF(Vec3 p) {
     dComb = smin(dComb, sdEllipsoid(p, {0.0f, -0.068f, 0.482f}, {0.0055f, 0.014f, 0.012f}), 0.006f);
 
     // ------------------------------------------------------------------------
-    // 4. TWO FLESHY PENDULOUS WATTLES + PALE-PINK EARLOBE (fused smoothly under jaw!)
+    // 4. TWO SEPARATED PENDULOUS WATTLES (with real central cleft) + SUBTLE SCULPTED EARLOBE
     // ------------------------------------------------------------------------
-    float dWattle = sdEllipsoid(ps, {0.0135f, -0.128f, 0.414f}, {0.0068f, 0.0175f, 0.0255f});
-    // Subtle organic fold/indent on wattle
-    dWattle = smin(dWattle, sdConeCap(ps, {0.009f, -0.126f, 0.438f}, {0.0145f, -0.130f, 0.400f}, 0.0065f, 0.0095f), 0.006f);
-    float dEarlobe = sdEllipsoid(ps, {0.0210f, -0.105f, 0.438f}, {0.0046f, 0.0078f, 0.0102f});
+    float dWattle = sdEllipsoid(ps, {0.0155f, -0.128f, 0.413f}, {0.0056f, 0.0172f, 0.0255f});
+    dWattle = smin(dWattle, sdConeCap(ps, {0.0115f, -0.126f, 0.436f}, {0.0165f, -0.130f, 0.398f}, 0.0052f, 0.0085f), 0.005f);
+    // Central vertical cleft separating left & right wattles cleanly!
+    float dWattleCleft = sdConeCap(p, {0.0f, -0.128f, 0.436f}, {0.0f, -0.132f, 0.392f}, 0.0062f, 0.0088f);
+    dWattle = smax(dWattle, -dWattleCleft, 0.0028f);
+    // Subtle organic earlobe fold (NOT a protruding painted pink disc!)
+    float dEarlobe = sdEllipsoid(ps, {0.0202f, -0.106f, 0.438f}, {0.0038f, 0.0068f, 0.0088f});
 
     // ------------------------------------------------------------------------
-    // 5. ROBUST CLOSED SLIGHTLY-CURVED BEAK + CARVED NOSTRILS
+    // 5. SLEEK CURVED KERATIN BEAK (hooked upper mandible over lower + crisp tomia + oval naris)
     // ------------------------------------------------------------------------
-    float dBeakU = sdConeCap(p, {0.0f, -0.134f, 0.449f}, {0.0f, -0.162f, 0.444f}, 0.0102f, 0.0046f);
-    dBeakU = smin(dBeakU, sdConeCap(p, {0.0f, -0.160f, 0.444f}, {0.0f, -0.175f, 0.435f}, 0.0046f, 0.0014f), 0.004f);
-    float dBeakL = sdConeCap(p, {0.0f, -0.134f, 0.440f}, {0.0f, -0.166f, 0.436f}, 0.0080f, 0.0018f);
-    float dBeak  = smin(dBeakU, dBeakL, 0.003f);
-    // Subtle carved oval nostril (naris) on upper lateral beak
-    float dNaris = sdEllipsoid(ps, {0.0068f, -0.146f, 0.451f}, {0.0024f, 0.0036f, 0.0020f});
-    dBeak = smax(dBeak, -dNaris, 0.0012f);
+    float dBeakU = sdConeCap(p, {0.0f, -0.133f, 0.450f}, {0.0f, -0.157f, 0.446f}, 0.0094f, 0.0046f);
+    dBeakU = smin(dBeakU, sdConeCap(p, {0.0f, -0.155f, 0.446f}, {0.0f, -0.173f, 0.434f}, 0.0046f, 0.0022f), 0.0042f);
+    float dBeakL = sdConeCap(p, {0.0f, -0.134f, 0.440f}, {0.0f, -0.162f, 0.436f}, 0.0072f, 0.0024f);
+    float dBeak  = smin(dBeakU, dBeakL, 0.0022f);
+    // Crisp tomia (mouth-line) crease & cleanly carved oval naris
+    float dTomia = sdConeCap(ps, {0.0055f, -0.138f, 0.442f}, {0.0032f, -0.166f, 0.436f}, 0.0014f, 0.0010f);
+    float dNaris = sdEllipsoid(ps, {0.0065f, -0.145f, 0.451f}, {0.0024f, 0.0038f, 0.0020f});
+    dBeak = smax(dBeak, -std::min(dNaris, dTomia), 0.0010f);
 
     // ------------------------------------------------------------------------
     // 6. SHORTER NATURALLY-ANGLED LEGS (Hock -> Forward-Sloping Tarsus) + DUAL SPURS + 4 TOES
@@ -158,13 +161,13 @@ inline SdfEvalR7 evalRoosterSDF(Vec3 p) {
     float dLegL = sdConeCap(p, hockL, ankleL, 0.0128f, 0.0112f);
     float dLegs = std::min(dLegR, dLegL);
 
-    // Conical posteromedial spurs smoothly fused onto BOTH legs
+    // Robust conical posteromedial spurs smoothly fused onto BOTH legs
     Vec3 spR0 = lerp3(hockR, ankleR, 0.56f) + Vec3{ 0.004f, 0.007f, 0.0f};
-    Vec3 spR1 = spR0 + Vec3{ 0.014f, 0.020f, 0.006f};
+    Vec3 spR1 = spR0 + Vec3{ 0.015f, 0.023f, 0.007f};
     Vec3 spL0 = lerp3(hockL, ankleL, 0.56f) + Vec3{-0.004f, 0.007f, 0.0f};
-    Vec3 spL1 = spL0 + Vec3{-0.014f, 0.020f, 0.006f};
-    float dSpurs = std::min(sdConeCap(p, spR0, spR1, 0.0048f, 0.0014f),
-                            sdConeCap(p, spL0, spL1, 0.0048f, 0.0014f));
+    Vec3 spL1 = spL0 + Vec3{-0.015f, 0.023f, 0.007f};
+    float dSpurs = std::min(sdConeCap(p, spR0, spR1, 0.0056f, 0.0013f),
+                            sdConeCap(p, spL0, spL1, 0.0056f, 0.0013f));
 
     // 4 Articulated Toes per foot touching Z=0 + curved claws
     float dToes = 1e6f, dClaws = 1e6f;

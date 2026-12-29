@@ -244,8 +244,8 @@ float4 evalDiagnosticOutput(int diagMode, float3 albedo, float3 nrm, float rough
 float3 evalFibrousIris(float2 irisUV, float3 n, float3 lDir) {
     float r = length(irisUV);
     float ang = atan2(irisUV.y, irisUV.x);
-    float pupilMask = smoothstep(0.37f, 0.42f, r);
-    float limbusMask = smoothstep(0.80f, 0.98f, r);
+    float pupilMask = smoothstep(0.38f, 0.43f, r);
+    float limbusMask = smoothstep(0.72f, 0.96f, r); // Rich dark limbal ring framing the amber iris!
     float f1 = 0.5f + 0.5f * sin(ang * 18.0f + sin(ang * 7.0f + r * 9.0f) * 1.4f);
     float f2 = 0.5f + 0.5f * sin(ang * 42.0f - r * 14.0f + sin(ang * 13.0f) * 1.2f);
     float crypt = smoothstep(0.35f, 0.82f, 0.5f + 0.5f * sin(ang * 11.0f + r * 22.0f) * cos(ang * 17.0f - r * 16.0f));

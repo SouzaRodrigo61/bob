@@ -147,8 +147,8 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
         float combM   = smoothstep(0.463f, 0.471f, wp.z) * smoothstep(-0.052f, -0.066f, wp.y);
         float wattleM = smoothstep(-0.106f, -0.118f, wp.y) * smoothstep(0.382f, 0.396f, wp.z) * smoothstep(0.454f, 0.440f, wp.z) * smoothstep(0.028f, 0.020f, ps.x);
         float faceM   = smoothstep(-0.098f, -0.112f, wp.y) * smoothstep(0.428f, 0.440f, wp.z) * smoothstep(0.474f, 0.462f, wp.z) * smoothstep(0.028f, 0.020f, ps.x);
-        float earD    = length((ps - float3(0.0225f, -0.105f, 0.438f)) / float3(0.0085f, 0.0090f, 0.0115f));
-        float earM    = 1.0f - smoothstep(0.68f, 1.15f, earD); // Silky smooth pale-pink oval earlobe, ZERO dark border!
+        float earD    = length((ps - float3(0.0215f, -0.106f, 0.438f)) / float3(0.0068f, 0.0072f, 0.0092f));
+        float earM    = 1.0f - smoothstep(0.65f, 1.15f, earD); // Subtle organic earlobe fold (ZERO painted pink disc!)
         float skinM   = saturate(max(max(combM, wattleM), max(faceM, earM)));
         float beakM   = smoothstep(-0.129f, -0.138f, wp.y) * smoothstep(0.424f, 0.434f, wp.z) * smoothstep(0.462f, 0.452f, wp.z);
         float narisD  = length((ps - float3(0.0068f, -0.146f, 0.451f)) / float3(0.0032f, 0.0046f, 0.0028f));
@@ -162,29 +162,32 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
             float3 tN = safeNormalize(nrmS.xyz * 2.0f - 1.0f, float3(0, 0, 1));
             float3 skinN = safeNormalize(T * (tN.x * 0.72f) + B * (tN.y * 0.72f) + geomN * tN.z, geomN);
             float3 crimson = lerp(srgbToLinear(albS.rgb) * float3(0.50f, 0.16f, 0.12f), float3(0.22f, 0.009f, 0.008f), 0.68f);
-            float3 earCol  = float3(0.46f, 0.28f, 0.26f);
+            float3 earCol  = lerp(crimson, float3(0.34f, 0.14f, 0.13f), 0.58f);
             float3 sAlb    = lerp(crimson, earCol, earM);
             float  sThin   = saturate(smoothstep(0.472f, 0.514f, wp.z) * combM + smoothstep(0.436f, 0.394f, wp.z) * wattleM * 0.80f + earM * 0.22f);
             albedo    = lerp(albedo, sAlb, skinM);
             N         = safeNormalize(lerp(N, skinN, skinM), geomN);
-            rough     = lerp(rough, clamp(rmaS.r * 0.88f, 0.26f, 0.42f), skinM);
-            oilWeight = lerp(oilWeight, lerp(0.58f, 0.36f, earM), skinM);
+            rough     = lerp(rough, clamp(rmaS.r * 0.94f + 0.05f, 0.32f, 0.48f), skinM); // Natural organic micro-pore sheen
+            oilWeight = lerp(oilWeight, lerp(0.48f, 0.32f, earM), skinM);
             sssStr    = lerp(sssStr, 0.78f, skinM);
             thinTrans = lerp(thinTrans, sThin, skinM);
             f0        = lerp(f0, float3(0.036f), skinM);
             sssColor  = (envId == 3) ? float3(0.72f, 0.028f, 0.010f) : float3(0.46f, 0.014f, 0.008f);
         }
-        // Apply keratin beak & carved nostril smoothly per-pixel (ZERO jagged cere edge!)
+        // Smooth semi-gloss curved keratin beak (horn/ivory-gray, darker culmen/base, 5x finer micro-striation — ZERO wooden bark!)
         if (beakM > 0.01f) {
-            float2 qUV = skinQuadUV(uv, 3);
-            float4 albS = gSkinAlb.Sample(gAnisoSampler, qUV), rmaS = gSkinRMA.Sample(gAnisoSampler, qUV);
-            float tipT = smoothstep(-0.135f, -0.172f, wp.y);
-            float3 bAlb = lerp(float3(0.24f, 0.17f, 0.09f), float3(0.40f, 0.30f, 0.16f), tipT) * lerp(0.85f, 1.25f, srgbToLinear(albS.rgb).r);
-            bAlb = lerp(bAlb, float3(0.015f, 0.012f, 0.011f), narisM);
+            float tipT   = smoothstep(-0.134f, -0.172f, wp.y);
+            float culmen = smoothstep(0.442f, 0.454f, wp.z) * (1.0f - tipT * 0.65f);
+            float microK = 0.97f + 0.06f * sin(wp.z * 340.0f + wp.y * 90.0f); // ultra-fine subtle keratin growth lines
+            float3 hornBase = float3(0.11f, 0.092f, 0.074f); // dark horn-slate culmen & base
+            float3 hornTip  = float3(0.44f, 0.365f, 0.255f); // smooth warm ivory-horn tip
+            float3 bAlb = lerp(lerp(float3(0.22f, 0.175f, 0.115f), hornTip, tipT), hornBase, culmen * 0.65f) * microK;
+            bAlb = lerp(bAlb, float3(0.012f, 0.010f, 0.009f), narisM);
             albedo    = lerp(albedo, bAlb, beakM);
-            rough     = lerp(rough, lerp(clamp(rmaS.r, 0.28f, 0.46f), 0.75f, narisM), beakM);
+            N         = safeNormalize(lerp(N, geomN, beakM * 0.88f), geomN); // smooth glossy keratin surface
+            rough     = lerp(rough, lerp(0.32f, 0.72f, narisM), beakM);
             sssStr    = lerp(sssStr, 0.08f, beakM);
-            thinTrans = lerp(thinTrans, 0.06f, beakM);
+            thinTrans = lerp(thinTrans, 0.08f * tipT, beakM);
             f0        = lerp(f0, float3(0.045f), beakM);
         }
         // Apply scaled legs, spurs & claws smoothly per-pixel
@@ -196,7 +199,7 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
             float4 alb1 = gSkinAlb.Sample(gAnisoSampler, q1), nrm1 = gSkinNormH.Sample(gAnisoSampler, q1), rma1 = gSkinRMA.Sample(gAnisoSampler, q1);
             float4 alb2 = gSkinAlb.Sample(gAnisoSampler, q2), nrm2 = gSkinNormH.Sample(gAnisoSampler, q2), rma2 = gSkinRMA.Sample(gAnisoSampler, q2);
             float3 tN = safeNormalize(lerp(nrm2.xyz * 2.0f - 1.0f, nrm1.xyz * 2.0f - 1.0f, scuteMask), float3(0, 0, 1));
-            float3 legN = safeNormalize(T * tN.x + B * tN.y + geomN * tN.z, geomN);
+            float3 legN = safeNormalize(T * (tN.x * 1.18f) + B * (tN.y * 1.18f) + geomN * tN.z, geomN);
             float3 lAlb = lerp(srgbToLinear(alb2.rgb), srgbToLinear(alb1.rgb), scuteMask) * 0.74f;
             float dust = smoothstep(0.042f, 0.002f, wp.z) * ((envId == 0) ? 0.14f : 0.36f);
             lAlb = lerp(lAlb, float3(0.16f, 0.12f, 0.08f), dust);
@@ -407,7 +410,8 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     float localTrans = isDarkTail ? 0.05f : ((tid == 0 || tid == 1) ? smoothstep(0.42f, 0.96f, vCoord) * 0.55f : 0.08f);
     float iridMask = inp.meta.x * smoothstep(0.15f, 0.48f, vCoord) * (1.0f - rachisMask);
     float filmNm = inp.meta.y;
-    float softAO = inp.bodyNrm_ao.w * lerp(0.66f, 1.00f, smoothstep(0.0f, 0.40f, vCoord)) * (0.92f + 0.08f * barbWave);
+    // Deep inter-layer crevice AO between overlapping sculpted feathers (North Star depth!)
+    float softAO = inp.bodyNrm_ao.w * lerp(0.46f, 1.00f, smoothstep(0.0f, 0.46f, vCoord)) * (0.90f + 0.10f * barbWave);
 
     int diagMode = int(gU.fillColor_diag.w + 0.5f);
     if (diagMode > 0) return evalDiagnosticOutput(diagMode, albedo, nMacro, rough, 1.0f, localTrans, softAO);
