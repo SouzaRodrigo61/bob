@@ -178,30 +178,34 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
 
     float3 col = lerp(m.color.xyz, m.secondary.xyz, saturate(0.20f + 0.55f * fc.height + 0.25f * fc.edge_rim));
     if (tract_mode > 0.5f && tract_mode < 1.5f) {
-        // Rooster continuous anatomical height_blend: crown/nape -> fiery golden hackles -> scalloped charcoal-bronze breast -> mahogany back.
-        float3 c_breast = lerp(float3(0.014f, 0.017f, 0.022f), float3(0.042f, 0.048f, 0.056f), fc.height);
-        c_breast = lerp(c_breast, float3(0.24f, 0.10f, 0.032f), fc.edge_rim * 0.62f);
-        float3 c_back = lerp(float3(0.095f, 0.022f, 0.008f), float3(0.32f, 0.075f, 0.018f), saturate(fc.height + 0.18f * fc.edge_rim));
-        float3 c_hackle = lerp(float3(0.16f, 0.038f, 0.005f), float3(0.62f, 0.26f, 0.028f), saturate(0.25f + 0.60f * fc.barbs + 0.25f * fc.rachis));
-        float3 c_crown = lerp(float3(0.14f, 0.028f, 0.005f), float3(0.52f, 0.16f, 0.020f), fc.height);
+        // Rooster continuous anatomical height_blend (linear RGB matched to dark mahogany/copper plumage, 0 yellow/beige spots).
+        float3 c_breast = lerp(float3(0.012f, 0.015f, 0.020f), float3(0.036f, 0.042f, 0.050f), fc.height);
+        c_breast = lerp(c_breast, float3(0.16f, 0.062f, 0.018f), fc.edge_rim * 0.58f);
+        float3 c_back = lerp(float3(0.045f, 0.010f, 0.004f), float3(0.145f, 0.034f, 0.008f), saturate(fc.height + 0.16f * fc.edge_rim));
+        float3 c_hackle = lerp(float3(0.085f, 0.018f, 0.003f), float3(0.34f, 0.115f, 0.012f), saturate(0.25f + 0.55f * fc.barbs + 0.20f * fc.rachis));
+        float3 c_crown = lerp(float3(0.075f, 0.014f, 0.003f), float3(0.24f, 0.062f, 0.008f), fc.height);
         float m_back = smoothstep(-0.08f, 0.38f, hy + warp_n * 0.22f) * smoothstep(0.24f, 0.54f, hz + warp_n * 0.16f);
         float m_hackle = smoothstep(0.42f, 0.68f, hz + warp_n * 0.18f) * smoothstep(0.28f, -0.10f, hy + warp_n * 0.20f);
         float m_crown = smoothstep(0.74f, 0.90f, hz + warp_n * 0.10f);
+        float m_face = smoothstep(0.78f, 0.86f, hz) * smoothstep(-0.18f, -0.36f, hy);
         float b_back = pl_height_blend(fc.height, fc.height * 0.95f + 0.08f, m_back, 0.22f);
         float b_hackle = pl_height_blend(fc.height, fc.height + 0.12f, m_hackle, 0.20f);
         float b_crown = pl_height_blend(fc.height, fc.height + 0.06f, m_crown, 0.18f);
         col = lerp(c_breast, c_back, b_back);
         col = lerp(col, c_hackle, b_hackle);
         col = lerp(col, c_crown, b_crown);
+        col = lerp(col, lerp(float3(0.18f, 0.016f, 0.014f), float3(0.36f, 0.036f, 0.026f), fine_n), m_face);
     } else if (tract_mode >= 1.5f) {
-        // Hen continuous anatomical height_blend: warm cinnamon crown/neck -> chestnut-russet torso -> soft caramel belly.
-        float3 c_torso = lerp(float3(0.085f, 0.026f, 0.008f), float3(0.36f, 0.135f, 0.042f), saturate(fc.height * 0.85f + 0.22f * fc.edge_rim));
-        float3 c_neck = lerp(float3(0.12f, 0.036f, 0.010f), float3(0.54f, 0.22f, 0.068f), saturate(0.25f + 0.55f * fc.barbs + 0.25f * fc.rachis));
-        float3 c_belly = lerp(float3(0.14f, 0.052f, 0.018f), float3(0.46f, 0.20f, 0.075f), fc.height);
+        // Hen continuous anatomical height_blend (linear RGB matched to rich dark chestnut-cinnamon, 0 beige patches).
+        float3 c_torso = lerp(float3(0.048f, 0.014f, 0.005f), float3(0.175f, 0.058f, 0.016f), saturate(fc.height * 0.85f + 0.20f * fc.edge_rim));
+        float3 c_neck = lerp(float3(0.062f, 0.018f, 0.005f), float3(0.24f, 0.085f, 0.022f), saturate(0.25f + 0.52f * fc.barbs + 0.20f * fc.rachis));
+        float3 c_belly = lerp(float3(0.065f, 0.022f, 0.007f), float3(0.19f, 0.072f, 0.024f), fc.height);
         float m_neck = smoothstep(0.48f, 0.74f, hz + warp_n * 0.16f);
         float m_belly = smoothstep(0.34f, 0.14f, hz + warp_n * 0.14f);
+        float m_face = smoothstep(0.78f, 0.86f, hz) * smoothstep(-0.20f, -0.38f, hy);
         col = lerp(c_torso, c_neck, pl_height_blend(fc.height, fc.height + 0.10f, m_neck, 0.22f));
         col = lerp(col, c_belly, pl_height_blend(fc.height, fc.height + 0.06f, m_belly, 0.24f));
+        col = lerp(col, lerp(float3(0.20f, 0.022f, 0.018f), float3(0.38f, 0.046f, 0.034f), fine_n), m_face * 0.85f);
     }
 
     float root_ao = lerp(0.64f, 1.04f, saturate(fc.height * 0.85f + 0.15f * fine_n));
