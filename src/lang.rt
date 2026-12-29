@@ -4461,6 +4461,20 @@ impl Interp {
                 let droop = a.num(3, w!("droop"), rl(0.012));
                 let density = a.num(4, w!("density"), rl(140.0));
                 let seed = a.num(5, w!("seed"), rl(0.0));
+                let mut exclude: Vec<(V3, Real)> = Vec::new();
+                if let Some(Value::List(xs)) = a.get(6, w!("exclude")) {
+                    for x in xs.iter() {
+                        if let Value::List(t) = x {
+                            if t.len() == 4 {
+                                if let (Value::Num(cx), Value::Num(cy), Value::Num(cz), Value::Num(cr)) = (&t[0], &t[1], &t[2], &t[3]) {
+                                    if cx.is_finite() && cy.is_finite() && cz.is_finite() && cr.is_finite() && *cr > rl(0.0) {
+                                        exclude.put((v3(*cx, *cy, *cz), *cr));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if !sh_f.is_finite() || sh_f != sh_f.floor() || sh_f < rl(1.0) || sh_f > rl(32.0)
                     || !height.is_finite() || height <= rl(0.0)
                     || !droop.is_finite() || droop < rl(0.0)
@@ -4472,7 +4486,7 @@ impl Interp {
                 if self.scene.tex.len().plus(1) > 255 {
                     return Err(m!("shell_fur: at most 255 textures per scene").fail());
                 }
-                let (mut out, alb, capped) = crate::shell_fur::shell_fur(&m, sh_f.to_usize(), height, droop, density, seed)?;
+                let (mut out, alb, capped) = crate::shell_fur::shell_fur(&m, sh_f.to_usize(), height, droop, density, seed, &exclude)?;
                 while self.scene.images.len() < self.scene.tex.len() {
                     self.scene.images.put(Img::new(String::new()));
                 }
@@ -4502,6 +4516,20 @@ impl Interp {
                 let zmax = a.num(11, w!("zmax"), rl(1e9));
                 let normal_transfer = a.num(12, w!("normal_transfer"), rl(0.0));
                 let root_ao = a.num(13, w!("root_ao"), rl(0.0));
+                let mut exclude: Vec<(V3, Real)> = Vec::new();
+                if let Some(Value::List(xs)) = a.get(14, w!("exclude")) {
+                    for x in xs.iter() {
+                        if let Value::List(t) = x {
+                            if t.len() == 4 {
+                                if let (Value::Num(cx), Value::Num(cy), Value::Num(cz), Value::Num(cr)) = (&t[0], &t[1], &t[2], &t[3]) {
+                                    if cx.is_finite() && cy.is_finite() && cz.is_finite() && cr.is_finite() && *cr > rl(0.0) {
+                                        exclude.put((v3(*cx, *cy, *cz), *cr));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let valid = cnt.is_finite() && cnt == cnt.floor() && cnt >= rl(1.0) && cnt <= rl(20000.0)
                     && flow.x.is_finite() && flow.y.is_finite() && flow.z.is_finite()
                     && tilt.is_finite() && tilt >= rl(-1.0) && tilt <= rl(1.0)
@@ -4529,6 +4557,7 @@ impl Interp {
                     zmax,
                     normal_transfer,
                     root_ao,
+                    exclude,
                 };
                 let r = crate::coat::coat(&m, &proto, &cfg);
                 let_go(proto);
@@ -4707,6 +4736,20 @@ impl Interp {
                 let droop = a.num(3, w!("droop"), rl(0.012));
                 let density = a.num(4, w!("density"), rl(140.0));
                 let seed = a.num(5, w!("seed"), rl(0.0));
+                let mut exclude: Vec<(V3, Real)> = Vec::new();
+                if let Some(Value::List(xs)) = a.get(6, w!("exclude")) {
+                    for x in xs.iter() {
+                        if let Value::List(t) = x {
+                            if t.len() == 4 {
+                                if let (Value::Num(cx), Value::Num(cy), Value::Num(cz), Value::Num(cr)) = (&t[0], &t[1], &t[2], &t[3]) {
+                                    if cx.is_finite() && cy.is_finite() && cz.is_finite() && cr.is_finite() && *cr > rl(0.0) {
+                                        exclude.put((v3(*cx, *cy, *cz), *cr));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if !sh_f.is_finite() || sh_f != sh_f.floor() || sh_f < rl(1.0) || sh_f > rl(32.0)
                     || !height.is_finite() || height <= rl(0.0)
                     || !droop.is_finite() || droop < rl(0.0)
@@ -4718,7 +4761,7 @@ impl Interp {
                 if self.scene.tex.len().plus(1) > 255 {
                     return Err(m!("shell_fur: at most 255 textures per scene").fail());
                 }
-                let (mut out, alb, capped) = crate::shell_fur::shell_fur(&m, sh_f.to_usize(), height, droop, density, seed)?;
+                let (mut out, alb, capped) = crate::shell_fur::shell_fur(&m, sh_f.to_usize(), height, droop, density, seed, &exclude)?;
                 while self.scene.images.len() < self.scene.tex.len() {
                     self.scene.images.put(Img::new(String::new()));
                 }

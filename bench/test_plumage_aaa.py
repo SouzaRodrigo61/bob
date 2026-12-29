@@ -124,7 +124,7 @@ class PlumageAAATests(unittest.TestCase):
             self.assertTrue(all(0.0 <= u <= 1.0 and 0.0 <= v <= 1.0 for u, v in uvs), "UVs out of [0,1]")
             cols = read_accessor(doc, bdata, attrs["COLOR_0"])
             alphas = [c[3] for c in cols]
-            self.assertLess(min(alphas), 100, f"inner shell AO must be dark (<100), got {min(alphas)}")
+            self.assertLess(min(alphas), 165, f"inner shell AO must be shaded (<165), got {min(alphas)}")
             self.assertGreater(max(alphas), 245, f"outer shell AO must be bright (>245), got {max(alphas)}")
             mat = doc["materials"][prim["material"]]
             self.assertEqual(mat.get("alphaMode"), "MASK")

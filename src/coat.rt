@@ -141,6 +141,15 @@ pub struct CoatCfg {
     pub zmax: Real,
     pub normal_transfer: Real,
     pub root_ao: Real,
+    pub exclude: Vec<(V3, Real)>,
+}
+
+#[inline(always)]
+fn in_exclude(p: V3, ex: &[(V3, Real)]) -> bool {
+    for &(c, r) in ex {
+        if p.sub(c).len2() < r * r { return true; }
+    }
+    false
 }
 
 #[inline(never)]
@@ -283,8 +292,8 @@ pub fn coat(host: &Mesh, proto: &Mesh, cfg: &CoatCfg) -> Result<(BoxMesh, bool),
         calm();
         let t = *hts.at(hi);
         let (a, b, c) = (*hvs.at(t[0] as usize), *hvs.at(t[1] as usize), *hvs.at(t[2] as usize));
-        let cz = (a.z + b.z + c.z) * (1.0 / 3.0);
-        if cz >= cfg.zmin && cz <= cfg.zmax {
+        let ctr = a.add(b).add(c).mul(rl(1.0 / 3.0));
+        if ctr.z >= cfg.zmin && ctr.z <= cfg.zmax && !in_exclude(ctr, &cfg.exclude) {
             let rn = tri_normal(a, b, c);
             let l2 = rn.len2();
             if l2 > rl(1e-24) && l2.is_finite() {
@@ -393,6 +402,13 @@ pub fn coat(host: &Mesh, proto: &Mesh, cfg: &CoatCfg) -> Result<(BoxMesh, bool),
                     cfg.tilt
                 };
                 let (bx, by, bz) = build_frame(best_n, cfg.flow, l_tilt, jy * cfg.jitter * 0.35, jp * cfg.jitter * 0.35, sc);
+                if !cfg.exclude.is_empty() && (in_exclude(dest, &cfg.exclude)
+                    || in_exclude(dest.add(bz.mul(proto_h * 0.5)), &cfg.exclude)
+                    || in_exclude(dest.add(bz.mul(proto_h)), &cfg.exclude))
+                {
+                    i = i.up();
+                    continue;
+                }
                 insts.put(CoatInst { pos: dest, bx, by, bz });
 
                 let vstart = out.verts.len();

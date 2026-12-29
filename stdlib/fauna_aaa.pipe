@@ -353,7 +353,7 @@ def avian_torso_neck(age=1.0, sex="hen", a=_av_a(age), r=_av_r(_av_a(age), sex),
   | smooth_add(_bd_head_loft(a, r), 0.007 + 0.010 * a, voxel_size=vx)
   | smooth_add(join([_th_loft(a, 1, r), _th_loft(a, -1, r)]), 0.006 + 0.013 * a, voxel_size=vx)
   | smooth_mesh(iters=8, lambda=0.5, mu=-0.53)
-  | decimate(faces=2200)
+  | decimate(faces=(1200 if a < 0.30 else 2200))
   | smooth(68)
   | unwrap(55)
   | phys_bind("soft", 0.72, 0.22, 0.35 + 1.45 * a + 0.45 * r, "spine")
@@ -412,7 +412,7 @@ def avian_tail_fan(age=1.0, sex="hen", a=_av_a(age), r=_av_r(_av_a(age), sex)) =
 
 # ---- 5. Zone-Matched Directional Micro-Feather Body Base (256px torso/neck + 64px hidden wing/tail core, ZERO flat grey mannequin!) ----
 def _mat_avian_body(m, a, r=0.0, seed=101, kind=0) = (
-  m | mat_avian_body_base(a, r, res=(128 if a < 0.30 else (256 if kind == 0 else 64)), seed=seed,
+  m | mat_avian_body_base(a, r, res=(64 if a < 0.30 else (256 if kind == 0 else 64)), seed=seed,
     zone=("chick_down" if a < 0.30 else
           (("rooster_wing" if kind == 1 else ("rooster_tail" if kind == 2 else "rooster_breast")) if r > 0.5 else
            ("hen_wing" if kind == 1 else ("hen_tail" if kind == 2 else "hen_body")))),
@@ -421,11 +421,12 @@ def _mat_avian_body(m, a, r=0.0, seed=101, kind=0) = (
 
 # ---- 6. Complete Agnostic Avian Base Anatomy + Layered Alpha-Cutout Plumage Composition ----
 def avian_base(age=1.0, sex="hen", seed=1, a=_av_a(age), r=_av_r(_av_a(age), sex),
+  _bd=avian_torso_neck(age=_av_a(age), sex=sex),
   _ll=avian_leg(age=age, side=-1, sex=sex, seed=seed, styled=false),
   _lr=avian_leg(age=age, side=1, sex=sex, seed=seed + 37, styled=false),
   _hd=avian_head_features(age=age, sex=sex, seed=seed),
-  _pl=avian_plumage(age=age, sex=sex, seed=seed)) = [
-  avian_torso_neck(age=a, sex=sex) | _mat_avian_body(a, r, seed=seed + 101, kind=0),
+  _pl=avian_plumage(age=age, sex=sex, seed=seed, host_body=avian_torso_neck(age=_av_a(age), sex=sex))) = [
+  _bd | _mat_avian_body(a, r, seed=seed + 101, kind=0),
   avian_folded_wings(age=a, sex=sex) | _mat_avian_body(a, r, seed=(seed + 102 if r > 0.5 else seed + 101), kind=(1 if r > 0.5 else 0)),
   avian_tail_fan(age=a, sex=sex) | _mat_avian_body(a, r, seed=(seed + 103 if r > 0.5 else seed + 101), kind=(2 if r > 0.5 else 0)),
   join([_ll[0], _lr[0]]) | mat_avian_reticulate(res=64, seed=seed + 301, pom=0.008, bump=0.60) | phys_bind("rigid", 1.0, 0.05, 0.25, "legs"),
