@@ -78,12 +78,12 @@ struct IntegratedCtxR7 {
     id<MTLTexture> skinRMA = nil;
     id<MTLTexture> shadowMap = nil;
 
-    // Scene Geometry
+    // Scene Geometry (AAA 3-Layer: Body-First + Multi-Feather Strips + Hero Feathers)
     MeshGPU opaqueMesh, corneaMesh, groundMesh;
-    aethera_r7::FeatherTemplateLibraryR7 featherLib;
+    StripLibraryR7 stripLib;
     id<MTLBuffer> featherVB = nil;
     id<MTLBuffer> featherIB = nil;
-    std::array<std::array<GroomBucketGPU, 8>, 4> groomBuckets;
+    std::array<GroomBucketGPU, 8> stripBuckets;
 
     // Telemetry
     double atlasGenMs = 0.0;
@@ -167,7 +167,7 @@ inline bool initIntegratedCtx(
     ctx.skinRMA         = makeAtlasTex(ctx.device, 2048, ctx.memoryBytes);
 
     NSError* err = nil;
-    id<MTLComputePipelineState> cpsFeather = [ctx.device newComputePipelineStateWithFunction:[libFB newFunctionWithName:@"cs_bake_feather_atlas_r7"] error:&err];
+    id<MTLComputePipelineState> cpsFeather = [ctx.device newComputePipelineStateWithFunction:[libFB newFunctionWithName:@"cs_bake_strip_atlas_r7"] error:&err];
     id<MTLComputePipelineState> cpsSkin    = [ctx.device newComputePipelineStateWithFunction:[libSB newFunctionWithName:@"cs_bake_skin_atlas_r7"] error:&err];
     if (!cpsFeather || !cpsSkin) return false;
 
@@ -233,13 +233,14 @@ inline bool initIntegratedCtx(
     ctx.depthNone = [ctx.device newDepthStencilStateWithDescriptor:dsd];
 
     // 4. Graphics Pipelines
-    auto makePSO = [&](NSString* vs, NSString* fs, bool isShadow, bool alphaBlend) -> id<MTLRenderPipelineState> {
+    auto makePSO = [&](NSString* vs, NSString* fs, bool isShadow, bool alphaBlend, bool a2c = false) -> id<MTLRenderPipelineState> {
         MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
         d.vertexFunction = [libSh newFunctionWithName:vs];
         d.fragmentFunction = fs ? [libSh newFunctionWithName:fs] : nil;
         d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
         if (!isShadow) {
             d.rasterSampleCount = 4;
+            d.alphaToCoverageEnabled = a2c ? YES : NO;
             d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
             if (alphaBlend) {
                 d.colorAttachments[0].blendingEnabled = YES;
@@ -260,34 +261,32 @@ inline bool initIntegratedCtx(
     ctx.psoShadowFeather = makePSO(@"vs_shadow_feather_r7", @"fs_shadow_feather_r7", true,  false);
     ctx.psoMesh          = makePSO(@"vs_mesh_r7",           @"fs_mesh_r7",           false, false);
     ctx.psoCornea        = makePSO(@"vs_cornea_r7",         @"fs_cornea_r7",         false, true);
-    ctx.psoFeather       = makePSO(@"vs_feather_r7",        @"fs_feather_r7",        false, false);
+    ctx.psoFeather       = makePSO(@"vs_feather_r7",        @"fs_feather_r7",        false, false, true);
 
-    // 5. Build & Upload Unified R7 Scene
+    // 5. Build & Upload Unified AAA 3-Layer R7 Scene
     IntegratedSceneR7 sc = build_integrated_rooster_r7();
     ctx.opaqueMesh = uploadMesh(ctx.device, sc.opaqueMesh, ctx.memoryBytes);
     ctx.corneaMesh = uploadMesh(ctx.device, sc.corneaMesh, ctx.memoryBytes);
     ctx.groundMesh = uploadMesh(ctx.device, sc.groundMesh, ctx.memoryBytes);
     ctx.totalTriCount = ctx.opaqueMesh.triCount + ctx.corneaMesh.triCount + ctx.groundMesh.triCount;
 
-    ctx.featherLib = buildCompactFeatherLibraryR7();
-    size_t fvbSz = ctx.featherLib.vertices.size() * sizeof(aethera_r7::FeatherVertexR7);
-    size_t fibSz = ctx.featherLib.indices.size() * sizeof(uint32_t);
-    ctx.featherVB = [ctx.device newBufferWithBytes:ctx.featherLib.vertices.data() length:fvbSz options:MTLResourceStorageModeShared];
-    ctx.featherIB = [ctx.device newBufferWithBytes:ctx.featherLib.indices.data()  length:fibSz options:MTLResourceStorageModeShared];
+    ctx.stripLib = std::move(sc.stripLib);
+    size_t fvbSz = ctx.stripLib.vertices.size() * sizeof(StripVertexR7);
+    size_t fibSz = ctx.stripLib.indices.size() * sizeof(uint32_t);
+    ctx.featherVB = [ctx.device newBufferWithBytes:ctx.stripLib.vertices.data() length:fvbSz options:MTLResourceStorageModeShared];
+    ctx.featherIB = [ctx.device newBufferWithBytes:ctx.stripLib.indices.data()  length:fibSz options:MTLResourceStorageModeShared];
     ctx.memoryBytes += fvbSz + fibSz;
 
-    ctx.totalFeatherCount = sc.groom.stats.totalFeathers;
-    for (int l = 1; l <= 3; ++l) {
-        for (int f = 0; f < 8; ++f) {
-            const auto& v = sc.groom.buckets[l][f];
-            if (v.empty()) continue;
-            size_t bsz = v.size() * sizeof(FeatherInstanceR7);
-            ctx.groomBuckets[l][f].instBuf = [ctx.device newBufferWithBytes:v.data() length:bsz options:MTLResourceStorageModeShared];
-            ctx.groomBuckets[l][f].count = uint32_t(v.size());
-            ctx.groomBuckets[l][f].bytes = bsz;
-            ctx.memoryBytes += bsz;
-            ctx.totalTriCount += uint64_t(v.size()) * uint64_t(ctx.featherLib.slices[f].indexCount / 3);
-        }
+    ctx.totalFeatherCount = sc.stripCount + sc.heroCount;
+    for (int f = 0; f < 8; ++f) {
+        const auto& v = sc.stripBuckets[f];
+        if (v.empty()) continue;
+        size_t bsz = v.size() * sizeof(FeatherInstanceR7);
+        ctx.stripBuckets[f].instBuf = [ctx.device newBufferWithBytes:v.data() length:bsz options:MTLResourceStorageModeShared];
+        ctx.stripBuckets[f].count = uint32_t(v.size());
+        ctx.stripBuckets[f].bytes = bsz;
+        ctx.memoryBytes += bsz;
+        ctx.totalTriCount += uint64_t(v.size()) * uint64_t(ctx.stripLib.slices[f].indexCount / 3);
     }
     return true;
 }
@@ -318,15 +317,13 @@ inline double renderFrameGPU(
         [enc setVertexBuffer:ctx.featherVB offset:0 atIndex:2];
         [enc setFragmentTexture:ctx.featherAlbAlpha atIndex:0];
         [enc setFragmentSamplerState:ctx.anisoSampler atIndex:0];
-        for (int l = 1; l <= 3; ++l) {
-            for (int f = 0; f < 8; ++f) {
-                const auto& b = ctx.groomBuckets[l][f];
-                if (!b.count) continue;
-                const auto& sl = ctx.featherLib.slices[f];
-                [enc setVertexBuffer:b.instBuf offset:0 atIndex:3];
-                [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:sl.indexCount indexType:MTLIndexTypeUInt32
-                               indexBuffer:ctx.featherIB indexBufferOffset:sl.indexOffset * sizeof(uint32_t) instanceCount:b.count];
-            }
+        for (int f = 0; f < 8; ++f) {
+            const auto& b = ctx.stripBuckets[f];
+            if (!b.count) continue;
+            const auto& sl = ctx.stripLib.slices[f];
+            [enc setVertexBuffer:b.instBuf offset:0 atIndex:3];
+            [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:sl.indexCount indexType:MTLIndexTypeUInt32
+                           indexBuffer:ctx.featherIB indexBufferOffset:sl.indexOffset * sizeof(uint32_t) instanceCount:b.count];
         }
         [enc endEncoding];
     }
@@ -375,15 +372,13 @@ inline double renderFrameGPU(
         // 2c. 3-Layer Soft Biological Feathers
         [enc setRenderPipelineState:ctx.psoFeather];
         [enc setVertexBuffer:ctx.featherVB offset:0 atIndex:2];
-        for (int l = 1; l <= 3; ++l) {
-            for (int f = 0; f < 8; ++f) {
-                const auto& b = ctx.groomBuckets[l][f];
-                if (!b.count) continue;
-                const auto& sl = ctx.featherLib.slices[f];
-                [enc setVertexBuffer:b.instBuf offset:0 atIndex:3];
-                [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:sl.indexCount indexType:MTLIndexTypeUInt32
-                               indexBuffer:ctx.featherIB indexBufferOffset:sl.indexOffset * sizeof(uint32_t) instanceCount:b.count];
-            }
+        for (int f = 0; f < 8; ++f) {
+            const auto& b = ctx.stripBuckets[f];
+            if (!b.count) continue;
+            const auto& sl = ctx.stripLib.slices[f];
+            [enc setVertexBuffer:b.instBuf offset:0 atIndex:3];
+            [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:sl.indexCount indexType:MTLIndexTypeUInt32
+                           indexBuffer:ctx.featherIB indexBufferOffset:sl.indexOffset * sizeof(uint32_t) instanceCount:b.count];
         }
 
         // 2d. Transparent Convex Cornea Dome

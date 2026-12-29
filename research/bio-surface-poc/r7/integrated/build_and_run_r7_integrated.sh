@@ -11,12 +11,12 @@ BENCH_JSON="$R7_DIR/benchmarks/r6_vs_r7_m4_pro.json"
 mkdir -p "$TMP_DIR" "$OUT_DIR" "$R7_DIR/benchmarks"
 
 echo "[1/4] Compiling Slang -> SPIR-V & Metal MSL (cross-API validation)..."
-slangc "$R7_DIR/worker_b/feather_atlas_r7.slang" \
-    -target spirv -entry cs_bake_feather_atlas_r7 \
-    -o "$TMP_DIR/feather_atlas_r7.spv"
-slangc "$R7_DIR/worker_b/feather_atlas_r7.slang" \
-    -target metal -entry cs_bake_feather_atlas_r7 \
-    -o "$TMP_DIR/feather_atlas_r7.metal"
+slangc "$SCRIPT_DIR/strip_atlas_r7.slang" \
+    -target spirv -entry cs_bake_strip_atlas_r7 \
+    -o "$TMP_DIR/strip_atlas_r7.spv"
+slangc "$SCRIPT_DIR/strip_atlas_r7.slang" \
+    -target metal -entry cs_bake_strip_atlas_r7 \
+    -o "$TMP_DIR/strip_atlas_r7.metal"
 
 slangc "$R7_DIR/worker_e/skin_extremities_r7.slang" \
     -target spirv -entry cs_bake_skin_atlas_r7 \
@@ -46,8 +46,8 @@ slangc "$SCRIPT_DIR/bio_shading_r7.slang" \
     -o "$TMP_DIR/bio_shading_r7.metal"
 
 echo "[2/4] Compiling Metal MSL -> metallib..."
-xcrun metal -c "$TMP_DIR/feather_atlas_r7.metal" -o "$TMP_DIR/feather_atlas_r7.air"
-xcrun metallib "$TMP_DIR/feather_atlas_r7.air"   -o "$TMP_DIR/feather_atlas_r7.metallib"
+xcrun metal -c "$TMP_DIR/strip_atlas_r7.metal"   -o "$TMP_DIR/strip_atlas_r7.air"
+xcrun metallib "$TMP_DIR/strip_atlas_r7.air"     -o "$TMP_DIR/strip_atlas_r7.metallib"
 xcrun metal -c "$TMP_DIR/skin_bake_r7.metal"     -o "$TMP_DIR/skin_bake_r7.air"
 xcrun metallib "$TMP_DIR/skin_bake_r7.air"       -o "$TMP_DIR/skin_bake_r7.metallib"
 xcrun metal -c "$TMP_DIR/bio_shading_r7.metal"   -o "$TMP_DIR/bio_shading_r7.air"
@@ -61,7 +61,7 @@ clang++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter -fobjc-arc \
 
 echo "[4/4] Running R7 Integrated Gate G5 (7 PNGs @ 1920x1080 4x MSAA) & Gate G7 Benchmark..."
 "$TMP_DIR/integrated_studio_r7" \
-    --feather-bake "$TMP_DIR/feather_atlas_r7.metallib" \
+    --feather-bake "$TMP_DIR/strip_atlas_r7.metallib" \
     --skin-bake "$TMP_DIR/skin_bake_r7.metallib" \
     --bio-shading "$TMP_DIR/bio_shading_r7.metallib" \
     --r6-ref "$R6_REF" \

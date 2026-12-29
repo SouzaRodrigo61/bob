@@ -5,7 +5,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#include "groom_integrated_r7.h"
+#include "strips_hero_r7.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
