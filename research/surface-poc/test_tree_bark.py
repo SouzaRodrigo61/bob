@@ -94,7 +94,7 @@ class EntryPointParams(ctypes.Structure):
 
 
 def default_tree_bark(seed: int = 42, lichen_amount: float = 0.36) -> TreeBarkParams:
-    return TreeBarkParams(seed, 0.0660, 0.0160, 0.90, 0.96, lichen_amount, 0.00024, 0.0)
+    return TreeBarkParams(seed, 0.0460, 0.0162, 0.92, 0.96, lichen_amount, 0.00022, 0.0)
 
 
 def run_slangc(src: Path, target: str, entry: str, out_path: Path) -> Tuple[bool, str]:
