@@ -1,0 +1,139 @@
+{
+  "contract_name": "aethera.bio_surface.core",
+  "contract_version": "1.0.0",
+  "gate": "G0",
+  "status": "draft_spec",
+  "license": "MIT",
+  "clean_room": true,
+  "runtime_dependencies": [],
+  "forbidden_dependencies": [
+    "Houdini runtime",
+    "Unreal Engine runtime",
+    "Blender runtime",
+    "SMPL",
+    "SMPL-X",
+    "GPL/LGPL/AGPL",
+    "non-commercial datasets"
+  ],
+  "gpu_abi": {
+    "header": "research/bio-surface-poc/contracts/bio_surface_types.h",
+    "cpp_standard": "C++23",
+    "alignment_bytes": 16,
+    "targets": ["Slang", "Metal", "D3D12"],
+    "magic": "ABIO"
+  },
+  "multi_primitive_policy": {
+    "single_primitive_forced": false,
+    "structures": [
+      { "id": 0, "name": "DermalSkin", "primary_rep": "base_mesh_with_micro_normal" },
+      { "id": 1, "name": "ContourFeather", "primary_rep": "curved_vane_ribbon_or_card" },
+      { "id": 2, "name": "FlightFeather", "primary_rep": "rigid_rachis_vane_mesh" },
+      { "id": 3, "name": "DownFeather", "primary_rep": "volume_shell_or_fluff_cards" },
+      { "id": 4, "name": "Filoplume", "primary_rep": "thin_strand_curve" },
+      { "id": 5, "name": "FurStrand", "primary_rep": "tapered_strand_curve" },
+      { "id": 6, "name": "GuardHair", "primary_rep": "long_tapered_strand_curve" },
+      { "id": 7, "name": "Whisker", "primary_rep": "stiff_tapered_rod" },
+      { "id": 8, "name": "ScalePlate", "primary_rep": "overlapping_plate_instance" },
+      { "id": 9, "name": "Scute", "primary_rep": "rigid_armored_plate" },
+      { "id": 10, "name": "EpidermalRidge", "primary_rep": "displacement_micro_relief" },
+      { "id": 11, "name": "BioformHair", "primary_rep": "guide_interpolated_strand_or_card" }
+    ]
+  },
+  "anatomical_regions": {
+    "shared_range": [1, 63],
+    "avian_range": [64, 127],
+    "mammal_range": [128, 191],
+    "reptile_range": [192, 223],
+    "bioform_humanoid_range": [256, 319],
+    "exclusion_flags": {
+      "eye_orbital": 1,
+      "beak_or_muzzle": 2,
+      "joint_crease": 4,
+      "orifice": 8
+    },
+    "overlap_resolution": "highest priority wins; ties blend using BlendMode (Replace, Max, Multiply, Smooth) and inner_feather/outer_feather"
+  },
+  "surface_anchors": {
+    "struct": "SurfaceAnchor",
+    "bytes": 80,
+    "identity": ["root_id", "tri_id", "bary_u", "bary_v", "seed", "tract_index"],
+    "root_id_hash": "SplitMix64(seed, region_id, tri_id, local_idx)",
+    "rest_frame": "orthonormal rest-pose TBN (tangent + handedness, bitangent + curvature, normal + elevation)",
+    "stability_invariant": "root_id and (tri_id, bary_u, bary_v) remain invariant across animation frames, LOD transitions, and parallel workers"
+  },
+  "direction_field": {
+    "struct": "DirectionFieldSample",
+    "bytes": 48,
+    "channels": [
+      "tangent_flow (xyz, strength)",
+      "lift_pitch (rad)",
+      "roll_twist (rad)",
+      "clump_strength",
+      "clump_radius (m)",
+      "anisotropy",
+      "flow_divergence",
+      "noise_amp",
+      "noise_freq (1/m)"
+    ]
+  },
+  "distribution": {
+    "modes": ["BlueNoiseSurface", "PoissonDisk", "TractOrdered", "GuideAnchored"],
+    "determinism": "fixed uint32 seed; reproducible ordering independent of thread schedule"
+  },
+  "density_and_length_fields": {
+    "struct": "DensityLengthSample",
+    "bytes": 32,
+    "channels": [
+      "density (instances/m^2)",
+      "length_scale",
+      "width_scale",
+      "thickness_scale",
+      "eye_mask",
+      "beak_mask",
+      "joint_mask",
+      "skin_exposure"
+    ]
+  },
+  "groom_guides": {
+    "control_struct": "GroomGuideControl",
+    "control_bytes": 48,
+    "point_struct": "GroomGuidePoint",
+    "point_bytes": 32,
+    "interpolation": "sparse rest-pose spline guides with rest_orient_quat basis transferred to dense children via barycentric weights"
+  },
+  "silhouette_envelope": {
+    "struct": "SilhouetteEnvelopeSample",
+    "bytes": 32,
+    "purpose": "decouples anatomical bare skin from target outer plumage/pelage volume for riggers, groomers, and LOD validation"
+  },
+  "lod_policy": {
+    "struct": "LODPolicyDescriptor",
+    "bytes": 48,
+    "ladder": [
+      { "lod": 0, "representation": "Hero3D", "target_range": "closeup", "preserves": "individual vanes/strands/scales" },
+      { "lod": 1, "representation": "RibbonsCards", "target_range": "mid", "preserves": "silhouette, anisotropy, clump flow" },
+      { "lod": 2, "representation": "FinShell", "target_range": "mid_far", "preserves": "outer envelope volume and grazing alpha" },
+      { "lod": 3, "representation": "FarImpostorShader", "target_range": "far", "preserves": "macro silhouette, albedo, directional sheen" }
+    ],
+    "hysteresis_required": true,
+    "coverage_compensation_required": true
+  },
+  "deformation_binding": {
+    "struct": "DeformationBinding",
+    "bytes": 48,
+    "modes": [
+      "BarycentricRoot",
+      "RigidBoneJoint",
+      "DualQuatSkin",
+      "CageWarp",
+      "HybridRootRigid"
+    ],
+    "avian_flight_rule": "Primary/secondary wing remiges and tail rectrices use RigidBoneJoint or HybridRootRigid to avoid rubbery bending",
+    "bioform_humanoid_compat": {
+      "enabled": true,
+      "region_range": [256, 319],
+      "bind_modes": ["BarycentricRoot", "DualQuatSkin", "CageWarp"],
+      "structures": ["BioformHair", "FurStrand", "DermalSkin", "EpidermalRidge"]
+    }
+  }
+}
