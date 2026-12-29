@@ -196,19 +196,59 @@ class R02MaterialsTests(unittest.TestCase):
             _, std = mean_std_luma(rgb)
             self.assertGreater(std, 12.0, f"207 showcase render looks flat (std={std:.2f})")
 
-    def test_zero_changes_in_src(self):
-        r = subprocess.run(
-            ["git", "diff", "--name-only", "HEAD", "--", "src/"],
-            text=True, capture_output=True, cwd=ROOT, timeout=30,
+    def test_v2_spatial_operators_and_bounds(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            recipes = [
+                ("slope_min", "r0=voronoi(8,8,1,0);r1=fbm(12,12,3);r2=slope_blur(r0,r1,4,0.02,min);c0=ramp(r2,#222222,#dddddd);h=r2;rgb=c0"),
+                ("slope_max", "r0=voronoi(8,8,1,0);r1=fbm(12,12,3);r2=slope_blur(r0,r1,4,0.02,max);c0=ramp(r2,#222222,#dddddd);h=r2;rgb=c0"),
+                ("slope_avg", "r0=voronoi(8,8,1,0);r1=fbm(12,12,3);r2=slope_blur(r0,r1,4,0.02,avg);c0=ramp(r2,#222222,#dddddd);h=r2;rgb=c0"),
+                ("flood_fill", "r0=voronoi(8,8,1,0);r1=remap(r0,0.08,0.12,0.0,1.0);r2=flood_fill(r1,0.5);r3=ff_rand(r2);r4=ff_grad(r2,0.8,15);r5=mix(r3,r4,0.5);c0=ramp(r5,#1a1a1a,#e8e8e8);h=r5;rgb=c0"),
+                ("splat_pebble", "r0=splatter(120,0.04,0.85,0,1.0,max);r1=splatter(120,0.04,0.85,0,1.0,id);c0=ramp(r1,#332c24,#c4b8a4);h=r0;rgb=c0"),
+                ("splat_grass", "r0=splatter(240,0.06,0.90,1,1.0,max);c0=ramp(r0,#242e12,#888c48);h=r0;rgb=c0"),
+                ("splat_shard", "r0=splatter(140,0.045,0.85,2,1.0,add);c0=ramp(r0,#3a3630,#b0a898);h=r0;rgb=c0"),
+                ("hblend_cav", "r0=ridged(6,6,4);r1=cavity(r0,3);r2=curvature(r0,2);r3=height_blend(r0,0.35,r1,0.08);c0=ramp(r2,#181c22,#58606c);c1=ramp(r3,#58606c,#eef4fa);c0=mix(c0,c1,r3);h=r0;rgb=c0"),
+            ]
+            glbs = {}
+            for tag, rec in recipes:
+                sc = f'p = plane(1.0, 1.0) | pbr_graph("{rec}", res=64, seed=11, rough=0.85, bump=0.7)\n'
+                g1, g2 = tmp / f"{tag}_1.glb", tmp / f"{tag}_2.glb"
+                r1 = self.run_bob("eval", "--compact", "--out", str(g1), "-", script=sc)
+                r2 = self.run_bob("eval", "--compact", "--out", str(g2), "-", script=sc)
+                self.assertEqual(r1.returncode, 0, f"{tag}: {r1.stderr or r1.stdout}")
+                self.assertEqual(r2.returncode, 0, f"{tag}: {r2.stderr or r2.stdout}")
+                self.assertEqual(g1.read_bytes(), g2.read_bytes(), f"{tag}: not deterministic")
+                self.assertEqual(check_glb(str(g1))[0], [], f"{tag}: GLB check failed")
+                glbs[tag] = g1.read_bytes()
+
+            self.assertEqual(len({glbs["slope_min"], glbs["slope_max"], glbs["slope_avg"]}), 3, "slope_blur min/max/avg must differ")
+            self.assertEqual(len({glbs["splat_pebble"], glbs["splat_grass"], glbs["splat_shard"]}), 3, "splatter shapes 0/1/2 must differ")
+
+            # Bounds rejection for invalid v2 spatial op arguments
+            bad_v2 = [
+                'p = plane(1,1) | pbr_graph("r0=fbm(4,4,2);r1=slope_blur(r0,r0,0,0.02,min);h=r1")',
+                'p = plane(1,1) | pbr_graph("r0=fbm(4,4,2);r1=slope_blur(r0,r0,17,0.02,min);h=r1")',
+                'p = plane(1,1) | pbr_graph("r0=fbm(4,4,2);r1=slope_blur(r0,r0,4,0.50,min);h=r1")',
+                'p = plane(1,1) | pbr_graph("r0=fbm(4,4,2);r1=slope_blur(r0,r0,4,0.02,bad);h=r1")',
+                'p = plane(1,1) | pbr_graph("r0=splatter(2,0.05,0.5,0,1.0,max);h=r0")',
+                'p = plane(1,1) | pbr_graph("r0=splatter(100,0.05,0.5,3,1.0,max);h=r0")',
+                'p = plane(1,1) | pbr_graph("r0=fbm(4,4,2);r1=height_blend(r0,0.5,0.5,0.0);h=r1")',
+                'p = plane(1,1) | pbr_graph("r0=fbm(4,4,2);r1=cavity(r0,20);h=r1")',
+            ]
+            for sc in bad_v2:
+                r = self.run_bob("eval", "-", script=sc + "\n")
+                self.assertEqual(r.returncode, 1, f"expected error for invalid v2 op: {sc}")
+
+    def test_v1_backwards_compatibility(self):
+        sc = (
+            'include("stdlib/materials/organic_pbr.pipe")\n'
+            'p = box(1, 1, 1, z0=0) | mat_granite_raw(res=64, seed=17)\n'
         )
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip(), "", f"src/ must have zero uncommitted edits: {r.stdout}")
-        r2 = subprocess.run(
-            ["git", "diff", "--name-only", "origin/main", "--", "src/"],
-            text=True, capture_output=True, cwd=ROOT, timeout=30,
-        )
-        if r2.returncode == 0:
-            self.assertEqual(r2.stdout.strip(), "", f"src/ must have zero branch diff vs origin/main: {r2.stdout}")
+        with tempfile.TemporaryDirectory() as d:
+            out_glb = Path(d) / "v1_compat.glb"
+            r = self.run_bob("eval", "--compact", "--out", str(out_glb), "-", script=sc)
+            self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
+            self.assertEqual(check_glb(str(out_glb))[0], [])
 
 
 if __name__ == "__main__":

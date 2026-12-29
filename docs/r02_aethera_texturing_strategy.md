@@ -72,15 +72,15 @@ Because Bob's Metal backend already compiles canonical **Slang** shaders to MSL 
 
 ## 4. Direct Integration Table — 5 Bob Materials → Aethera Engine
 
-All 5 materials live in `stdlib/materials/r02_terrain_pbr.pipe` (`0 B` added to `target/bob-metal`), bake deterministically in `< 50 ms` at `256 px` / `< 180 ms` at `512 px`, and export lossless 512 px PNG maps (ready for `toktx --t2 --encode uastc --zcmp 18` into KTX2).
+All 5 materials live in `stdlib/materials/r02_terrain_pbr.pipe`, powered by `pbr_graph()` v2 spatial 2D multi-buffer operators (`slope_blur`, `flood_fill` + `ff_rand`/`ff_grad`, `splatter`, `height_blend`, `curvature`/`cavity` — `+32.08 KB` in `target/bob-metal`, 0 ABI change, 100% v1 backwards-compatible), and export 25 lossless 512 px PNG maps (`1.46 MB` total) ready for `toktx --t2 --encode uastc --zcmp 18` into KTX2.
 
 | # | Material Macro | Default Seed | Roughness Range | POM / Bump | Visual Calibration (vs. R02 AAA Plates) | Aethera Splat Channel & Placement |
 | --- | --- | ---: | --- | --- | --- | --- |
-| 1 | `r02_dirt_road` | `201` | `0.86 – 0.96` | `0.008 / 0.60` | Warm beige-ochre compacted dry dirt/gravel, 2 recessed wheel ruts along `V`, raised center crown with olive/dry grass tufts & fine angular pebbles (zero mud/gloss) | Channel `R` (Road Spline SDF, spline-aligned UV, no hex-tiling) |
-| 2 | `r02_olive_meadow` | `202` | `0.79 – 0.94` | `0.006 / 0.56` | Desaturated olive alpine meadow with strong macro-breakup (dry golden-straw thatch, warm-brown exposed soil, dark tussocks, fine fibrous relief) | Implicit Base (`1 - R - G - B`), dual-scale/hex-tiled + instanced 3D `grass_patch` tufts |
-| 3 | `r02_stratified_granite` | `203` | `0.82 – 0.95` | `0.016 / 0.78` | Matte warm-grey mineral granite, horizontal/tilted bedding planes, crisp orthogonal fractures, fine mineral grain, dry olive moss strictly in crevices (zero Voronoi cell slop) | Channel `G` (Valley slope `> 24°` + instanced cleaved outcrop meshes) |
-| 4 | `r02_dry_crater` | `204` | `0.86 – 0.96` | `0.014 / 0.72` | Dry stratified warm grey-beige crater ledges + angular scree grit + light-beige fine dust/gravel in lower pockets (zero water/wet shine) | Channel `G` inside SE crater zone + instanced rim blocks & talus |
-| 5 | `r02_alpine_snow_rock` | `205` | `0.78 – 0.94` | `0.018 / 0.76` | Dark cool graphite/slate alpine rock (distinctly darker/cooler than valley granite), sharp fractured crags, granular white/pale-blue snow strictly in crevices/concavities | Channel `B` (High-altitude N massif `> 48 m` + instanced alpine crags) |
+| 1 | `r02_dirt_road` | `201` | `0.87 – 0.96` | `0.008 / 0.62` | Warm beige-ochre compacted dry dirt/gravel, 2 recessed wheel ruts along `V`, angular pebbles via `splatter(shape=0)`, olive/dry crown tufts via `splatter(shape=1)` + `height_blend` (zero mud/gloss) | Channel `R` (Road Spline SDF, spline-aligned UV, no hex-tiling) |
+| 2 | `r02_olive_meadow` | `202` | `0.80 – 0.95` | `0.004 / 0.48` | Desaturated olive alpine meadow built from dense layered `splatter(shape=1)` grass/straw blades + `height_blend` over gritty soil, strong dry straw & soil macro-breakup | Implicit Base (`1 - R - G - B`), dual-scale/hex-tiled + instanced 3D `grass_patch` tufts |
+| 3 | `r02_stratified_granite` | `203` | `0.84 – 0.96` | `0.018 / 0.82` | Matte warm-grey mineral granite with `flood_fill(ff_grad + ff_rand)` tilted plates, `slope_blur(min)` geological chipping, `curvature` edge highlights, and dry olive moss strictly inside crevices via `cavity` + `height_blend` | Channel `G` (Valley slope `> 24°` + instanced cleaved outcrop meshes) |
+| 4 | `r02_dry_crater` | `204` | `0.87 – 0.96` | `0.015 / 0.74` | Dry stratified warm grey-beige crater walls eroded via `slope_blur(min)`, angular talus splinters via `splatter(shape=2)`, and fine beige dust in depressions via `cavity` + `height_blend` (zero water/gloss) | Channel `G` inside SE crater zone + instanced rim ledges & talus |
+| 5 | `r02_alpine_snow_rock` | `205` | `0.82 – 0.96` | `0.014 / 0.74` | Matte dark cool graphite/slate alpine rock with `slope_blur(min)` + `flood_fill(ff_grad)` cleavage facets and granular white/pale-blue snow restricted exclusively to deep crevices via `cavity` + `height_blend` | Channel `B` (High-altitude N massif `> 48 m` + instanced alpine crags) |
 
 ### Bob → Aethera Export Pipeline (Zero Manual Authoring)
 ```sh
