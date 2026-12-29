@@ -133,9 +133,9 @@ int main(int argc, char** argv) {
 
         RenderTargetR7 rt1080 = createRT(ctx.device, 1920, 1080);
 
-        // Hero 3/4 camera matching ref_rooster_adult.jpg (full rooster framed cleanly with breathing room!)
-        Vec3 heroEye    = {-1.12f, -0.26f, 0.34f};
-        Vec3 heroTarget = { 0.00f,  0.035f, 0.275f};
+        // Hero 3/4 camera matching ref_rooster_adult.jpg (calibrated for natural shorter-leg SDF proportions!)
+        Vec3 heroEye    = {-1.04f, -0.24f, 0.30f};
+        Vec3 heroTarget = { 0.00f,  0.02f, 0.25f};
         float heroFov   = 35.0f;
 
         // 1-4. Render all 4 Standardized Lighting Environments (1920x1080)
@@ -160,8 +160,8 @@ int main(int argc, char** argv) {
         // 5. Macro Head + Corneal Eye + Neck/Breast Plumage in Clear Sunlight (1920x1080)
         {
             EnvLightSpec sunSpec = makeEnvSpec(1);
-            Vec3 macroEye    = {-0.40f, -0.18f, 0.445f};
-            Vec3 macroTarget = { 0.00f, -0.090f, 0.440f};
+            Vec3 macroEye    = {-0.38f, -0.17f, 0.425f};
+            Vec3 macroTarget = { 0.00f, -0.095f, 0.425f};
             IntegratedUniformsR7 u = buildUniforms(1920, 1080, macroEye, macroTarget, 34.0f, sunSpec, 0, 0.0f,
                                                    {0.0f, -0.09f, 0.44f}, 0.28f);
             std::vector<uint8_t> px;

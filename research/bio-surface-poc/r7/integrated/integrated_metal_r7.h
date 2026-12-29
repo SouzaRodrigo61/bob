@@ -78,12 +78,12 @@ struct IntegratedCtxR7 {
     id<MTLTexture> skinRMA = nil;
     id<MTLTexture> shadowMap = nil;
 
-    // Scene Geometry (AAA 3-Layer: Body-First + Multi-Feather Strips + Hero Feathers)
+    // Scene Geometry (Onda 5: Unified Smooth-Min SDF + Solid 3D Sculpted Feather Locks, 0% alpha-cutout!)
     MeshGPU opaqueMesh, corneaMesh, groundMesh;
-    StripLibraryR7 stripLib;
+    SolidLockLibraryR7 lockLib;
     id<MTLBuffer> featherVB = nil;
     id<MTLBuffer> featherIB = nil;
-    std::array<GroomBucketGPU, 8> stripBuckets;
+    std::array<GroomBucketGPU, 6> lockBuckets;
 
     // Telemetry
     double atlasGenMs = 0.0;
@@ -261,32 +261,32 @@ inline bool initIntegratedCtx(
     ctx.psoShadowFeather = makePSO(@"vs_shadow_feather_r7", @"fs_shadow_feather_r7", true,  false);
     ctx.psoMesh          = makePSO(@"vs_mesh_r7",           @"fs_mesh_r7",           false, false);
     ctx.psoCornea        = makePSO(@"vs_cornea_r7",         @"fs_cornea_r7",         false, true);
-    ctx.psoFeather       = makePSO(@"vs_feather_r7",        @"fs_feather_r7",        false, false, true);
+    ctx.psoFeather       = makePSO(@"vs_feather_r7",        @"fs_feather_r7",        false, false, false);
 
-    // 5. Build & Upload Unified AAA 3-Layer R7 Scene
+    // 5. Build & Upload Unified Onda 5 SDF + Solid 3D Sculpted Feather Locks
     IntegratedSceneR7 sc = build_integrated_rooster_r7();
     ctx.opaqueMesh = uploadMesh(ctx.device, sc.opaqueMesh, ctx.memoryBytes);
     ctx.corneaMesh = uploadMesh(ctx.device, sc.corneaMesh, ctx.memoryBytes);
     ctx.groundMesh = uploadMesh(ctx.device, sc.groundMesh, ctx.memoryBytes);
     ctx.totalTriCount = ctx.opaqueMesh.triCount + ctx.corneaMesh.triCount + ctx.groundMesh.triCount;
 
-    ctx.stripLib = std::move(sc.stripLib);
-    size_t fvbSz = ctx.stripLib.vertices.size() * sizeof(StripVertexR7);
-    size_t fibSz = ctx.stripLib.indices.size() * sizeof(uint32_t);
-    ctx.featherVB = [ctx.device newBufferWithBytes:ctx.stripLib.vertices.data() length:fvbSz options:MTLResourceStorageModeShared];
-    ctx.featherIB = [ctx.device newBufferWithBytes:ctx.stripLib.indices.data()  length:fibSz options:MTLResourceStorageModeShared];
+    ctx.lockLib = std::move(sc.lockLib);
+    size_t fvbSz = ctx.lockLib.vertices.size() * sizeof(SolidLockVertexR7);
+    size_t fibSz = ctx.lockLib.indices.size() * sizeof(uint32_t);
+    ctx.featherVB = [ctx.device newBufferWithBytes:ctx.lockLib.vertices.data() length:fvbSz options:MTLResourceStorageModeShared];
+    ctx.featherIB = [ctx.device newBufferWithBytes:ctx.lockLib.indices.data()  length:fibSz options:MTLResourceStorageModeShared];
     ctx.memoryBytes += fvbSz + fibSz;
 
-    ctx.totalFeatherCount = sc.stripCount + sc.heroCount;
-    for (int f = 0; f < 8; ++f) {
-        const auto& v = sc.stripBuckets[f];
+    ctx.totalFeatherCount = sc.lockCount;
+    for (int f = 0; f < 6; ++f) {
+        const auto& v = sc.lockBuckets[f];
         if (v.empty()) continue;
         size_t bsz = v.size() * sizeof(FeatherInstanceR7);
-        ctx.stripBuckets[f].instBuf = [ctx.device newBufferWithBytes:v.data() length:bsz options:MTLResourceStorageModeShared];
-        ctx.stripBuckets[f].count = uint32_t(v.size());
-        ctx.stripBuckets[f].bytes = bsz;
+        ctx.lockBuckets[f].instBuf = [ctx.device newBufferWithBytes:v.data() length:bsz options:MTLResourceStorageModeShared];
+        ctx.lockBuckets[f].count = uint32_t(v.size());
+        ctx.lockBuckets[f].bytes = bsz;
         ctx.memoryBytes += bsz;
-        ctx.totalTriCount += uint64_t(v.size()) * uint64_t(ctx.stripLib.slices[f].indexCount / 3);
+        ctx.totalTriCount += uint64_t(v.size()) * uint64_t(ctx.lockLib.slices[f].indexCount / 3);
     }
     return true;
 }
@@ -317,10 +317,10 @@ inline double renderFrameGPU(
         [enc setVertexBuffer:ctx.featherVB offset:0 atIndex:2];
         [enc setFragmentTexture:ctx.featherAlbAlpha atIndex:0];
         [enc setFragmentSamplerState:ctx.anisoSampler atIndex:0];
-        for (int f = 0; f < 8; ++f) {
-            const auto& b = ctx.stripBuckets[f];
+        for (int f = 0; f < 6; ++f) {
+            const auto& b = ctx.lockBuckets[f];
             if (!b.count) continue;
-            const auto& sl = ctx.stripLib.slices[f];
+            const auto& sl = ctx.lockLib.slices[f];
             [enc setVertexBuffer:b.instBuf offset:0 atIndex:3];
             [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:sl.indexCount indexType:MTLIndexTypeUInt32
                            indexBuffer:ctx.featherIB indexBufferOffset:sl.indexOffset * sizeof(uint32_t) instanceCount:b.count];
@@ -372,10 +372,10 @@ inline double renderFrameGPU(
         // 2c. 3-Layer Soft Biological Feathers
         [enc setRenderPipelineState:ctx.psoFeather];
         [enc setVertexBuffer:ctx.featherVB offset:0 atIndex:2];
-        for (int f = 0; f < 8; ++f) {
-            const auto& b = ctx.stripBuckets[f];
+        for (int f = 0; f < 6; ++f) {
+            const auto& b = ctx.lockBuckets[f];
             if (!b.count) continue;
-            const auto& sl = ctx.stripLib.slices[f];
+            const auto& sl = ctx.lockLib.slices[f];
             [enc setVertexBuffer:b.instBuf offset:0 atIndex:3];
             [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:sl.indexCount indexType:MTLIndexTypeUInt32
                            indexBuffer:ctx.featherIB indexBufferOffset:sl.indexOffset * sizeof(uint32_t) instanceCount:b.count];

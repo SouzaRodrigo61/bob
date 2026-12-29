@@ -5,7 +5,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#include "strips_hero_r7.h"
+#include "sculpted_feathers_r7.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

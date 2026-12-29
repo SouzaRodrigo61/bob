@@ -310,89 +310,69 @@ float3 evalFeatherLightD(
     return (diff + spec + sheen + irid + trans) * lCol;
 }
 
-// AAA Layer 1 Body-First Continuous Imbricated Plumage Evaluator (matId == 0)
-// Renders overlapping shingled feathers, barb micro-normals, overlap AO & seamless regional pigment transitions!
-void evalBodyFirstPlumageAAA(
-    float3 wp, float2 uv, float3 geomN, float3 T, float3 B, float partId,
+// Clean Semi-Stylized Anatomical PBR Body Plumage (matId == 0) — ZERO herringbone, ZERO noisy grid!
+// Smooth painterly regional tonal gradients + ultra-subtle soft-focus fibrous flow matching ref_rooster_adult.jpg.
+void evalCleanBodyPlumageR7(
+    float3 wp, float3 geomN, float3 T, float3 B, float partId,
     out float3 outAlb, out float3 outN, out float outRough, out float outAO, out float outIrid
 ) {
-    // Shingled overlapping feather grid in body (u, v) space with organic per-feather variation
-    float freqU = (partId < 0.5f) ? 34.0f : ((partId < 1.5f) ? 18.0f : 16.0f);
-    float freqV = (partId < 0.5f) ? 38.0f : ((partId < 1.5f) ? 20.0f : 18.0f);
-    float2 gUV = float2(uv.x * freqU, uv.y * freqV);
-    float rowId = floor(gUV.y);
-    float2 fUV  = float2(fract(gUV.x + (fract(rowId * 0.5f) > 0.25f ? 0.5f : 0.0f)) * 2.0f - 1.0f, fract(gUV.y));
-    float fSeed = hash21(float2(floor(gUV.x), rowId));
-
-    // Rounded shingled feather silhouette & overlap shadow under upper row
-    float arch = 1.0f - fUV.x * fUV.x * 0.65f;
-    float edge = smoothstep(arch + 0.12f, arch - 0.18f, fUV.y);
-    float barbLine = 0.5f + 0.5f * sin((fUV.y - abs(fUV.x) * 0.45f) * 38.0f + fSeed * 12.0f);
-    // Soft silky fibrous strand modulation (eliminates blocky rectangular grid on neck!)
-    float strandWave = 0.5f + 0.5f * sin(uv.x * 210.0f + fbm3(float2(wp.y * 55.0f, wp.z * 32.0f)) * 5.0f);
-    float fineNoise  = 0.84f + 0.32f * fbm3(float2(wp.y * 120.0f + wp.x * 75.0f, wp.z * 140.0f));
-
-    // Subtle tangent-space shingle + barb normal perturbation (silky, zero blocky stair-steps!)
-    float nx = fUV.x * 0.14f + (barbLine - 0.5f) * 0.14f + (strandWave - 0.5f) * 0.10f;
-    float ny = (edge - 0.5f) * 0.16f + (barbLine - 0.5f) * 0.10f;
-    outN = safeNormalize(geomN + T * ny + B * nx, geomN);
-    outAO = lerp(0.84f, 1.00f, smoothstep(0.0f, 0.30f, fUV.y)) * (0.90f + 0.10f * barbLine);
+    // Realistic soft high-frequency micro-barbs + earthy organic variation (UE5/RDR2 medieval realism, ZERO herringbone!)
+    float macroVar = 0.86f + 0.28f * fbm3(float2(wp.y * 26.0f + wp.x * 20.0f, wp.z * 32.0f));
+    float barbDir  = wp.z * 195.0f + wp.y * 95.0f + fbm3(wp.yz * 38.0f) * 4.5f;
+    float microBarb = 0.90f + 0.20f * sin(barbDir) * (0.5f + 0.5f * noise2(wp.yz * 140.0f));
+    float fineGrit = 0.92f + 0.16f * noise2(float2(wp.y * 180.0f + wp.x * 140.0f, wp.z * 210.0f));
+    outN = safeNormalize(geomN + B * ((microBarb - 1.0f) * 0.28f) + T * ((fineGrit - 1.0f) * 0.18f), geomN);
+    outAO = (0.86f + 0.14f * smoothstep(0.10f, 0.36f, wp.z)) * (0.92f + 0.08f * microBarb);
     outIrid = 0.08f;
-    outRough = 0.56f;
+    outRough = 0.58f;
 
-    float rimLace = smoothstep(0.28f, 0.02f, abs(fUV.y - arch * 0.85f)) * edge;
-    float varM = (0.88f + 0.24f * fSeed) * (0.90f + 0.16f * barbLine) * fineNoise;
-
+    float mod = macroVar * microBarb * fineGrit;
     if (partId > 1.5f) {
-        outAlb = float3(0.010f, 0.011f, 0.013f) * varM;
-        outRough = 0.64f;
+        outAlb = float3(0.011f, 0.012f, 0.014f) * mod;
+        outRough = 0.66f;
     } else if (partId > 0.5f) {
-        float isBar = smoothstep(0.32f, 0.44f, uv.y) * (1.0f - smoothstep(0.64f, 0.76f, uv.y)) * smoothstep(0.55f, 0.28f, abs(uv.x - 0.5f));
-        float isBay = smoothstep(0.55f, 0.78f, uv.y) * smoothstep(0.35f, 0.10f, wp.z - 0.24f);
-        float3 mahog = float3(0.22f, 0.044f, 0.011f);
-        float3 teal  = float3(0.010f, 0.036f, 0.056f);
-        float3 bay   = float3(0.34f, 0.135f, 0.038f);
-        outAlb = lerp(lerp(mahog, bay, isBay * 0.85f), teal, isBar * 0.90f) * varM;
-        outIrid = lerp(0.08f, 0.70f, isBar);
-        outRough = lerp(0.54f, 0.44f, isBar);
+        float isBar = smoothstep(0.00f, 0.04f, wp.y) * (1.0f - smoothstep(0.07f, 0.11f, wp.y)) * smoothstep(0.28f, 0.24f, wp.z);
+        float isBay = smoothstep(0.04f, 0.09f, wp.y) * smoothstep(0.25f, 0.21f, wp.z);
+        float3 col = lerp(float3(0.18f, 0.036f, 0.010f), float3(0.26f, 0.100f, 0.026f), isBay * 0.85f);
+        col = lerp(col, float3(0.010f, 0.036f, 0.058f), isBar * 0.85f);
+        outAlb = col * mod;
+        outIrid = lerp(0.08f, 0.65f, isBar);
+        outRough = lerp(0.56f, 0.46f, isBar);
     } else {
-        // Organic ragged collar & silky flowing neck hackle strands (ZERO horizontal rectangular blocks!)
-        float collarJit = 0.024f * sin(uv.x * 52.0f) + 0.018f * (fbm3(float2(uv.x * 18.0f, wp.y * 22.0f)) - 0.5f);
-        float isNeck   = smoothstep(0.320f + collarJit, 0.390f + collarJit, wp.z) * smoothstep(0.040f, -0.040f, wp.y);
-        float isUpperB = smoothstep(0.36f, 0.28f, wp.z) * smoothstep(0.02f, -0.05f, wp.y) * smoothstep(0.23f, 0.34f, wp.z);
-        float isBack   = smoothstep(0.29f, 0.345f, wp.z) * smoothstep(-0.02f, 0.06f, wp.y) * (1.0f - smoothstep(0.08f, 0.14f, wp.y));
-        float isSaddle = smoothstep(0.27f, 0.33f, wp.z) * smoothstep(0.05f, 0.11f, wp.y);
-        float isFace   = smoothstep(-0.095f, -0.118f, wp.y) * smoothstep(0.445f, 0.470f, wp.z);
+        float collarWave = 0.014f * sin(atan2(wp.x, -wp.y) * 11.0f);
+        float isNeck   = smoothstep(0.312f + collarWave, 0.375f + collarWave, wp.z) * smoothstep(0.04f, -0.04f, wp.y);
+        float isBack   = smoothstep(0.265f, 0.315f, wp.z) * smoothstep(-0.02f, 0.05f, wp.y) * (1.0f - smoothstep(0.07f, 0.12f, wp.y));
+        float isSaddle = smoothstep(0.250f, 0.305f, wp.z) * smoothstep(0.04f, 0.10f, wp.y);
+        float isFace   = smoothstep(-0.096f, -0.114f, wp.y) * smoothstep(0.425f, 0.448f, wp.z);
 
-        float3 breastC = lerp(float3(0.008f, 0.010f, 0.012f), float3(0.014f, 0.019f, 0.022f), edge * 0.5f);
-        breastC = lerp(breastC, float3(0.26f, 0.095f, 0.022f), rimLace * isUpperB * 0.65f);
+        // Deep earthy obsidian-charcoal breast with subtle warm bronze upper-chest feathering
+        float3 breastC = lerp(float3(0.008f, 0.010f, 0.012f), float3(0.022f, 0.017f, 0.014f), smoothstep(0.23f, 0.33f, wp.z) * 0.60f);
+        // Naturalist earthy burnt-copper -> antique gold neck (NEVER bright toy yellow!)
+        float3 neckC   = lerp(float3(0.32f, 0.088f, 0.012f), float3(0.56f, 0.24f, 0.028f), smoothstep(0.31f, 0.43f, wp.z));
+        float3 backC   = float3(0.18f, 0.038f, 0.010f);
+        float3 saddleC = lerp(float3(0.26f, 0.060f, 0.011f), float3(0.42f, 0.125f, 0.018f), smoothstep(0.04f, 0.13f, wp.y));
+        float3 faceC   = float3(0.20f, 0.010f, 0.009f);
 
-        // Rich silky golden-copper-mahogany hackle strands (NO blocky horizontal tiles!)
-        float3 neckC   = lerp(float3(0.34f, 0.082f, 0.012f), float3(0.76f, 0.34f, 0.036f), strandWave * 0.65f + smoothstep(0.33f, 0.45f, wp.z) * 0.35f);
-        float3 backC   = float3(0.24f, 0.050f, 0.012f);
-        float3 saddleC = lerp(float3(0.30f, 0.068f, 0.012f), float3(0.54f, 0.16f, 0.020f), strandWave);
-        float3 faceC   = float3(0.24f, 0.012f, 0.010f);
-
-        float3 col = breastC * varM;
-        col = lerp(col, backC * varM, isBack * 0.90f);
-        col = lerp(col, saddleC * fineNoise, isSaddle * 0.92f);
-        col = lerp(col, neckC * fineNoise, isNeck);
-        col = lerp(col, faceC, isFace * 0.92f);
-        outAlb = col;
-        outAO = lerp(outAO, 0.88f + 0.12f * strandWave, saturate(isNeck + isSaddle));
-        outIrid = lerp(0.14f, 0.04f, saturate(isNeck + isSaddle + isFace));
-        outRough = lerp(0.56f, 0.44f, isNeck);
+        float3 col = breastC;
+        col = lerp(col, backC,   isBack * 0.90f);
+        col = lerp(col, saddleC, isSaddle * 0.92f);
+        col = lerp(col, neckC,   isNeck);
+        col = lerp(col, faceC,   isFace * 0.92f);
+        outAlb = col * mod;
+        outIrid = lerp(0.12f, 0.04f, saturate(isNeck + isSaddle + isFace));
+        outRough = lerp(0.58f, 0.46f, isNeck);
     }
 }
 
 float3 evalOutdoorGroundAlbedo(float2 p, float dist) {
-    float soil  = fbm3(p * 3.4f);
+    // Grounded medieval woodland/farm loam + damp earth + moss patches matching layer4_biome_complete.jpg!
+    float soil  = fbm3(p * 3.2f);
     float mid   = fbm3(p * 14.0f + float2(3.1f, -2.7f));
     float grit  = noise2(p * 95.0f) * 0.55f + noise2(p * 210.0f) * 0.45f;
-    float grass = smoothstep(0.52f, 0.74f, fbm3(p * 2.2f + float2(4.2f, -3.1f))) * smoothstep(0.16f, 0.36f, dist);
-    float3 dirt = lerp(float3(0.14f, 0.105f, 0.068f), float3(0.27f, 0.205f, 0.135f), soil) * (0.76f + 0.32f * mid) * (0.86f + 0.28f * grit);
-    float3 grs  = lerp(float3(0.09f, 0.14f, 0.038f), float3(0.20f, 0.24f, 0.072f), mid * 0.7f + grit * 0.3f);
-    return lerp(dirt, grs, grass * 0.80f);
+    float moss  = smoothstep(0.48f, 0.72f, fbm3(p * 2.4f + float2(4.2f, -3.1f))) * smoothstep(0.14f, 0.34f, dist);
+    float3 dirt = lerp(float3(0.085f, 0.062f, 0.040f), float3(0.19f, 0.142f, 0.092f), soil) * (0.74f + 0.34f * mid) * (0.84f + 0.32f * grit);
+    float3 mCol = lerp(float3(0.055f, 0.092f, 0.025f), float3(0.135f, 0.165f, 0.048f), mid * 0.7f + grit * 0.3f);
+    return lerp(dirt, mCol, moss * 0.82f);
 }
 
 float3 evalMeshDirectLighting(
@@ -404,9 +384,9 @@ float3 evalMeshDirectLighting(
     float3 lDirs[3] = { Lkey, Lfill, Lrim };
     float3 lCols[3] = { cKey, cFill, cRim };
     float3 direct = float3(0.0f);
-    // In env4_backlit (envId == 3), boost true ruby-red thin-tissue backlit SSS on comb & wattles!
-    float transScale = (envId == 3) ? 1.85f : 0.65f;
-    float3 transCap  = (envId == 3) ? float3(1.15f, 0.075f, 0.025f) : float3(0.28f, 0.022f, 0.010f);
+    // Clamped warm ruby-red backlit SSS in env4 (NEVER emissive bubblegum pink!)
+    float transScale = (envId == 3) ? 1.05f : 0.45f;
+    float3 transCap  = (envId == 3) ? float3(0.52f, 0.028f, 0.010f) : float3(0.20f, 0.015f, 0.008f);
     for (int li = 0; li < 3; ++li) {
         float3 L = lDirs[li], rad = lCols[li];
         float ndlRaw = dot(N, L), ndl = max(ndlRaw, 0.0f);

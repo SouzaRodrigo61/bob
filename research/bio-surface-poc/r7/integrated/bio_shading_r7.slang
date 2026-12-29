@@ -86,8 +86,7 @@ ShadowFVSOut vs_shadow_feather_r7(uint vid : SV_VertexID, uint iid : SV_Instance
 
 [shader("fragment")]
 void fs_shadow_feather_r7(ShadowFVSOut inp) {
-    float2 fUV = featherTileUV(inp.uv_tid.x, inp.uv_tid.y, int(inp.uv_tid.z + 0.5f));
-    if (gFeatherAlbAlpha.Sample(gAnisoSampler, fUV).a < 0.28f) discard;
+    // 100% solid sculpted 3D feather locks -> ZERO alpha-cutout discard needed!
 }
 
 // 2. OPAQUE MESH PASS (Dermal Core, Living Skin SSS, Beak, Scales, Iris, Ground)
@@ -99,6 +98,7 @@ struct MeshVSOut {
     float4 uv_mat_ext  : TEXCOORD3;
     float4 color_ao    : TEXCOORD4;
     float4 meta        : TEXCOORD5;
+    nointerpolation int flatMatId : TEXCOORD6; // Eliminates 100% of interpolated matId ghost rings on earlobe/hock!
 };
 
 [shader("vertex")]
@@ -112,12 +112,13 @@ MeshVSOut vs_mesh_r7(uint vid : SV_VertexID) {
     o.uv_mat_ext  = float4(v.pos_u.w, v.normal_v.w, v.tangent_mat.w, v.color_extra.w);
     o.color_ao    = float4(v.color_extra.rgb, v.meta.y);
     o.meta        = v.meta;
+    o.flatMatId   = int(v.tangent_mat.w + 0.5f);
     return o;
 }
 
 [shader("fragment")]
 float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
-    int matId = int(inp.uv_mat_ext.z + 0.5f), envId = int(gU.keyColor_envId.w + 0.5f), diagMode = int(gU.fillColor_diag.w + 0.5f);
+    int matId = inp.flatMatId, envId = int(gU.keyColor_envId.w + 0.5f), diagMode = int(gU.fillColor_diag.w + 0.5f);
     float2 uv = inp.uv_mat_ext.xy;
 
     float3 geomN = safeNormalize(inp.worldNormal, float3(0, 0, 1));
@@ -133,34 +134,34 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
     float sssStr = 0.0f, thinTrans = 0.0f, oilWeight = 0.0f;
 
     if (matId == 0) {
-        // AAA Layer 1 Body-First Continuous Imbricated Plumage (ZERO holes, ZERO bare carcass!)
-        evalBodyFirstPlumageAAA(inp.worldPos, uv, geomN, T, B, inp.meta.z, albedo, N, rough, ao, bodyIrid);
+        // Clean Semi-Stylized Anatomical PBR Body Plumage (ZERO herringbone, ZERO seams!)
+        evalCleanBodyPlumageR7(inp.worldPos, geomN, T, B, inp.meta.z, albedo, N, rough, ao, bodyIrid);
         ao *= saturate(inp.color_ao.a);
-    } else if (matId == 1 || matId == 9) {
-        // Living Vascular Skin (Comb, Wattle, Pale Earlobe, Eyelid, Face) + Real Ruby Backlit SSS!
+    } else if (matId == 1 || matId == 9 || matId == 10) {
+        // Living Vascular Skin (Comb, Wattle, Pale Earlobe, Face) + Clamped Ruby Backlit SSS!
         float2 qUV = skinQuadUV(uv, 0);
         float4 albS = gSkinAlb.Sample(gAnisoSampler, qUV), nrmS = gSkinNormH.Sample(gAnisoSampler, qUV), rmaS = gSkinRMA.Sample(gAnisoSampler, qUV);
         float3 tNrm = safeNormalize(nrmS.xyz * 2.0f - 1.0f, float3(0, 0, 1));
-        float bumpW = (matId == 9) ? 0.25f : 0.92f;
+        float bumpW = (matId == 9) ? 0.25f : 0.72f;
         N = safeNormalize(T * (tNrm.x * bumpW) + B * (tNrm.y * bumpW) + geomN * tNrm.z, geomN);
 
         bool isFaceSkin = (inp.meta.z > 1.5f && inp.meta.z < 2.5f);
-        bool isEarlobe  = (inp.meta.z > 2.5f && inp.meta.z < 3.5f);
+        bool isEarlobe  = (matId == 10 || (inp.meta.z > 2.5f && inp.meta.z < 3.5f));
         float3 texAlb = srgbToLinear(albS.rgb);
         if (isEarlobe) {
-            albedo = lerp(float3(0.58f, 0.36f, 0.34f), texAlb * float3(1.1f, 0.85f, 0.82f), 0.30f);
-            rough = 0.36f; oilWeight = 0.45f; sssStr = 0.55f; thinTrans = 0.35f;
+            albedo = lerp(float3(0.54f, 0.34f, 0.32f), texAlb * float3(1.05f, 0.82f, 0.80f), 0.25f);
+            rough = 0.38f; oilWeight = 0.42f; sssStr = 0.50f; thinTrans = 0.25f;
         } else {
-            float3 bloodCrimson = isFaceSkin ? float3(0.22f, 0.012f, 0.010f) : float3(0.26f, 0.008f, 0.008f);
-            albedo = lerp(texAlb * float3(0.54f, 0.18f, 0.14f), bloodCrimson, isFaceSkin ? 0.68f : 0.62f);
-            rough  = (matId == 9) ? 0.07f : clamp(rmaS.r * 0.85f + (isFaceSkin ? 0.06f : 0.0f), 0.22f, 0.40f);
-            oilWeight = (matId == 9) ? 0.90f : (isFaceSkin ? 0.40f : 0.68f);
-            sssStr = (matId == 9) ? 0.35f : 0.85f;
-            thinTrans = saturate(inp.uv_mat_ext.w * 1.15f + (isFaceSkin ? 0.05f : 0.18f));
+            float3 bloodCrimson = isFaceSkin ? float3(0.20f, 0.011f, 0.009f) : float3(0.24f, 0.008f, 0.008f);
+            albedo = lerp(texAlb * float3(0.50f, 0.16f, 0.12f), bloodCrimson, isFaceSkin ? 0.70f : 0.65f);
+            rough  = (matId == 9) ? 0.08f : clamp(rmaS.r * 0.88f + (isFaceSkin ? 0.06f : 0.0f), 0.26f, 0.42f);
+            oilWeight = (matId == 9) ? 0.88f : (isFaceSkin ? 0.38f : 0.62f);
+            sssStr = (matId == 9) ? 0.30f : 0.78f;
+            thinTrans = saturate(inp.uv_mat_ext.w * 0.95f + (isFaceSkin ? 0.04f : 0.12f));
         }
-        ao *= lerp(0.74f, 1.0f, rmaS.g);
-        f0  = float3(0.038f);
-        sssColor = (envId == 3) ? float3(1.00f, 0.042f, 0.014f) : float3(0.54f, 0.015f, 0.008f);
+        ao *= lerp(0.76f, 1.0f, rmaS.g);
+        f0  = float3(0.036f);
+        sssColor = (envId == 3) ? float3(0.72f, 0.028f, 0.010f) : float3(0.46f, 0.014f, 0.008f);
     } else if (matId == 2) {
         // Keratin Beak + Nostrils + Cere (IOR 1.54 -> F0 = 0.045)
         float2 qUV = skinQuadUV(uv, 3);
@@ -189,9 +190,9 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
         float4 alb2 = gSkinAlb.Sample(gAnisoSampler, q2), nrm2 = gSkinNormH.Sample(gAnisoSampler, q2), rma2 = gSkinRMA.Sample(gAnisoSampler, q2);
         float3 tNrm = safeNormalize(lerp(nrm2.xyz * 2.0f - 1.0f, nrm1.xyz * 2.0f - 1.0f, scuteMask), float3(0, 0, 1));
         N = safeNormalize(T * tNrm.x + B * tNrm.y + geomN * tNrm.z, geomN);
-        albedo = lerp(srgbToLinear(alb2.rgb), srgbToLinear(alb1.rgb), scuteMask);
-        float dust = smoothstep(0.032f, 0.002f, inp.worldPos.z) * ((envId == 0) ? 0.10f : 0.28f);
-        albedo = lerp(albedo, float3(0.24f, 0.19f, 0.13f), dust);
+        albedo = lerp(srgbToLinear(alb2.rgb), srgbToLinear(alb1.rgb), scuteMask) * 0.76f; // Dusty medieval ochre legs
+        float dust = smoothstep(0.042f, 0.002f, inp.worldPos.z) * ((envId == 0) ? 0.14f : 0.36f);
+        albedo = lerp(albedo, float3(0.16f, 0.12f, 0.08f), dust);
         rough  = lerp(rma2.r, rma1.r, scuteMask) + dust * 0.15f;
         ao    *= lerp(0.75f, 1.0f, lerp(rma2.g, rma1.g, scuteMask));
         sssStr = lerp(rma2.b, rma1.b, scuteMask) * 0.55f;
@@ -294,6 +295,7 @@ MeshVSOut vs_cornea_r7(uint vid : SV_VertexID) {
     o.uv_mat_ext  = float4(v.pos_u.w, v.normal_v.w, v.tangent_mat.w, v.color_extra.w);
     o.color_ao    = float4(1.0f);
     o.meta        = v.meta;
+    o.flatMatId   = 5;
     return o;
 }
 
@@ -357,19 +359,10 @@ FeatherVSOut vs_feather_r7(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 
 [shader("fragment")]
 float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
-    int tid = clamp(int(inp.uv_tid_rach.z + 0.5f), 0, 7);
+    // 100% SOLID 3D SCULPTED FEATHER LOCKS (0% alpha-cutout, 0 overdraw, razor-clean 4x MSAA!)
+    int tid = clamp(int(inp.uv_tid_rach.z + 0.5f), 0, 5);
     float u = inp.uv_tid_rach.x, vCoord = inp.uv_tid_rach.y;
-    float2 atlasUV = featherTileUV(u, vCoord, tid);
-
-    float4 albAlpha = gFeatherAlbAlpha.Sample(gAnisoSampler, atlasUV);
-    float4 nrmH     = gFeatherNormH.Sample(gAnisoSampler, atlasUV);
-    float4 rma      = gFeatherRMA.Sample(gAnisoSampler, atlasUV);
-    float4 bMeta    = gFeatherBarbMeta.Sample(gAnisoSampler, atlasUV);
-    // Deep root alpha-fade on Multi-Feather Strips (v=0..0.32 -> 100% invisible root, ZERO checkerboard!)
-    float rootFade = (tid < 6) ? smoothstep(0.02f, 0.32f, vCoord) : 1.0f;
-    float effA = albAlpha.a * rootFade;
-    if (effA < 0.26f) discard;
-    float covA = saturate((effA - 0.26f) / 0.54f);
+    float rachisMask = smoothstep(0.32f, 0.04f, abs(u)) * (1.0f - smoothstep(0.84f, 0.98f, vCoord));
 
     float3 nBody = safeNormalize(inp.bodyNrm_ao.xyz, float3(0, 0, 1));
     float3 nGeo  = safeNormalize(inp.worldNormal, nBody);
@@ -378,49 +371,67 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     float3 bGeo = safeNormalize(cross(tGeo, nGeo), float3(1, 0, 0));
     if (dot(bGeo, inp.worldBitan) < 0.0f) bGeo = -bGeo;
 
-    float3 tn = nrmH.xyz * 2.0f - 1.0f;
-    float3 nMicro = safeNormalize(bGeo * (tn.x * 0.78f) + tGeo * (tn.y * 0.78f) + nGeo * max(tn.z, 0.25f), nGeo);
-    // 100% Normal Transfer from Layer 1 Body on Multi-Feather Strips (tiles 0..5), 72% on Hero Tail/Wings (6..7)
-    float ntW = (tid < 6) ? 0.90f : 0.72f;
-    float3 nMacro = safeNormalize(lerp(nMicro, nBody, ntW), nBody);
+    // Realistic soft high-frequency directional micro-barbs (UE5/RDR2 realism, ZERO herringbone!)
+    float barbPhase = (vCoord - abs(u) * 0.44f) * 112.0f + sin(inp.worldPos.y * 80.0f) * 1.4f;
+    float barbWave  = sin(barbPhase);
+    float fineNoise = 0.88f + 0.24f * noise2(float2(u * 18.0f + inp.worldPos.y * 90.0f, vCoord * 42.0f));
+    float3 nMicro   = safeNormalize(nGeo + bGeo * (u * 0.22f + barbWave * 0.12f) + tGeo * (barbWave * 0.06f), nGeo);
 
-    float3 albedo = srgbToLinear(albAlpha.rgb) * inp.tint_blend.rgb;
-    bool isDarkTail  = (tid == 6);
-    float rough      = isDarkTail ? clamp(rma.r, 0.48f, 0.84f) : clamp(rma.r, 0.34f, 0.86f);
-    float barbAO = rma.g, rachisMask = rma.a, plumMask = bMeta.a;
-    float localTrans = isDarkTail ? 0.05f : rma.b;
-    float iridMask   = (inp.meta.x >= 0.0f) ? (inp.meta.x * smoothstep(0.18f, 0.45f, vCoord) * (1.0f - rachisMask)) : bMeta.g;
-    float filmNm     = inp.meta.y + (bMeta.b - 0.5f) * 60.0f;
+    // BIOME COUPLING #2 — Normal Inheritance at base: lerp(body.normal, feather.normal, v)!
+    bool isDarkTail = (tid == 4);
+    float3 nMacro = safeNormalize(lerp(nBody, nMicro, smoothstep(0.04f, 0.90f, vCoord) * (isDarkTail ? 0.65f : 0.48f)), nBody);
 
-    float rootAO = (tid < 6) ? lerp(0.62f, 1.0f, smoothstep(0.05f, 0.40f, vCoord)) : 1.0f;
-    float softAO = inp.bodyNrm_ao.w * rootAO * lerp(0.76f, 1.00f, barbAO);
+    // BIOME COUPLING #1 — Root Color Matching: lerp(body.albedo, feather.albedo, smoothstep(0.0, 0.35, v))!
+    float3 bodyAlb, dummyN; float dummyR, dummyAO, dummyI;
+    evalCleanBodyPlumageR7(inp.worldPos, nBody, tGeo, bGeo, (tid == 2 || tid == 5) ? 1.0f : 0.0f, bodyAlb, dummyN, dummyR, dummyAO, dummyI);
+
+    float3 baseCol  = inp.tint_blend.rgb;
+    float rootGrad  = lerp(0.55f, 1.00f, smoothstep(0.0f, 0.48f, vCoord));
+    float tipGlow   = lerp(1.00f, (tid == 0 || tid == 1) ? 1.24f : 1.12f, smoothstep(0.45f, 0.96f, vCoord));
+    float3 lockAlb  = baseCol * rootGrad * tipGlow * (0.90f + 0.10f * barbWave) * fineNoise;
+    if (tid == 0 || tid == 1) {
+        float core = smoothstep(0.45f, 0.06f, abs(u)) * smoothstep(0.15f, 0.45f, vCoord) * smoothstep(0.85f, 0.55f, vCoord);
+        lockAlb = lerp(lockAlb, lockAlb * float3(0.42f, 0.28f, 0.22f), core * 0.48f);
+    }
+    float3 albedo = isDarkTail ? lockAlb : lerp(bodyAlb, lockAlb, smoothstep(0.0f, 0.35f, vCoord));
+
+    float rough = isDarkTail ? 0.50f : ((tid == 0 || tid == 1) ? 0.46f : 0.56f);
+    float localTrans = isDarkTail ? 0.05f : ((tid == 0 || tid == 1) ? smoothstep(0.42f, 0.96f, vCoord) * 0.55f : 0.08f);
+    float iridMask = inp.meta.x * smoothstep(0.15f, 0.48f, vCoord) * (1.0f - rachisMask);
+    float filmNm = inp.meta.y;
+    float softAO = inp.bodyNrm_ao.w * lerp(0.66f, 1.00f, smoothstep(0.0f, 0.40f, vCoord)) * (0.92f + 0.08f * barbWave);
 
     int diagMode = int(gU.fillColor_diag.w + 0.5f);
-    if (diagMode > 0) return evalDiagnosticOutput(diagMode, albedo, nMacro, rough, albAlpha.a, localTrans, softAO);
+    if (diagMode > 0) return evalDiagnosticOutput(diagMode, albedo, nMacro, rough, 1.0f, localTrans, softAO);
 
-    float barbAngle = bMeta.r * PI;
     float side = (u >= 0.0f) ? 1.0f : -1.0f;
-    float3 tBarb = safeNormalize(tGeo * cos(barbAngle) + bGeo * (side * sin(barbAngle)) - nMicro * dot(nMicro, tGeo * cos(barbAngle) + bGeo * (side * sin(barbAngle))), tGeo);
+    float3 tBarb = safeNormalize(tGeo * 0.88f + bGeo * (side * 0.47f), tGeo);
     float3 bBarb = safeNormalize(cross(nMicro, tBarb), bGeo);
 
-    float3 V     = safeNormalize(gU.camPos_exposure.xyz - inp.worldPos, float3(0, 0, 1));
-    float3 Lkey  = safeNormalize(gU.keyDir_int.xyz,  float3(-0.55f, -0.50f, 0.78f));
-    float3 Lfill = safeNormalize(gU.fillDir_int.xyz, float3( 0.65f,  0.40f, 0.48f));
-    float3 Lrim  = safeNormalize(gU.rimDir_int.xyz,  float3( 0.20f,  0.75f, 0.55f));
-    int envId    = int(gU.keyColor_envId.w + 0.5f);
-    float sh     = sampleShadowPCF(inp.worldPos, nBody, 1.35f);
+    float3 V = safeNormalize(gU.camPos_exposure.xyz - inp.worldPos, float3(0, 0, 1));
+    float3 Lkey = safeNormalize(gU.keyDir_int.xyz, float3(-0.55f, -0.50f, 0.78f));
+    float3 Lfill = safeNormalize(gU.fillDir_int.xyz, float3(0.65f, 0.40f, 0.48f));
+    float3 Lrim = safeNormalize(gU.rimDir_int.xyz, float3(0.20f, 0.75f, 0.55f));
+    int envId = int(gU.keyColor_envId.w + 0.5f);
+    float sh = sampleShadowPCF(inp.worldPos, nBody, 1.25f);
 
-    float3 keyCol = gU.keyColor_envId.rgb * gU.keyDir_int.w * lerp((envId == 2) ? 0.72f : 0.38f, 1.0f, sh);
+    float3 keyCol = gU.keyColor_envId.rgb * gU.keyDir_int.w * lerp((envId == 2) ? 0.78f : 0.36f, 1.0f, sh);
     float3 fillCol = gU.fillColor_diag.rgb * gU.fillDir_int.w, rimCol = gU.rimColor_anim.rgb * gU.rimDir_int.w;
 
     float3 rad = float3(0.0f);
-    rad += evalFeatherLightD(Lkey,  keyCol,  nMacro, nMicro, V, tBarb, bBarb, albedo, rough, rachisMask, plumMask, localTrans, iridMask, filmNm, isDarkTail);
-    rad += evalFeatherLightD(Lfill, fillCol, nMacro, nMicro, V, tBarb, bBarb, albedo, rough, rachisMask, plumMask, localTrans * 0.4f, iridMask * 0.40f, filmNm, isDarkTail);
-    rad += evalFeatherLightD(Lrim,  rimCol,  nMacro, nMicro, V, tBarb, bBarb, albedo, rough, rachisMask, plumMask, localTrans * 1.05f, iridMask * 0.65f, filmNm, isDarkTail);
+    rad += evalFeatherLightD(Lkey,  keyCol,  nMacro, nMicro, V, tBarb, bBarb, albedo, rough, rachisMask, 0.18f, localTrans, iridMask, filmNm, isDarkTail);
+    rad += evalFeatherLightD(Lfill, fillCol, nMacro, nMicro, V, tBarb, bBarb, albedo, rough, rachisMask, 0.18f, localTrans * 0.4f, iridMask * 0.40f, filmNm, isDarkTail);
+    rad += evalFeatherLightD(Lrim,  rimCol,  nMacro, nMicro, V, tBarb, bBarb, albedo, rough, rachisMask, 0.18f, localTrans * 1.1f, iridMask * 0.65f, filmNm, isDarkTail);
 
-    float3 f0 = float3(isDarkTail ? 0.010f : lerp(0.022f, 0.042f, rachisMask));
-    rad += evalEnvIBL(nMacro, reflect(-V, nMacro), albedo, rough, f0, envId, Lkey) * gU.params.x * (isDarkTail ? 0.35f : 0.85f);
-    rad *= softAO * lerp(0.75f, 1.0f, covA);
+    // Crisp golden silhouette rim-light in Backlit (envId == 3)
+    if (envId == 3) {
+        float rimF = pow(1.0f - saturate(dot(nMacro, V)), 3.2f) * saturate(dot(nMacro, Lkey) * 0.5f + 0.6f);
+        rad += (albedo * 1.6f + float3(0.06f, 0.032f, 0.008f)) * rimF * gU.keyColor_envId.rgb * 0.55f;
+    }
 
-    return float4(linearToSRGB(tonemapAgX(rad * gU.camPos_exposure.w)), covA);
+    float3 f0 = float3(isDarkTail ? 0.012f : 0.026f);
+    rad += evalEnvIBL(nMacro, reflect(-V, nMacro), albedo, rough, f0, envId, Lkey) * gU.params.x * (isDarkTail ? 0.38f : 0.85f);
+    rad *= softAO;
+
+    return float4(linearToSRGB(tonemapAgX(rad * gU.camPos_exposure.w)), 1.0f);
 }
