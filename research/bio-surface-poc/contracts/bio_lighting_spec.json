@@ -1,0 +1,255 @@
+{
+  "schema_version": "1.0.0",
+  "project": "Aethera Procedural Biological Surface System",
+  "worker": "E",
+  "domain": "biological_lighting",
+  "gate": "G0/G1",
+  "license_boundary": "MIT OR Apache-2.0 OR CC0-1.0",
+  "runtime_dependencies": [],
+  "forbidden_assets": ["SMPL", "SMPL-X", "proprietary_dcc_runtime"],
+  "shader_source": "research/bio-surface-poc/shaders/bio_lighting_candidates.slang",
+  "slang_verification": {
+    "entry_point": "cs_eval_candidates",
+    "targets": ["metal", "spirv"],
+    "expected_errors": 0
+  },
+  "models": {
+    "skin": {
+      "function": "evalSkinBRDF",
+      "struct": "SkinParams",
+      "references": [
+        "Burley 2015 — Extending the Disney BRDF to a BSDF with Integrated Subsurface Scattering",
+        "Penner 2011 / Jimenez 2015 — Pre-Integrated Skin Shading",
+        "Barre-Brisebois & Bouchard 2011 — Approximating Translucency"
+      ],
+      "features": [
+        "dual_lobe_specular_oil_plus_micro_wrinkle",
+        "burley_normalized_diffusion_wrap_sss",
+        "thin_tissue_backlit_transmission"
+      ],
+      "parameters": {
+        "oilRoughness": { "range": [0.08, 0.45], "default": 0.24 },
+        "microWrinkleRoughness": { "range": [0.35, 0.95], "default": 0.58 },
+        "oilWeight": { "range": [0.0, 1.0], "default": 0.65 },
+        "f0": { "range": [0.02, 0.06], "default": 0.036 },
+        "sssDistanceRGB": { "range": [0.0, 1.0], "default": [0.75, 0.22, 0.14] },
+        "sssStrength": { "range": [0.0, 1.0], "default": 0.85 },
+        "thickness": { "range": [0.04, 1.0], "default": 0.18 },
+        "normalDistortion": { "range": [0.1, 0.6], "default": 0.35 },
+        "translucencyPower": { "range": [1.0, 8.0], "default": 3.0 }
+      },
+      "invariants": [
+        "diffuse_plus_specular_energy_split_via_1_minus_fresnel",
+        "red_scatter_distance_exceeds_green_and_blue_for_vascular_skin",
+        "backlit_transmission_attenuates_exponentially_with_thickness"
+      ]
+    },
+    "hair_fibers": {
+      "function": "evalHairBCSDF",
+      "struct": "HairParams",
+      "references": [
+        "Marschner et al. 2003 — Light Scattering from Human Hair Fibers",
+        "Chiang et al. 2016 — A Practical and Controllable Hair and Fur Model for Production Path Tracing"
+      ],
+      "features": [
+        "longitudinal_lobes_R_TT_TRT_with_cuticle_tilt",
+        "azimuthal_logistic_scattering_with_TRT_caustic",
+        "beer_lambert_absorption",
+        "energy_conservation_guard",
+        "subpixel_anti_shimmering_filter"
+      ],
+      "parameters": {
+        "longitudinalRough": { "range": [0.08, 0.85], "default": 0.28 },
+        "azimuthalRough": { "range": [0.12, 0.95], "default": 0.35 },
+        "cuticleTiltRad": { "range": [0.02, 0.10], "default": 0.052 },
+        "ior": { "range": [1.45, 1.65], "default": 1.55 },
+        "pixelFootprintRad": { "range": [0.0, 0.1], "default": 0.002 },
+        "fiberRadiusAngle": { "range": [0.0001, 0.05], "default": 0.001 }
+      },
+      "invariants": [
+        "lobe_sum_clamped_for_energy_conservation",
+        "subpixel_filter_widens_roughness_monotonically_with_footprint_ratio",
+        "no_grazing_blow_up_via_cylinder_projection_measure"
+      ]
+    },
+    "feather_surfaces": {
+      "function": "evalFeatherBRDF",
+      "struct": "FeatherParams",
+      "references": [
+        "Burley 2012 / Heitz 2014 — Anisotropic GGX",
+        "Estevez & Kulla 2017 — Production Friendly Microfacet Sheen BRDF"
+      ],
+      "features": [
+        "dual_anisotropy_following_left_right_barb_tangents",
+        "charlie_ashikhmin_micro_sheen",
+        "local_thin_edge_transmission",
+        "geometric_layer_self_shadowing"
+      ],
+      "anti_slop_guards": [
+        "no_baked_ao_masking_structural_defects",
+        "no_exaggerated_procedural_noise_disguising_geometry",
+        "self_shadowing_derived_from_overlap_height_and_layer_depth"
+      ],
+      "parameters": {
+        "sideWeight": { "range": [0.0, 1.0], "default": 0.5 },
+        "roughnessAlongBarb": { "range": [0.10, 0.50], "default": 0.20 },
+        "roughnessAcrossBarb": { "range": [0.25, 0.90], "default": 0.54 },
+        "sheenWeight": { "range": [0.0, 1.0], "default": 0.35 },
+        "sheenRoughness": { "range": [0.25, 0.70], "default": 0.45 },
+        "edgeThinness": { "range": [0.0, 1.0], "default": 0.65 },
+        "layerOverlapHeight": { "range": [0.0, 1.0], "default": 0.35 },
+        "layerDepth": { "range": [0.0, 1.0], "default": 0.45 },
+        "f0": { "range": [0.02, 0.08], "default": 0.042 }
+      },
+      "invariants": [
+        "roughness_along_barb_strictly_less_than_across_barb",
+        "edge_transmission_zero_when_edge_thinness_zero",
+        "layer_shadow_monotonically_decreases_with_overlap_height_at_grazing"
+      ]
+    },
+    "keratin": {
+      "function": "evalKeratinBRDF",
+      "struct": "KeratinParams",
+      "references": [
+        "Exact dielectric Fresnel (IOR ~1.54)",
+        "Heitz 2014 — Anisotropic GGX"
+      ],
+      "features": [
+        "dielectric_ior_1_54_fresnel",
+        "subtle_growth_striation_anisotropy",
+        "short_range_tip_sss_and_transmission",
+        "tip_wear_polish_modulation"
+      ],
+      "parameters": {
+        "ior": { "range": [1.45, 1.62], "default": 1.54 },
+        "roughnessAlong": { "range": [0.08, 0.65], "default": 0.24 },
+        "roughnessAcross": { "range": [0.12, 0.75], "default": 0.34 },
+        "tipThinness": { "range": [0.0, 1.0], "default": 0.55 },
+        "wearGloss": { "range": [0.0, 1.0], "default": 0.45 }
+      },
+      "invariants": [
+        "f0_matches_ior_1_54_approx_0_0452",
+        "sss_wrap_confined_to_tip_thinness_mask",
+        "no_metallic_tint_in_specular_highlight"
+      ]
+    },
+    "iridescent_structures": {
+      "function": "evalIridescenceBRDF",
+      "struct": "IridescenceParams",
+      "references": [
+        "Belcour & Barla 2017 — A Practical Extension to Microfacet Theory for the Modeling of Varying Iridescence",
+        "Airy thin-film interference equations"
+      ],
+      "features": [
+        "thin_film_airy_interference_rgb",
+        "optional_bragg_multilayer_sharpening",
+        "true_view_light_angle_dependence_via_half_vector",
+        "configurable_medium_ior_air_or_water"
+      ],
+      "parameters": {
+        "roughness": { "range": [0.06, 0.75], "default": 0.18 },
+        "filmThicknessNm": { "range": [200.0, 900.0], "default": 515.0 },
+        "filmIOR": { "range": [1.35, 2.20], "default": 1.72 },
+        "baseIOR": { "range": [1.35, 2.20], "default": 1.56 },
+        "mediumIOR": { "range": [1.0, 1.35], "default": 1.0 },
+        "braggStrength": { "range": [0.0, 1.0], "default": 0.65 },
+        "braggLayers": { "range": [1.0, 8.0], "default": 4.0 },
+        "mixWeight": { "range": [0.0, 1.0], "default": 0.92 }
+      },
+      "invariants": [
+        "chromatic_hue_shifts_with_half_vector_angle",
+        "phase_inversion_applied_when_film_ior_less_than_base_ior",
+        "reflectance_bounded_in_0_1_per_channel"
+      ]
+    }
+  },
+  "validation_matrix_5_regimes": [
+    {
+      "id": "frontal",
+      "label": "Luz frontal",
+      "light_dir": [0.0, 0.35, 0.94],
+      "light_elevation_deg": 20.5,
+      "angular_diameter_deg": 6.0,
+      "ambient_ratio": 0.20,
+      "checks": {
+        "skin": "Dual-lobe specular separates sharp oil highlight from broader micro-wrinkle sheen; no plastic flattening.",
+        "hair": "R highlight band visible at shifted angle relative to diffuse/TT axis; no blown-out white clipping.",
+        "feather": "Left/right barb tangents show symmetric mirrored anisotropic split across rachis without AO muddiness.",
+        "keratin": "Crisp dielectric highlight consistent with IOR ~1.54; growth striations subtly elongate lobe.",
+        "iridescence": "Baseline constructive color matches configured filmThicknessNm at near-normal incidence."
+      },
+      "max_energy_overflow": 0.0,
+      "require_finite_rgb": true
+    },
+    {
+      "id": "grazing",
+      "label": "Luz rasante (grazing)",
+      "light_dir": [0.94, 0.14, 0.31],
+      "light_elevation_deg": 8.0,
+      "angular_diameter_deg": 2.0,
+      "ambient_ratio": 0.12,
+      "checks": {
+        "skin": "Fresnel grazing reflection rises smoothly; micro-wrinkle lobe catches silhouette without banding.",
+        "hair": "Subpixel filter keeps specular variance bounded (zero high-frequency shimmering); no NaN at dot->0.",
+        "feather": "Overlapping layers exhibit clean geometric self-shadowing (layerVis < 0.7 for occluded depth); Charlie sheen outlines vane.",
+        "keratin": "Striations catch directional highlight along growthTangent; smooth energy roll-off toward terminator.",
+        "iridescence": "Observable hue shift relative to frontal regime (delta chromaticity > 0.05 in normalized RGB)."
+      },
+      "min_iridescence_hue_shift_vs_frontal": 0.05,
+      "require_feather_layer_shadow_drop": true,
+      "require_finite_rgb": true
+    },
+    {
+      "id": "backlight",
+      "label": "Contra-luz (backlight)",
+      "light_dir": [0.0, 0.25, -0.97],
+      "light_elevation_deg": 14.5,
+      "angular_diameter_deg": 3.0,
+      "ambient_ratio": 0.15,
+      "checks": {
+        "skin": "Thin tissues (comb/wattle/ears, thickness <= 0.25) emit strong warm red-shifted transmission; thick areas remain suppressed.",
+        "hair": "TT forward-scattering lobe dominates with Beer-Lambert chromatic warmth; rim silhouette intact.",
+        "feather": "Transmission glows strictly on thin edges (edgeThinness > 0.5) while rachis core remains opaque.",
+        "keratin": "Short-range warm glow confined to beak/claw/spur tips (tipThinness > 0.4).",
+        "iridescence": "Fresnel rim shifts toward shorter/constructive angle without exceeding reflectance 1.0."
+      },
+      "min_skin_red_to_blue_backlit_ratio": 1.8,
+      "require_feather_edge_vs_core_contrast": true,
+      "require_finite_rgb": true
+    },
+    {
+      "id": "direct_sun",
+      "label": "Sol direto",
+      "light_dir": [0.42, 0.78, 0.46],
+      "light_elevation_deg": 51.3,
+      "angular_diameter_deg": 0.53,
+      "ambient_ratio": 0.10,
+      "checks": {
+        "skin": "High-dynamic-range specular oil peak remains sharp and unclipped; Burley SSS softens terminator without neon saturation.",
+        "hair": "Clear separation between R specular glint and colored TRT secondary lobe; anti-shimmer holds at distance.",
+        "feather": "Crisp anisotropic ribbon follows barb angle across curved vanes; no noise hiding geometry.",
+        "keratin": "High-contrast dielectric glint (IOR ~1.54) with subtle worn-tip polish separation.",
+        "iridescence": "Bragg multilayer peak produces vivid emerald/cyan glint on dark melanin base without diffuse washout."
+      },
+      "max_energy_overflow": 0.0,
+      "require_finite_rgb": true
+    },
+    {
+      "id": "overcast_diffuse",
+      "label": "Ambiente difuso / nublado",
+      "light_dir": [0.0, 0.92, 0.39],
+      "light_elevation_deg": 67.0,
+      "angular_diameter_deg": 45.0,
+      "ambient_ratio": 0.75,
+      "checks": {
+        "skin": "Broad low-contrast response preserves anatomical readability; SSS keeps crevices warm rather than muddy gray.",
+        "hair": "Smooth broadband energy balance without dark-band collapse or sparkling artifacts.",
+        "feather": "Structure stays readable from barb anisotropy + sheen alone — proving zero reliance on baked AO.",
+        "keratin": "Soft satin-horn appearance distinguishing beak/claw plates from matte skin and plumage.",
+        "iridescence": "Subdued multi-angle metallic-emerald sheen without harsh binary switching."
+      },
+      "require_readable_without_baked_ao": true,
+      "require_finite_rgb": true
+    }
+  ]
+}
