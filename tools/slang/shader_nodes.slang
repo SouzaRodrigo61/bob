@@ -284,10 +284,13 @@ public float sn_sdf_shape_2d(float2 uv, int kind, float r, float bevel) {
 // 11. Band-Limited 3D Domain Warp.
 public float3 sn_domain_warp_3d(float3 p, float scale, float strength, float fp) {
     if (abs(strength) < 1e-6f) return p;
-    float w0 = sn_noise_3d_fp(p, scale, 2.0f, 0.5f, 0.0f, fp).x - 0.5f;
-    float w1 = sn_noise_3d_fp(p + float3(31.7f, 17.3f, 11.1f), scale, 2.0f, 0.5f, 0.0f, fp).x - 0.5f;
-    float w2 = sn_noise_3d_fp(p + float3(13.9f, 47.2f, 29.4f), scale, 2.0f, 0.5f, 0.0f, fp).x - 0.5f;
-    return p + float3(w0, w1, w2) * (2.0f * strength);
+    float3 o = float3(0.0f);
+    for (int i = 0; i < 3; ++i) {
+        float3 sh = (i == 0) ? float3(0.0f) : ((i == 1) ? float3(31.7f, 17.3f, 11.1f) : float3(13.9f, 47.2f, 29.4f));
+        float w = sn_noise_3d_fp(p + sh, scale, 2.0f, 0.5f, 0.0f, fp).x - 0.5f;
+        if (i == 0) o.x = w; else if (i == 1) o.y = w; else o.z = w;
+    }
+    return p + o * (2.0f * strength);
 }
 
 // 12. Shading Normal Safety Clamp & 3D Bump (dot(N,N_geo)>=0.25, dot(N,V)>=0.05).
@@ -344,7 +347,21 @@ public float sn_slope_cavity_mask(float3 N_world, float cavity, float slope_min,
     return saturate(lerp(slope, saturate(cavity), saturate(cavity_weight)));
 }
 
-// 15. Principled Output Pack.
+// 15. Principled Output Pack & Procedural POM/Self-Shadow Tangent-Space Step Helpers.
+public float3 sn_proc_pom_step(float3 V, float3 N_geo, float depth, int steps) {
+    float3 Ng = sn_safe_norm(N_geo, float3(0.0f, 0.0f, 1.0f));
+    float3 Vn = sn_safe_norm(V, Ng);
+    float3 Vt = Vn - dot(Vn, Ng) * Ng;
+    return -Vt * (depth / (max(dot(Vn, Ng), 0.22f) * float(max(steps, 1))));
+}
+
+public float3 sn_proc_shadow_step(float3 L, float3 N_geo, float depth, int steps) {
+    float3 Ng = sn_safe_norm(N_geo, float3(0.0f, 0.0f, 1.0f));
+    float3 Ln = sn_safe_norm(L, Ng);
+    float3 Lt = Ln - dot(Ln, Ng) * Ng;
+    return Lt * (depth / (max(dot(Ln, Ng), 0.14f) * float(max(steps, 1))));
+}
+
 public ShaderNodeOut sn_principled_pack(
     float3 albedo, float3 normal, float roughness, float metallic, float ao, float height
 ) {

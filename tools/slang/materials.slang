@@ -303,7 +303,8 @@ static float3 look_tex(uint idx, float3 offset, bool laid, StructuredBuffer<Imag
 
 public Mat eval_material(RawMat m, float3 pw, inout float3 n, float3 d, float fp,
                          StructuredBuffer<ImageInfo> info, StructuredBuffer<float4> pixels,
-                         Sheet sheet, out PomInfo pom_out, float hit_ao = 1.0f) {
+                         Sheet sheet, out PomInfo pom_out, float hit_ao = 1.0f,
+                         float3 sun_dir = float3(-0.88f, -0.28f, 0.38f)) {
     Mat o_mat;
     o_mat.base = m.color.xyz;
     o_mat.emit = m.emission.xyz;
@@ -321,7 +322,7 @@ public Mat eval_material(RawMat m, float3 pw, inout float3 n, float3 d, float fp
         o_mat.rough = pr.roughness;
         n = pr.normal;
     } else if (is_cc0) {
-        ShaderNodeOut pr = eval_cc0_material(kind, local, n, -d, fp, m.secondary.w, m.fx.y, m.edge.w, uint(max(m.pattern.z, 0.0f)));
+        ShaderNodeOut pr = eval_cc0_material(kind, local, n, -d, fp, m.secondary.w, m.fx.y, m.edge.w, uint(max(m.pattern.z, 0.0f)), sun_dir);
         o_mat.base = pr.albedo * m.color.xyz * pr.ao;
         o_mat.rough = pr.roughness;
         o_mat.metallic = pr.metallic;

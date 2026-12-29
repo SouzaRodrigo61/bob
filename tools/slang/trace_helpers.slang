@@ -19,12 +19,13 @@ public Mat material_at(StructuredBuffer<float4> vertices,
                        StructuredBuffer<ImageInfo> info,
                        StructuredBuffer<float4> pixels,
                        RawMat raw, float3 p, inout float3 n,
-                       uint tri, float3 d, float fp, float pix, out PomInfo pom_out, float hit_ao = 1.0f) {
+                       uint tri, float3 d, float fp, float pix, out PomInfo pom_out, float hit_ao = 1.0f,
+                       float3 sun_dir = float3(-0.88f, -0.28f, 0.38f)) {
     uint rest = asuint(raw.sssRadius.w);
     Sheet sheet;
     sheet.at = float3(0.0f); sheet.u = float3(0.0f); sheet.v = float3(0.0f);
     if (rest == 0u && raw.pattern.w >= 0.0f) {
-        return eval_material(raw, p, n, d, fp, info, pixels, sheet, pom_out, hit_ao);
+        return eval_material(raw, p, n, d, fp, info, pixels, sheet, pom_out, hit_ao, sun_dir);
     }
     uint vb = 3u * tri;
     float3 v0 = vertices[vb].xyz;
@@ -46,14 +47,14 @@ public Mat material_at(StructuredBuffer<float4> vertices,
             sheet.v = unit_or_z(turn < 0.0f ? -v : v);
         }
     }
-    if (rest == 0u) return eval_material(raw, p, n, d, fp, info, pixels, sheet, pom_out, hit_ao);
+    if (rest == 0u) return eval_material(raw, p, n, d, fp, info, pixels, sheet, pom_out, hit_ao, sun_dir);
     uint rb = first + rest;
     float3 a = edges[rb].xyz, r1 = edges[rb + 1u].xyz - a, r2 = edges[rb + 2u].xyz - a;
     Mat3 from_f = triangle_frame(e1, e2), to_f = triangle_frame(r1, r2);
     n = mat3_mul(to_f, mat3_tmul(from_f, n));
     sheet.u = mat3_mul(to_f, mat3_tmul(from_f, sheet.u));
     sheet.v = mat3_mul(to_f, mat3_tmul(from_f, sheet.v));
-    Mat m = eval_material(raw, a + r1 * uv.x + r2 * uv.y, n, mat3_mul(to_f, mat3_tmul(from_f, d)), fp, info, pixels, sheet, pom_out, hit_ao);
+    Mat m = eval_material(raw, a + r1 * uv.x + r2 * uv.y, n, mat3_mul(to_f, mat3_tmul(from_f, d)), fp, info, pixels, sheet, pom_out, hit_ao, sun_dir);
     m.bt = mat3_mul(from_f, mat3_tmul(to_f, m.bt));
     n = mat3_mul(from_f, mat3_tmul(to_f, n));
     if (pom_out.img > 0u) {
