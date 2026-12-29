@@ -349,39 +349,39 @@ inline BareMesh buildRoosterBareAnatomy() {
         };
         appendTubeLoft(mesh, spur, 3, 14, 2, 2.0f, beakCol * 0.96f, 0.70f, true, true);
 
-        // Articulated 4 toes with phalangeal knuckle swells, plantar pads, and curved talons
+        // Articulated 4 toes with fuller phalangeal swells, rounded plantar pads, and curved talons
         struct ToeSpec { float dx, dy, len, r; };
         const ToeSpec toes[4] = {
-            { 0.000f, -1.00f, 0.068f, 0.0062f},
-            {-sx * 0.44f, -0.89f, 0.052f, 0.0054f},
-            { sx * 0.46f, -0.88f, 0.054f, 0.0054f},
-            {-sx * 0.14f,  0.98f, 0.032f, 0.0050f},
+            { 0.000f, -1.00f, 0.068f, 0.0080f},
+            {-sx * 0.44f, -0.89f, 0.052f, 0.0072f},
+            { sx * 0.46f, -0.88f, 0.054f, 0.0072f},
+            {-sx * 0.14f,  0.98f, 0.032f, 0.0068f},
         };
         for (const auto& toe : toes) {
             Vec3 dir = normalize({toe.dx, toe.dy, 0.0f}, {0, -1, 0});
-            Vec3 t0 = {footX, footY, 0.012f};
-            Vec3 t1 = t0 + dir * (toe.len * 0.28f); t1.z = 0.0095f;
-            Vec3 t2 = t0 + dir * (toe.len * 0.56f); t2.z = 0.0085f;
-            Vec3 t3 = t0 + dir * (toe.len * 0.82f); t3.z = 0.0075f;
-            Vec3 t4 = t0 + dir * toe.len;           t4.z = 0.0062f;
+            Vec3 t0 = {footX, footY, 0.013f};
+            Vec3 t1 = t0 + dir * (toe.len * 0.28f); t1.z = 0.0105f;
+            Vec3 t2 = t0 + dir * (toe.len * 0.56f); t2.z = 0.0095f;
+            Vec3 t3 = t0 + dir * (toe.len * 0.82f); t3.z = 0.0085f;
+            Vec3 t4 = t0 + dir * toe.len;           t4.z = 0.0072f;
             std::vector<SpineNode> toeNodes = {
-                {t0, toe.r * 1.05f, toe.r * 0.95f, 0.0f},
-                {t1, toe.r * 0.88f, toe.r * 0.82f, 0.0f},
-                {t2, toe.r * 0.94f, toe.r * 0.84f, 0.0f}, // knuckle swell
-                {t3, toe.r * 0.72f, toe.r * 0.68f, 0.0f},
-                {t4, toe.r * 0.56f, toe.r * 0.54f, 0.0f},
+                {t0, toe.r * 1.12f, toe.r * 0.96f, 0.0f},
+                {t1, toe.r * 0.94f, toe.r * 0.84f, 0.0f},
+                {t2, toe.r * 1.00f, toe.r * 0.86f, 0.0f}, // fleshy knuckle + plantar pad
+                {t3, toe.r * 0.80f, toe.r * 0.72f, 0.0f},
+                {t4, toe.r * 0.64f, toe.r * 0.58f, 0.0f},
             };
-            appendTubeLoft(mesh, toeNodes, 3, 14, 3, 3.0f, legCol * 0.96f, 0.25f, true, true);
+            appendTubeLoft(mesh, toeNodes, 4, 16, 3, 3.0f, legCol * 0.96f, 0.25f, true, true);
 
             // Curved keratin claw arching smoothly down to Z=0.001
-            Vec3 c1 = t4 + dir * 0.007f; c1.z = 0.0055f;
+            Vec3 c1 = t4 + dir * 0.007f; c1.z = 0.0060f;
             Vec3 c2 = t4 + dir * 0.014f; c2.z = 0.0015f;
             std::vector<SpineNode> clawNodes = {
-                {t4, toe.r * 0.48f, toe.r * 0.48f, 0.0f},
-                {c1, toe.r * 0.30f, toe.r * 0.34f, 0.0f},
-                {c2, 0.0007f, 0.0007f, 0.0f},
+                {t4, toe.r * 0.52f, toe.r * 0.50f, 0.0f},
+                {c1, toe.r * 0.34f, toe.r * 0.36f, 0.0f},
+                {c2, 0.0009f, 0.0009f, 0.0f},
             };
-            appendTubeLoft(mesh, clawNodes, 2, 10, 2, 2.0f, beakCol * 0.78f, 0.65f, true, true);
+            appendTubeLoft(mesh, clawNodes, 2, 12, 2, 2.0f, beakCol * 0.78f, 0.65f, true, true);
         }
     }
 

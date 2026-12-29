@@ -82,7 +82,7 @@ GPUMesh uploadMesh(id<MTLDevice> device, const std::vector<ArenaVertex>& verts, 
     return m;
 }
 
-GPUMesh buildGroundDisk(id<MTLDevice> device, float radius = 5.0f) {
+GPUMesh buildGroundDisk(id<MTLDevice> device, float radius = 14.0f) {
     std::vector<ArenaVertex> v;
     std::vector<uint32_t> idx;
     const int segs = 48;

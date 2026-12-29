@@ -99,10 +99,9 @@ inline Vec3 evaluateDirectionField(uint32_t tractId, Vec3 pos, Vec3 nrm) {
         case 4: rawFlow = {0.0f, 0.28f, -0.96f}; break; // thighs flow downward cleanly
         case 5: rawFlow = {-pos.x * 0.15f, 0.97f, -0.20f}; break;
         case 6: rawFlow = {0.0f, 0.90f, -0.42f}; break;
-        case 9: { // saddle drapes strictly backward & downward hugging the flanks (zero lateral flare in rear view)
+        case 9: { // saddle drapes strictly backward & downward hugging the flanks (zero straw-skirt flare!)
             float sx = (pos.x >= 0.0f) ? 1.0f : -1.0f;
-            rawFlow = {sx * 0.03f, 0.48f, -0.88f};
-            break;
+            return normalize({-sx * 0.06f, 0.52f, -0.85f});
         }
         case 7: rawFlow = {pos.x * 0.45f, 0.72f, 0.68f}; break;
         case 10: rawFlow = {pos.x * 0.30f, 0.55f, 0.82f}; break;
@@ -200,7 +199,7 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
         {6, 1, 4,  540, 0.11f, 0.0048f, 1.08f, 1.22f},
         {7, 3, 3,   24, 0.12f, 0.0030f, 0.66f, 1.08f},
         {8, 4, 4, 1550, 0.10f, 0.0048f, 1.04f, 1.28f},
-        {9, 5, 4,  640, 0.09f, 0.0052f, 0.98f, 1.24f},
+        {9, 5, 4,  680, 0.04f, 0.0044f, 0.86f, 1.24f},
         {10,3, 5,   28, 0.12f, 0.0042f, 1.08f, 1.14f},
     };
 

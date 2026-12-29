@@ -188,77 +188,82 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     // Guide lines (matId 7)
     if (matId == 7) return float4(linearToSRGB(acesTonemap(albedo * 1.15f)), 1.0f);
 
-    // Physical Sky Dome (matId 9): natural outdoor daylight gradient (warm horizon -> soft sky zenith)
+    // Seamless Natural Outdoor Sky & Soft Horizon Mist (matId 9 — matches ground horizon color 100%, ZERO sharp line!)
     if (matId == 9) {
         float3 dir = bioSafeNormalize(inp.worldPos - gFrame.camPos_mode.xyz, float3(0, 1, 0));
-        float h = saturate(dir.z * 1.4f + 0.12f);
-        float3 horizon = float3(0.56f, 0.58f, 0.55f);
-        float3 midSky  = float3(0.36f, 0.48f, 0.64f);
-        float3 zenith  = float3(0.20f, 0.34f, 0.54f);
-        float3 sky = (h < 0.45f) ? lerp(horizon, midSky, h / 0.45f) : lerp(midSky, zenith, (h - 0.45f) / 0.55f);
-        float sunGlow = pow(saturate(dot(dir, keyL)), 12.0f) * 0.28f;
-        sky += float3(1.0f, 0.92f, 0.78f) * sunGlow;
-        return float4(linearToSRGB(acesTonemap(sky)), 1.0f);
+        float3 horizonCol = float3(0.32f, 0.33f, 0.28f);
+        float3 midSkyCol  = float3(0.40f, 0.48f, 0.56f);
+        float3 zenithCol  = float3(0.28f, 0.38f, 0.52f);
+        float h = saturate(dir.z * 1.6f);
+        float3 col = (h < 0.45f) ? lerp(horizonCol, midSkyCol, smoothstep(0.0f, 0.45f, h))
+                                 : lerp(midSkyCol, zenithCol, smoothstep(0.45f, 1.0f, h));
+        float sunGlow = pow(saturate(dot(dir, keyL)), 8.0f) * 0.16f;
+        col += float3(1.0f, 0.94f, 0.82f) * sunGlow;
+        return float4(linearToSRGB(acesTonemap(col)), 1.0f);
     }
 
-    // Natural Farm Earth Ground Plane (matId 8) with real PCF 3x3 rooster shadow!
+    // Natural Farm Earth & Grass Ground Plane (matId 8) seamlessly fading into horizonCol (ZERO horizon step edge!)
     if (matId == 8) {
         float2 gp = inp.worldPos.xy;
-        float n1 = noise2(gp * 6.5f);
-        float n2 = noise2(gp * 24.0f);
-        float n3 = noise2(gp * 72.0f);
-        float grassMask = smoothstep(0.56f, 0.78f, noise2(gp * 3.2f + float2(4.1f, 2.7f)));
-        float3 dirtCol = lerp(float3(0.22f, 0.17f, 0.12f), float3(0.34f, 0.27f, 0.19f), n1 * 0.6f + n2 * 0.4f);
-        float3 grassCol = lerp(float3(0.16f, 0.22f, 0.09f), float3(0.26f, 0.30f, 0.12f), n2);
-        float3 gAlb = lerp(dirtCol, grassCol, grassMask * 0.55f) * (0.88f + 0.24f * n3);
+        float2x2 rot1 = float2x2(0.80f, -0.60f, 0.60f, 0.80f);
+        float2x2 rot2 = float2x2(-0.52f, -0.85f, 0.85f, -0.52f);
+        float n1 = noise2(mul(rot1, gp * 3.7f) + float2(1.7f, 9.2f));
+        float n2 = noise2(mul(rot2, gp * 11.3f) + float2(8.3f, 2.8f));
+        float n3 = noise2(mul(rot1, mul(rot2, gp * 31.7f)) + float2(3.1f, 5.4f));
+        float n4 = noise2(mul(rot2, gp * 89.0f) + float2(11.4f, 6.2f));
+        float grassMask = smoothstep(0.46f, 0.74f, noise2(mul(rot2, gp * 2.3f) + float2(4.1f, 2.7f)));
+        float3 dirtCol = lerp(float3(0.20f, 0.15f, 0.10f), float3(0.38f, 0.30f, 0.21f), n1 * 0.45f + n2 * 0.35f + n4 * 0.20f);
+        float3 grassCol = lerp(float3(0.14f, 0.21f, 0.08f), float3(0.28f, 0.32f, 0.12f), n2 * 0.55f + n3 * 0.45f);
+        float3 gAlb = lerp(dirtCol, grassCol, grassMask * 0.52f) * (0.80f + 0.32f * n3);
 
         float sh = evalShadowPCF(inp.worldPos, float3(0, 0, 1), keyL);
         float ndl = saturate(dot(float3(0, 0, 1), keyL));
-        float3 rad = gAlb * (ndl * keyCol * lerp(0.22f, 1.0f, sh) * BIO_INV_PI)
+        float3 rad = gAlb * (ndl * keyCol * lerp(0.24f, 1.0f, sh) * BIO_INV_PI)
                    + evalHemisphereIBL(float3(0, 0, 1), gAlb, envInt * 1.1f);
-        // Smooth atmospheric horizon blend
-        float distFade = smoothstep(1.2f, 4.2f, length(gp));
-        rad = lerp(rad, float3(0.52f, 0.54f, 0.51f), distFade);
+        float3 horizonCol = float3(0.32f, 0.33f, 0.28f);
+        float distFade = smoothstep(0.9f, 5.5f, length(gp));
+        rad = lerp(rad, horizonCol, distFade);
         return float4(linearToSRGB(acesTonemap(rad)), 1.0f);
     }
 
-    // Procedural Feather Barb / Slit / Plumulaceous Cutout (Materials 5 & 6)
+    // Organic Aperiodic Feather Barb Micro-Fibers (stretched fBM noise — ZERO periodic sine-wave FFT peaks!)
     float barbGroove = 0.5f, edgeThinness = 0.0f;
     if (matId == 5 || matId == 6) {
         float absU = abs(u), sideSign = (u >= 0.0f) ? 1.0f : -1.0f;
         float slope = 1.0f / max(tan(clamp(barbAngle, 0.22f, 1.35f)), 0.15f);
         float barbCoord = (vCoord - absU * slope * 0.28f);
 
-        float barbFreq = lerp(32.0f, 56.0f, barbZip);
-        float barbPhase = barbCoord * barbFreq;
-        float fw = max(fwidth(barbPhase), 1e-4f);
-        float aaFade = smoothstep(0.55f, 0.10f, fw);
-        float barbWave = lerp(0.5f, 0.5f + 0.5f * sin(barbPhase * BIO_TWO_PI + seed01 * 17.0f), aaFade);
-        float fineBarbule = lerp(0.5f, 0.5f + 0.5f * sin((barbPhase * 2.5f + absU * 10.0f) * BIO_TWO_PI), aaFade * 0.7f);
-        barbGroove = lerp(barbWave, fineBarbule, 0.25f);
+        // Anisotropic stretched multi-octave noise along barb direction (zero periodic FFT harmonics!)
+        float jFreq = 0.72f + 0.58f * fract(seed01 * 19.37f);
+        float2 fUv1 = float2(barbCoord * 36.0f * jFreq + seed01 * 37.0f, absU * 4.5f + sideSign * 2.3f);
+        float2 fUv2 = float2(barbCoord * 78.0f * jFreq + seed01 * 71.0f, absU * 9.0f + seed01 * 13.0f);
+        float fw = max(fwidth(barbCoord * 36.0f), 1e-4f);
+        float aaFade = smoothstep(0.65f, 0.12f, fw);
+        float fiber1 = noise2(fUv1);
+        float fiber2 = noise2(fUv2);
+        barbGroove = lerp(0.5f, fiber1 * 0.65f + fiber2 * 0.35f, aaFade);
 
-        float splitFreq = lerp(22.0f, 12.0f, barbZip);
-        float combinedSplit = lerp(
-            noise2(float2(barbCoord * splitFreq + seed01 * 31.0f, sideSign * 3.7f + seed01 * 11.0f)),
-            noise2(float2(barbCoord * splitFreq * 2.6f + seed01 * 19.0f, absU * 4.0f)), 0.45f);
+        // Soft organic barb splits only near outer margin (solid 4x MSAA geometric silhouette, zero stipple!)
         float plumZone = smoothstep(plumFrac + 0.12f, max(plumFrac - 0.15f, 0.0f), vCoord);
-        float looseFactor = saturate((1.0f - barbZip) * 1.15f + plumZone * 0.75f);
-
-        float splitCut = smoothstep(0.62f - looseFactor * 0.22f, 0.90f - looseFactor * 0.14f, combinedSplit);
+        float looseFactor = saturate((1.0f - barbZip) * 0.95f + plumZone * 0.60f);
+        float splitNoise = noise2(float2(barbCoord * 16.0f * jFreq + seed01 * 29.0f, sideSign * 3.7f));
         float edgeDist = 1.0f - absU;
-        float marginAlpha = smoothstep(0.0f, 0.07f + 0.08f * looseFactor,
-                                       edgeDist - (0.08f + 0.34f * looseFactor) * splitCut
-                                       - (0.03f + 0.14f * looseFactor) * (1.0f - barbWave));
-        float alpha = max(marginAlpha, smoothstep(0.20f, 0.55f, rachisMask));
-        if (alpha < 0.25f && renderMode != 2) discard;
+        float cutAmt = smoothstep(0.64f - looseFactor * 0.20f, 0.92f - looseFactor * 0.12f, splitNoise)
+                     * (0.04f + 0.24f * looseFactor);
+        if (renderMode != 2 && rachisMask < 0.25f && edgeDist < cutAmt) discard;
 
-        float barbSlope = cos(barbPhase * BIO_TWO_PI + seed01 * 17.0f) * aaFade * (0.14f + 0.08f * (1.0f - rachisMask));
+        // Subtle organic normal perturbation along barb fibers (band-limited)
+        float fdx = noise2(fUv1 + float2(0.4f, 0.0f)) - fiber1;
         float3 acrossBarb = bioSafeNormalize(t * cos(barbAngle) - b * sideSign * sin(barbAngle), b);
-        n = bioSafeNormalize(n + acrossBarb * barbSlope * (1.0f - rachisMask * 0.7f), n);
+        n = bioSafeNormalize(n + acrossBarb * (fdx * 0.32f * aaFade * (1.0f - rachisMask * 0.7f)), n);
 
+        // Root-to-tip self-shading depth + per-feather melanin micro-variation
+        float rootDepth = 0.66f + 0.38f * smoothstep(0.0f, 0.85f, vCoord);
+        float melaninVar = 0.84f + 0.32f * fract(seed01 * 37.91f);
         float rachisHighlight = smoothstep(0.35f, 0.85f, rachisMask);
-        albedo = lerp(albedo * (0.90f + 0.18f * barbGroove), albedo * 0.76f + float3(0.04f, 0.035f, 0.03f), rachisHighlight);
-        albedo = lerp(albedo, lerp(albedo, float3(0.20f, 0.18f, 0.16f), 0.35f), plumZone * 0.65f);
+        albedo *= rootDepth * melaninVar;
+        albedo = lerp(albedo * (0.86f + 0.28f * barbGroove), albedo * 0.74f + float3(0.035f, 0.03f, 0.025f), rachisHighlight);
+        albedo = lerp(albedo, lerp(albedo, float3(0.18f, 0.16f, 0.14f), 0.35f), plumZone * 0.60f);
         edgeThinness = saturate((1.0f - edgeDist) * (1.0f - rachisHighlight) * (0.65f + 0.35f * looseFactor));
     }
 
@@ -297,25 +302,33 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
 
     float3 radiance = float3(0.0f);
     if (matId == 0 || matId == 1) {
-        if (matId == 0) {
-            // Warm copper-amber follicle tone under golden head/neck hackles, dark umber under charcoal breast
-            float headWarm = smoothstep(0.35f, 0.44f, inp.worldPos.z);
-            albedo = lerp(float3(0.07f, 0.055f, 0.045f), float3(0.42f, 0.14f, 0.03f), headWarm);
-        } else {
-            // Fine organic micro-papillae on comb, wattles & facial mask
-            float2 pUv = inp.worldPos.yz * 240.0f + inp.worldPos.xy * 150.0f;
-            float p0 = noise2(pUv), px = noise2(pUv + float2(0.35f, 0.0f)), py = noise2(pUv + float2(0.0f, 0.35f));
-            n = bioSafeNormalize(n + (t * (p0 - px) + b * (p0 - py)) * 1.6f, n);
-            albedo *= (0.90f + 0.18f * p0);
+        // Smooth per-pixel SDF facial mask transition on head (eliminates polygonal seam!)
+        float2 pUv = inp.worldPos.yz * 210.0f + inp.worldPos.xy * 130.0f;
+        float p0 = noise2(pUv), px = noise2(pUv + float2(0.35f, 0.0f)), py = noise2(pUv + float2(0.0f, 0.35f));
+        float faceEdgeNoise = (noise2(inp.worldPos.yz * 48.0f) - 0.5f) * 0.010f;
+        float headWarm = smoothstep(0.35f, 0.44f, inp.worldPos.z);
+        float3 featheredSkin = lerp(float3(0.07f, 0.055f, 0.045f), float3(0.46f, 0.15f, 0.03f), headWarm);
+
+        float faceMask = (matId == 1) ? 1.0f : 0.0f;
+        if (inp.worldPos.z > 0.445f && inp.worldPos.z < 0.516f && inp.worldPos.y < -0.075f) {
+            float yBlend = smoothstep(-0.090f + faceEdgeNoise, -0.106f + faceEdgeNoise, inp.worldPos.y);
+            float zBlend = smoothstep(0.452f + faceEdgeNoise, 0.466f + faceEdgeNoise, inp.worldPos.z)
+                         * smoothstep(0.518f, 0.508f, inp.worldPos.z);
+            faceMask = max(faceMask * smoothstep(-0.088f, -0.102f, inp.worldPos.y), yBlend * zBlend);
+            if (inp.worldPos.z > 0.515f || inp.worldPos.z < 0.478f && inp.worldPos.y < -0.118f) faceMask = (matId == 1) ? 1.0f : faceMask;
         }
+        if (faceMask > 0.05f) {
+            n = bioSafeNormalize(n + (t * (p0 - px) + b * (p0 - py)) * (1.4f * faceMask), n);
+        }
+        albedo = lerp(featheredSkin, float3(0.72f, 0.085f, 0.085f) * (0.90f + 0.18f * p0), faceMask);
         SkinParams sp;
         sp.albedo = albedo;
-        sp.oilRoughness = (matId == 1) ? 0.30f : 0.42f;
-        sp.microWrinkleRoughness = (matId == 1) ? 0.62f : 0.76f;
-        sp.oilWeight = (matId == 1) ? 0.48f : 0.25f;
-        sp.f0 = (matId == 1) ? 0.032f : 0.025f;
-        sp.sssDistanceRGB = (matId == 1) ? float3(0.82f, 0.20f, 0.12f) : float3(0.45f, 0.22f, 0.16f);
-        sp.sssStrength = (matId == 1) ? 0.88f : 0.45f;
+        sp.oilRoughness = lerp(0.44f, 0.30f, faceMask);
+        sp.microWrinkleRoughness = lerp(0.76f, 0.62f, faceMask);
+        sp.oilWeight = lerp(0.25f, 0.48f, faceMask);
+        sp.f0 = lerp(0.025f, 0.032f, faceMask);
+        sp.sssDistanceRGB = lerp(float3(0.45f, 0.22f, 0.16f), float3(0.82f, 0.20f, 0.12f), faceMask);
+        sp.sssStrength = lerp(0.45f, 0.88f, faceMask);
         sp.thickness = clamp(inp.color_extra.w, 0.08f, 0.95f);
         sp.translucencyTint = float3(0.98f, 0.18f, 0.08f);
         sp.normalDistortion = 0.35f;

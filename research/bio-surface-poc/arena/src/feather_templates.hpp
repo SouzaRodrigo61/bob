@@ -57,12 +57,12 @@ inline std::array<aethera::FeatherTemplate, 8> makeCanonicalTemplates() {
         {0.0102f, 0.82f, 0.74f, 1.50f, 0.54f, 0.26f, 32.0f, 0.14f, 0.55f, 0.98f, 0.10f, 0.80f},
         {0.20f, 0.0020f, 0.18f, 0.60f}
     };
-    // 5: saddle (smooth gravity-draping lower-back plumes hugging flanks)
+    // 5: saddle (gravity-draping lower-back plumes curving smoothly down along flanks, zero straw-skirt flare!)
     t[5] = FeatherTemplate{
         5u, 1u, 2.30f, 0.16f,
-        {0.112f, 0.08f, 0.00052f, 0.00005f, 0.28f, 0.04f, 0.48f, 0.04f},
-        {0.0108f, 0.80f, 0.74f, 1.50f, 0.56f, 0.24f, 30.0f, 0.18f, 0.60f, 0.98f, 0.12f, 0.76f},
-        {0.0108f, 0.80f, 0.74f, 1.50f, 0.56f, 0.24f, 30.0f, 0.18f, 0.60f, 0.98f, 0.12f, 0.76f},
+        {0.095f, 0.08f, 0.00050f, 0.00005f, 0.62f, 0.03f, 0.48f, 0.04f},
+        {0.0108f, 0.80f, 0.72f, 1.50f, 0.56f, 0.24f, 30.0f, 0.18f, 0.60f, 0.98f, 0.10f, 0.78f},
+        {0.0108f, 0.80f, 0.72f, 1.50f, 0.56f, 0.24f, 30.0f, 0.18f, 0.60f, 0.98f, 0.10f, 0.78f},
         {0.22f, 0.0022f, 0.20f, 0.65f}
     };
     // 6: semiplumes (fluffy transitional)
