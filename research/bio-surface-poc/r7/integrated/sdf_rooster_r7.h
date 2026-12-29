@@ -94,12 +94,11 @@ inline SdfEvalR7 evalRoosterSDF(Vec3 p) {
     dWing = smin(dWing, sdConeCap(ps, {0.076f, 0.062f, 0.252f}, {0.048f, 0.132f, 0.262f}, 0.034f, 0.012f), 0.016f);
     dBody = smin(dBody, dWing, 0.016f);
 
-    // Feathered Thighs ("pantaloons") with organic stride stance (right leg slightly back, left leg forward)
-    // Shorter, natural avian proportions: hock sits at Z = 0.122 (NOT overly tall stilts!)
-    Vec3 hockR = {-0.045f,  0.038f, 0.122f};
-    Vec3 hockL = { 0.045f,  0.018f, 0.122f};
-    float dThighR = sdConeCap(p, {-0.042f, 0.006f, 0.228f}, hockR, 0.048f, 0.0165f);
-    float dThighL = sdConeCap(p, { 0.042f, -0.002f, 0.228f}, hockL, 0.048f, 0.0165f);
+    // Feathered Thighs ("pantaloons") with organic stride stance (natural avian stance width & hock bend!)
+    Vec3 hockR = {-0.049f,  0.046f, 0.122f};
+    Vec3 hockL = { 0.049f,  0.024f, 0.122f};
+    float dThighR = sdConeCap(p, {-0.044f, 0.008f, 0.228f}, hockR, 0.049f, 0.0170f);
+    float dThighL = sdConeCap(p, { 0.044f, 0.000f, 0.228f}, hockL, 0.049f, 0.0170f);
     dBody = smin(dBody, dThighR, 0.020f);
     dBody = smin(dBody, dThighL, 0.020f);
 
@@ -130,22 +129,22 @@ inline SdfEvalR7 evalRoosterSDF(Vec3 p) {
     dComb = smin(dComb, sdEllipsoid(p, {0.0f, -0.068f, 0.482f}, {0.0055f, 0.014f, 0.012f}), 0.006f);
 
     // ------------------------------------------------------------------------
-    // 4. TWO SEPARATED PENDULOUS WATTLES (with real central cleft) + SUBTLE SCULPTED EARLOBE
+    // 4. TWO CLEARLY SEPARATED PENDULOUS WATTLES (visible front & side!) + SUBTLE SCULPTED EARLOBE
     // ------------------------------------------------------------------------
-    float dWattle = sdEllipsoid(ps, {0.0155f, -0.128f, 0.413f}, {0.0056f, 0.0172f, 0.0255f});
-    dWattle = smin(dWattle, sdConeCap(ps, {0.0115f, -0.126f, 0.436f}, {0.0165f, -0.130f, 0.398f}, 0.0052f, 0.0085f), 0.005f);
-    // Central vertical cleft separating left & right wattles cleanly!
-    float dWattleCleft = sdConeCap(p, {0.0f, -0.128f, 0.436f}, {0.0f, -0.132f, 0.392f}, 0.0062f, 0.0088f);
-    dWattle = smax(dWattle, -dWattleCleft, 0.0028f);
+    float dWattle = sdEllipsoid(ps, {0.0182f, -0.128f, 0.412f}, {0.0058f, 0.0176f, 0.0265f});
+    dWattle = smin(dWattle, sdConeCap(ps, {0.0132f, -0.126f, 0.436f}, {0.0192f, -0.130f, 0.396f}, 0.0052f, 0.0086f), 0.0045f);
+    // Deep central vertical cleft cleanly separating left & right wattles from front & 3/4 views!
+    float dWattleCleft = sdConeCap(p, {0.0f, -0.128f, 0.436f}, {0.0f, -0.134f, 0.386f}, 0.0086f, 0.0112f);
+    dWattle = smax(dWattle, -dWattleCleft, 0.0022f);
     // Subtle organic earlobe fold (NOT a protruding painted pink disc!)
     float dEarlobe = sdEllipsoid(ps, {0.0202f, -0.106f, 0.438f}, {0.0038f, 0.0068f, 0.0088f});
 
     // ------------------------------------------------------------------------
     // 5. SLEEK CURVED KERATIN BEAK (hooked upper mandible over lower + crisp tomia + oval naris)
     // ------------------------------------------------------------------------
-    float dBeakU = sdConeCap(p, {0.0f, -0.133f, 0.450f}, {0.0f, -0.157f, 0.446f}, 0.0094f, 0.0046f);
-    dBeakU = smin(dBeakU, sdConeCap(p, {0.0f, -0.155f, 0.446f}, {0.0f, -0.173f, 0.434f}, 0.0046f, 0.0022f), 0.0042f);
-    float dBeakL = sdConeCap(p, {0.0f, -0.134f, 0.440f}, {0.0f, -0.162f, 0.436f}, 0.0072f, 0.0024f);
+    float dBeakU = sdConeCap(p, {0.0f, -0.133f, 0.451f}, {0.0f, -0.158f, 0.446f}, 0.0094f, 0.0046f);
+    dBeakU = smin(dBeakU, sdConeCap(p, {0.0f, -0.156f, 0.446f}, {0.0f, -0.174f, 0.432f}, 0.0046f, 0.0021f), 0.0042f);
+    float dBeakL = sdConeCap(p, {0.0f, -0.134f, 0.440f}, {0.0f, -0.161f, 0.436f}, 0.0070f, 0.0023f);
     float dBeak  = smin(dBeakU, dBeakL, 0.0022f);
     // Crisp tomia (mouth-line) crease & cleanly carved oval naris
     float dTomia = sdConeCap(ps, {0.0055f, -0.138f, 0.442f}, {0.0032f, -0.166f, 0.436f}, 0.0014f, 0.0010f);
@@ -153,21 +152,21 @@ inline SdfEvalR7 evalRoosterSDF(Vec3 p) {
     dBeak = smax(dBeak, -std::min(dNaris, dTomia), 0.0010f);
 
     // ------------------------------------------------------------------------
-    // 6. SHORTER NATURALLY-ANGLED LEGS (Hock -> Forward-Sloping Tarsus) + DUAL SPURS + 4 TOES
+    // 6. SHORTER NATURALLY-ANGLED LEGS (Clear Hock Bend -> Forward-Sloping Tarsus) + ROBUST DUAL SPURS
     // ------------------------------------------------------------------------
-    Vec3 ankleR = {-0.044f,  0.006f, 0.018f}; // Forward slope from hockR (y=0.038 -> 0.006)!
-    Vec3 ankleL = { 0.044f, -0.018f, 0.018f}; // Forward slope from hockL (y=0.018 -> -0.018)!
-    float dLegR = sdConeCap(p, hockR, ankleR, 0.0128f, 0.0112f);
-    float dLegL = sdConeCap(p, hockL, ankleL, 0.0128f, 0.0112f);
+    Vec3 ankleR = {-0.047f,  0.004f, 0.018f}; // Distinct natural hock bend (y=0.046 -> 0.004)!
+    Vec3 ankleL = { 0.047f, -0.022f, 0.018f}; // Distinct natural hock bend (y=0.024 -> -0.022)!
+    float dLegR = sdConeCap(p, hockR, ankleR, 0.0130f, 0.0114f);
+    float dLegL = sdConeCap(p, hockL, ankleL, 0.0130f, 0.0114f);
     float dLegs = std::min(dLegR, dLegL);
 
-    // Robust conical posteromedial spurs smoothly fused onto BOTH legs
+    // Robust conical posteromedial spurs smoothly fused onto BOTH legs (clearly visible in rear & macro!)
     Vec3 spR0 = lerp3(hockR, ankleR, 0.56f) + Vec3{ 0.004f, 0.007f, 0.0f};
-    Vec3 spR1 = spR0 + Vec3{ 0.015f, 0.023f, 0.007f};
+    Vec3 spR1 = spR0 + Vec3{ 0.018f, 0.026f, 0.009f};
     Vec3 spL0 = lerp3(hockL, ankleL, 0.56f) + Vec3{-0.004f, 0.007f, 0.0f};
-    Vec3 spL1 = spL0 + Vec3{-0.015f, 0.023f, 0.007f};
-    float dSpurs = std::min(sdConeCap(p, spR0, spR1, 0.0056f, 0.0013f),
-                            sdConeCap(p, spL0, spL1, 0.0056f, 0.0013f));
+    Vec3 spL1 = spL0 + Vec3{-0.018f, 0.026f, 0.009f};
+    float dSpurs = std::min(sdConeCap(p, spR0, spR1, 0.0062f, 0.0014f),
+                            sdConeCap(p, spL0, spL1, 0.0062f, 0.0014f));
 
     // 4 Articulated Toes per foot touching Z=0 + curved claws
     float dToes = 1e6f, dClaws = 1e6f;

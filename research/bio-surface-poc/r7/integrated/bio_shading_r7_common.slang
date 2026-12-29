@@ -249,13 +249,14 @@ float3 evalFibrousIris(float2 irisUV, float3 n, float3 lDir) {
     float f1 = 0.5f + 0.5f * sin(ang * 18.0f + sin(ang * 7.0f + r * 9.0f) * 1.4f);
     float f2 = 0.5f + 0.5f * sin(ang * 42.0f - r * 14.0f + sin(ang * 13.0f) * 1.2f);
     float crypt = smoothstep(0.35f, 0.82f, 0.5f + 0.5f * sin(ang * 11.0f + r * 22.0f) * cos(ang * 17.0f - r * 16.0f));
-    float collarette = exp(-pow((r - 0.56f) / 0.08f, 2.0f));
+    float collarette = exp(-pow((r - 0.55f) / 0.075f, 2.0f));
     float tRad = saturate((r - 0.40f) / 0.54f);
-    float3 stroma = lerp(float3(0.98f, 0.44f, 0.03f), float3(0.84f, 0.18f, 0.015f), smoothstep(0.0f, 0.55f, tRad));
-    stroma = lerp(stroma, float3(0.45f, 0.065f, 0.010f), smoothstep(0.48f, 0.92f, tRad));
-    stroma *= (0.72f + 0.36f * f1 + 0.20f * f2 - 0.22f * crypt);
-    stroma += float3(0.24f, 0.12f, 0.015f) * collarette * (0.5f + 0.5f * f2);
-    stroma = lerp(stroma, float3(0.045f, 0.015f, 0.008f), limbusMask * 0.88f);
+    // Rich amber-orange inner iris -> deep reddish-amber radial fibers -> dark limbal ring!
+    float3 stroma = lerp(float3(0.98f, 0.42f, 0.025f), float3(0.76f, 0.12f, 0.012f), smoothstep(0.0f, 0.52f, tRad));
+    stroma = lerp(stroma, float3(0.36f, 0.038f, 0.008f), smoothstep(0.46f, 0.90f, tRad));
+    stroma *= (0.68f + 0.42f * f1 + 0.24f * f2 - 0.24f * crypt);
+    stroma += float3(0.28f, 0.11f, 0.012f) * collarette * (0.5f + 0.5f * f2);
+    stroma = lerp(stroma, float3(0.032f, 0.010f, 0.006f), limbusMask * 0.92f);
     float caustic = saturate(dot(-normalize(float3(irisUV.x, irisUV.y, 0.0f) + float3(1e-4f)), lDir) * 0.5f + 0.5f);
     float ndlWrap = saturate(dot(n, lDir) * 0.65f + 0.35f);
     return lerp(float3(0.004f, 0.004f, 0.005f), stroma * (0.48f + 1.18f * ndlWrap + 0.42f * caustic * pupilMask), pupilMask);

@@ -170,6 +170,25 @@ int main(int argc, char** argv) {
             std::printf("  Rendered r7_g5_macro_head_plumage.png (%.2f ms)\n", ms);
         }
 
+        // 5b. 360-Degree Audit Views (Front 3/4, Rear 3/4, Top-Down, Macro Feet/Legs) in Clear Sunlight
+        {
+            EnvLightSpec sunSpec = makeEnvSpec(1);
+            struct AuditView { const char* file; Vec3 eye, tgt; float fov; Vec3 shC; float shR; };
+            const AuditView views[4] = {
+                {"r7_g5_view_front.png",      {-0.12f, -0.96f, 0.32f}, {0.00f, -0.02f, 0.25f}, 34.0f, {0.0f, 0.0f, 0.28f}, 0.56f},
+                {"r7_g5_view_rear.png",       {-0.36f,  0.88f, 0.35f}, {0.00f,  0.04f, 0.26f}, 35.0f, {0.0f, 0.0f, 0.28f}, 0.56f},
+                {"r7_g5_view_top.png",        {-0.22f, -0.14f, 1.04f}, {0.00f,  0.02f, 0.28f}, 36.0f, {0.0f, 0.0f, 0.28f}, 0.56f},
+                {"r7_g5_macro_feet_legs.png", {-0.38f, -0.24f, 0.115f}, {0.00f,  0.01f, 0.090f}, 32.0f, {0.0f, 0.0f, 0.12f}, 0.34f}
+            };
+            for (const auto& vw : views) {
+                IntegratedUniformsR7 u = buildUniforms(1920, 1080, vw.eye, vw.tgt, vw.fov, sunSpec, 0, 0.0f, vw.shC, vw.shR);
+                std::vector<uint8_t> px;
+                double ms = renderFrameGPU(ctx, rt1080, u, &px);
+                savePNG(outDir + "/" + vw.file, px.data(), 1920, 1080);
+                std::printf("  Rendered %s (%.2f ms)\n", vw.file, ms);
+            }
+        }
+
         // 6. 6-Panel Channel Diagnostic (1920x1080 = 3x2 grid of 640x540 panels):
         //    [BaseColor | Normals | Roughness]
         //    [Coverage  | Transm. | Occlusion]
