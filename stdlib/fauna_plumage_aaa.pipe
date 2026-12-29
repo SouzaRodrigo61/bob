@@ -379,19 +379,19 @@ def _pl_hen_tail(a, seed, sc=0.52 + 0.48 * a,
 )
 
 def _pl_rooster_tail(a, r, seed, sc=(0.52 + 0.48 * a) * (1.0 + 0.10 * r),
-  c_rect=_pl_sickle_card(0.032 * sc, 0.17 * sc, start_deg=48.0, sweep_deg=92.0)
+  c_rect=_pl_sickle_card(0.021 * sc, 0.17 * sc, start_deg=48.0, sweep_deg=92.0)
     | mat(shader="plumage", color=(0.002, 0.014, 0.011), color2=(0.008, 0.052, 0.038), scale=16.0, bump=0.32, roughness=0.72, metallic=0.0, ior=1.18, sheen=0.16),
-  c_mskl=_pl_sickle_card(0.036 * sc, 0.37 * sc, start_deg=74.0, sweep_deg=182.0)
+  c_mskl=_pl_sickle_card(0.023 * sc, 0.37 * sc, start_deg=74.0, sweep_deg=182.0)
     | mat(shader="plumage", color=(0.002, 0.018, 0.014), color2=(0.010, 0.068, 0.050), scale=18.0, bump=0.35, roughness=0.68, metallic=0.0, ior=1.18, sheen=0.18),
-  c_lskl=_pl_sickle_card(0.030 * sc, 0.25 * sc, start_deg=54.0, sweep_deg=150.0)
+  c_lskl=_pl_sickle_card(0.019 * sc, 0.25 * sc, start_deg=54.0, sweep_deg=150.0)
     | mat(shader="plumage", color=(0.002, 0.016, 0.012), color2=(0.009, 0.058, 0.042), scale=18.0, bump=0.32, roughness=0.70, metallic=0.0, ior=1.18, sheen=0.16)) = (
   join(
     [_pl_sickle_place(a, r, 1, k, 5, 0.78 + 0.22 * (k / 4.0), c_rect, -14.0 + 4.0 * k) for k in range(5)]
     + [_pl_sickle_place(a, r, -1, k, 5, 0.78 + 0.22 * (k / 4.0), c_rect, -14.0 + 4.0 * k) for k in range(5)]
-    + [_pl_sickle_place(a, r, 1, k, 4, 0.88 + 0.26 * (k / 3.0), c_mskl, 2.0 + 4.0 * k) for k in range(4)]
-    + [_pl_sickle_place(a, r, -1, k, 4, 0.88 + 0.26 * (k / 3.0), c_mskl, 2.0 + 4.0 * k) for k in range(4)]
-    + [_pl_sickle_place(a, r, 1, k, 4, 0.80 + 0.26 * (k / 3.0), c_lskl, -18.0 + 5.0 * k) | move(0.009 * sc, -0.010 * sc, -0.006 * sc) for k in range(4)]
-    + [_pl_sickle_place(a, r, -1, k, 4, 0.80 + 0.26 * (k / 3.0), c_lskl, -18.0 + 5.0 * k) | move(-0.009 * sc, -0.010 * sc, -0.006 * sc) for k in range(4)]
+    + [_pl_sickle_place(a, r, 1, k, 5, 0.86 + 0.26 * (k / 4.0), c_mskl, 2.0 + 3.5 * k) for k in range(5)]
+    + [_pl_sickle_place(a, r, -1, k, 5, 0.86 + 0.26 * (k / 4.0), c_mskl, 2.0 + 3.5 * k) for k in range(5)]
+    + [_pl_sickle_place(a, r, 1, k, 5, 0.80 + 0.24 * (k / 4.0), c_lskl, -16.0 + 4.0 * k) | move(0.006 * sc, -0.008 * sc, -0.005 * sc) for k in range(5)]
+    + [_pl_sickle_place(a, r, -1, k, 5, 0.80 + 0.24 * (k / 4.0), c_lskl, -16.0 + 4.0 * k) | move(-0.006 * sc, -0.008 * sc, -0.005 * sc) for k in range(5)]
   ) | phys_bind("feather", 0.48, 0.24, 0.04 + 0.14 * a, "tail")
 )
 
