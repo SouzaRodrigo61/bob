@@ -24,8 +24,8 @@ def _pl_eye_excl(a, r=0.0, er=_pl_eye_r(a, r), hr=_pl_hr(a, r)) = (
   ] if a < 0.25 else [
     [_pl_eye_x(a, 1, r), _pl_eye_y(a, r), _pl_eye_z(a, r), er * 1.55],
     [_pl_eye_x(a, -1, r), _pl_eye_y(a, r), _pl_eye_z(a, r), er * 1.55],
-    [hr * 0.68, _pl_hy(a, r) - hr * 0.56, _pl_hz(a, r) - hr * 0.16, hr * (0.26 if r > 0.5 else 0.36)],
-    [-hr * 0.68, _pl_hy(a, r) - hr * 0.56, _pl_hz(a, r) - hr * 0.16, hr * (0.26 if r > 0.5 else 0.36)],
+    [hr * 0.68, _pl_hy(a, r) - hr * 0.50, _pl_hz(a, r) - hr * 0.18, hr * (0.38 if r > 0.5 else 0.36)],
+    [-hr * 0.68, _pl_hy(a, r) - hr * 0.50, _pl_hz(a, r) - hr * 0.18, hr * (0.38 if r > 0.5 else 0.36)],
     [0.0, _pl_hy(a, r) - hr * (0.86 + 0.14 * a) - 0.003, _pl_hz(a, r) - hr * 0.14, 0.012 + 0.008 * a],
   ]
 )
@@ -195,7 +195,7 @@ def _pl_rooster_neck_head(a, r, seed, hb, sc=(0.52 + 0.48 * a) * (1.0 + 0.10 * r
   l_mnt=_pl_solid_lock(0.0092 * sc, 0.040 * sc, 0.0012, 0.26, 1.80) | mat_rooster_lock("crown"),
   l_sdl=_pl_solid_lock(0.0068 * sc, 0.052 * sc, 0.0011, 0.30, 1.45) | mat_rooster_lock("hackle")) = join([
   hb | coat(l_hkl, count=800, flow=(0, 0.24, -0.97), tilt=0.998, taper=0.22, jitter=0.012, layers=1, seed=seed + 104, zmin=_pl_nkz(a, 0.00, r) - 0.025, zmax=_pl_nkz(a, 0.78, r), normal_transfer=0.94, root_ao=0.80, exclude=ex),
-  _pl_neck_emit(a, r) | coat(l_mid, count=560, flow=(0, 0.26, -0.97), tilt=0.998, taper=0.16, jitter=0.012, layers=1, seed=seed + 111, zmin=_pl_nkz(a, 0.42, r), zmax=_pl_hz(a, r) + 0.004, normal_transfer=0.94, root_ao=0.80, exclude=ex),
+  _pl_neck_emit(a, r) | coat(l_mid, count=640, flow=(0, 0.28, -0.96), tilt=0.998, taper=0.16, jitter=0.012, layers=1, seed=seed + 111, zmin=_pl_nkz(a, 0.20, r), zmax=_pl_hz(a, r) + 0.004, normal_transfer=0.95, root_ao=0.80, exclude=ex),
   _pl_head_back_emit(a, r) | coat(l_crn, count=540, flow=(0, 0.34, -0.94), tilt=0.999, taper=0.12, jitter=0.008, layers=1, seed=seed + 105, zmin=_pl_hz(a, r) - 0.018, zmax=_pl_hz(a, r) + 0.026, normal_transfer=0.94, root_ao=0.76, exclude=ex),
   _pl_saddle_emit(a, r) | coat(l_mnt, count=520, flow=(0, 0.86, -0.51), tilt=0.998, taper=0.14, jitter=0.015, layers=1, seed=seed + 110, zmin=z0 + 0.024 + 0.058 * a, zmax=z0 + 0.14 + 0.22 * a + 0.05 * r, normal_transfer=0.95, root_ao=0.80),
   join([_pl_saddle_drape_side(a, 1, r), _pl_saddle_drape_side(a, -1, r)]) | coat(l_sdl, count=440, flow=(0, 0.34, -0.94), tilt=0.998, taper=0.14, jitter=0.015, layers=1, seed=seed + 108, zmin=z0 + 0.022 + 0.054 * a, zmax=z0 + 0.14 + 0.22 * a + 0.05 * r, normal_transfer=0.94, root_ao=0.80),

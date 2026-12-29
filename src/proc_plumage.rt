@@ -210,7 +210,7 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
         FeatherCell {
             height: clamp(rl(0.32) + rl(0.44) * fine_n + rl(0.24) * bs, rl(0.0), rl(1.0)),
             barbs: bs, rachis: rl(0.0), edge_rim: sstep(rl(0.55), rl(0.95), fine_n),
-            cell_id: pl_fbm3(local.mul(rl(14.0)).add(vf(1.3, 4.7, 2.9)), 2), dh_x: cb * rl(0.22), dh_y: -cb * rl(0.10),
+            cell_id: fine_n, dh_x: cb * rl(0.22), dh_y: -cb * rl(0.10),
         }
     } else if is_card && uv[0].z > rl(0.0) {
         eval_feather_grid((uv[0].x - rl(0.5)) * rl(2.2), uv[0].y * rl(1.4), rl(46.0), warp_n * rl(0.4))

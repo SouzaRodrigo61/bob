@@ -166,7 +166,7 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         fc.height = saturate(0.32f + 0.44f * fine_n + 0.24f * fc.barbs);
         fc.rachis = 0.0f;
         fc.edge_rim = smoothstep(0.55f, 0.95f, fine_n);
-        fc.cell_id = pl_fbm3(local * 14.0f + float3(1.3f, 4.7f, 2.9f), 2u);
+        fc.cell_id = fine_n;
         fc.dh = float2(cb * 0.22f, -cb * 0.10f);
     } else if (is_card && sheet.at.z > 0.0f) {
         float2 cuv = float2((sheet.at.x - 0.5f) * 2.2f, sheet.at.y * 1.4f);
