@@ -93,10 +93,10 @@ inline void appendFaceWattlesEarlobeAAA(MeshR7& mesh) {
                 float phi = lerpf(-0.62f * kPi, 0.62f * kPi, u); // anterior hemisphere (-Y)
                 float sx = std::sin(phi), cy = -std::cos(phi), sz = std::cos(theta), st = std::sin(theta);
                 Vec3 p = {sx * st * 0.0215f, -0.118f + cy * st * 0.029f, 0.474f + sz * 0.0235f};
-                // Subtle orbital socket recession around eye center (x=+-0.0175, y=-0.121, z=0.478)
-                float dEye = std::sqrt(std::pow(std::abs(p.x) - 0.0175f, 2.0f) + std::pow(p.y + 0.121f, 2.0f) + std::pow(p.z - 0.478f, 2.0f));
-                float recess = 1.0f - smoothstep(0.004f, 0.011f, dEye);
-                p.x -= ((p.x >= 0.0f) ? 1.0f : -1.0f) * 0.0022f * recess;
+                // Deeper orbital socket recession around eye center so facial skin NEVER clips the iris/pupil!
+                float dEye = std::sqrt(std::pow(std::abs(p.x) - 0.0185f, 2.0f) + std::pow(p.y + 0.121f, 2.0f) + std::pow(p.z - 0.4785f, 2.0f));
+                float recess = 1.0f - smoothstep(0.0045f, 0.0125f, dEye);
+                p.x -= ((p.x >= 0.0f) ? 1.0f : -1.0f) * 0.0036f * recess;
 
                 VertexR7 vx{};
                 vx.pos_u       = {p.x, p.y, p.z, u * 3.0f};
@@ -125,11 +125,11 @@ inline void appendFaceWattlesEarlobeAAA(MeshR7& mesh) {
         for (int iv = 0; iv <= nV; ++iv) {
             float v = float(iv) / float(nV); // 0=top root, 1=bottom rounded tip
             float sinV = std::sin(v * kPi);
-            float radY = 0.0185f * std::pow(sinV, 0.58f) * lerpf(0.65f, 1.18f, v);
-            float radX = 0.0062f * std::pow(sinV, 0.65f) * (1.0f - 0.35f * v);
-            float cy = -0.120f + 0.004f * std::sin(v * kPi);
-            float cz = lerpf(0.464f, 0.405f, v);
-            float cx = sx * lerpf(0.0115f, 0.0155f, std::pow(v, 0.7f));
+            float radY = 0.0210f * std::pow(sinV, 0.56f) * lerpf(0.68f, 1.18f, v);
+            float radX = 0.0074f * std::pow(sinV, 0.62f) * (1.0f - 0.30f * v);
+            float cy = -0.134f + 0.006f * std::sin(v * kPi); // Forward under lower beak, clearly visible!
+            float cz = lerpf(0.462f, 0.400f, v);
+            float cx = sx * lerpf(0.0115f, 0.0185f, std::pow(v, 0.65f));
             for (int iu = 0; iu <= nU; ++iu) {
                 float u = float(iu) / float(nU);
                 float a = u * kTwoPi;
@@ -191,7 +191,7 @@ inline void appendFaceWattlesEarlobeAAA(MeshR7& mesh) {
 inline void appendCornealEyeAAA(MeshR7& opaqueMesh, MeshR7& corneaMesh) {
     for (int side : {-1, 1}) {
         float sx = float(side);
-        Vec3 c = {sx * 0.0176f, -0.121f, 0.4785f};
+        Vec3 c = {sx * 0.0198f, -0.121f, 0.4785f}; // +2.2mm lateral clearance -> 100% unclipped pupil & iris!
         Vec3 fwd = normalize({sx * 0.94f, -0.32f, 0.08f});
         Vec3 up  = {0.0f, 0.0f, 1.0f};
         Vec3 rt  = normalize(aethera::r7::detail::cross(up, fwd), {0, 1, 0});
@@ -231,11 +231,11 @@ inline void appendCornealEyeAAA(MeshR7& opaqueMesh, MeshR7& corneaMesh) {
         {
             uint32_t baseV = uint32_t(opaqueMesh.vertices.size()), baseIdx = uint32_t(opaqueMesh.indices.size());
             const int nA = 24, nT = 8;
-            const float ringR = 0.0066f, tubeR = 0.0019f;
+            const float ringR = 0.0073f, tubeR = 0.00145f; // Open sculpted eyelids framing 100% of iris/pupil!
             for (int ia = 0; ia <= nA; ++ia) {
                 float a = (float(ia) / float(nA)) * kTwoPi;
                 Vec3 radDir = rt * std::cos(a) + up * std::sin(a);
-                Vec3 ringP = c + radDir * ringR + fwd * 0.0012f;
+                Vec3 ringP = c + radDir * ringR + fwd * 0.0004f;
                 for (int it = 0; it <= nT; ++it) {
                     float b = (float(it) / float(nT)) * kTwoPi;
                     Vec3 n = normalize(radDir * std::cos(b) + fwd * std::sin(b));

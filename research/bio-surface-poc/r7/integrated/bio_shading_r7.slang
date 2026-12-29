@@ -365,9 +365,11 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     float4 nrmH     = gFeatherNormH.Sample(gAnisoSampler, atlasUV);
     float4 rma      = gFeatherRMA.Sample(gAnisoSampler, atlasUV);
     float4 bMeta    = gFeatherBarbMeta.Sample(gAnisoSampler, atlasUV);
-    // Crisp Alpha-to-Coverage cutoff + remapped coverage (eliminates 100% of light-gray edge halos!)
-    if (albAlpha.a < 0.28f) discard;
-    float covA = saturate((albAlpha.a - 0.28f) / 0.52f);
+    // Deep root alpha-fade on Multi-Feather Strips (v=0..0.32 -> 100% invisible root, ZERO checkerboard!)
+    float rootFade = (tid < 6) ? smoothstep(0.02f, 0.32f, vCoord) : 1.0f;
+    float effA = albAlpha.a * rootFade;
+    if (effA < 0.26f) discard;
+    float covA = saturate((effA - 0.26f) / 0.54f);
 
     float3 nBody = safeNormalize(inp.bodyNrm_ao.xyz, float3(0, 0, 1));
     float3 nGeo  = safeNormalize(inp.worldNormal, nBody);
@@ -390,7 +392,8 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     float iridMask   = (inp.meta.x >= 0.0f) ? (inp.meta.x * smoothstep(0.18f, 0.45f, vCoord) * (1.0f - rachisMask)) : bMeta.g;
     float filmNm     = inp.meta.y + (bMeta.b - 0.5f) * 60.0f;
 
-    float softAO = inp.bodyNrm_ao.w * lerp(0.76f, 1.00f, barbAO);
+    float rootAO = (tid < 6) ? lerp(0.62f, 1.0f, smoothstep(0.05f, 0.40f, vCoord)) : 1.0f;
+    float softAO = inp.bodyNrm_ao.w * rootAO * lerp(0.76f, 1.00f, barbAO);
 
     int diagMode = int(gU.fillColor_diag.w + 0.5f);
     if (diagMode > 0) return evalDiagnosticOutput(diagMode, albedo, nMacro, rough, albAlpha.a, localTrans, softAO);

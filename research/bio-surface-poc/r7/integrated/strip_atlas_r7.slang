@@ -97,15 +97,15 @@ StripSample evalSingleFeather(int tid, float lu, float lv, float fSeed) {
     float shaftW = lerp(0.055f, 0.008f, lv);
     float rachis = smoothstep(shaftW * 1.4f, shaftW * 0.3f, absU) * (1.0f - smoothstep(0.86f, 0.98f, lv));
 
-    // Smooth root fade (v = 0..0.24) on multi-feather strips so roots emerge invisibly from Layer 1 body!
-    float rootFade = isHero ? smoothstep(0.02f, 0.10f, lv) : smoothstep(0.02f, 0.24f, lv);
+    // Smooth deep root fade (v = 0..0.34) on multi-feather strips so top edge is 100% INVISIBLE!
+    float rootFade = isHero ? smoothstep(0.02f, 0.10f, lv) : smoothstep(0.02f, 0.34f, lv);
     float barbGap  = lerp(1.0f, smoothstep(0.12f, 0.52f, barbCyl), smoothstep(0.24f, 0.0f, edgeDist) * (isLance ? 0.85f : 0.55f));
     o.alpha = saturate(featherMask * rootFade * barbGap);
     if (o.alpha < 0.01f) return o;
 
-    // Micro-height, barb AO, roughness, transmission & biological pigmentation
+    // Micro-height, deep root AO (never bright horizontal root bar!), roughness, transmission & pigment
     o.height = lerp(0.20f + 0.55f * barbCyl * featherMask, 0.88f, rachis);
-    o.ao     = lerp(0.68f, 1.0f, pow(barbCyl, 0.65f)) * lerp(0.74f, 1.0f, smoothstep(0.0f, 0.34f, lv));
+    o.ao     = lerp(0.68f, 1.0f, pow(barbCyl, 0.65f)) * lerp(0.55f, 1.0f, smoothstep(0.04f, 0.44f, lv));
     o.rachis = rachis;
     o.barbAng01 = saturate(atan2(1.0f, barbSlope) / PI);
     o.filmVar = saturate(0.5f + (bRand - 0.5f) * 0.45f + (lv - 0.5f) * 0.30f);
@@ -114,17 +114,17 @@ StripSample evalSingleFeather(int tid, float lu, float lv, float fSeed) {
     float bMod = 0.84f + 0.32f * bRand;
     float3 col = float3(0.02f);
     if (tid == 0) {
-        // Neck Hackle: deep mahogany shaft-core -> burnt copper -> luminous golden-amber pointed tip!
-        float3 baseC = float3(0.18f, 0.042f, 0.008f);
-        float3 midC  = float3(0.56f, 0.145f, 0.016f);
-        float3 tipC  = float3(0.88f, 0.460f, 0.052f);
-        col = lerp(baseC, midC, smoothstep(0.12f, 0.48f, lv));
-        col = lerp(col, tipC, smoothstep(0.46f, 0.90f, lv));
-        float darkCore = smoothstep(0.45f, 0.06f, absU) * smoothstep(0.18f, 0.45f, lv) * smoothstep(0.82f, 0.55f, lv);
-        col = lerp(col, float3(0.09f, 0.022f, 0.005f), darkCore * 0.52f);
-        col = lerp(col, float3(0.62f, 0.34f, 0.06f), rachis * 0.65f);
-        o.rough = lerp(0.44f, 0.34f, lv);
-        o.trans = saturate(smoothstep(0.35f, 0.95f, lv) * (1.0f - rachis) * 0.85f);
+        // Neck Hackle: continuous rich golden-copper strands from buried root to pointed tip (ZERO bright transverse band!)
+        float3 baseC = float3(0.22f, 0.052f, 0.008f);
+        float3 midC  = float3(0.52f, 0.155f, 0.016f);
+        float3 tipC  = float3(0.76f, 0.360f, 0.038f);
+        col = lerp(baseC, midC, smoothstep(0.08f, 0.45f, lv));
+        col = lerp(col, tipC, smoothstep(0.45f, 0.90f, lv));
+        float darkCore = smoothstep(0.42f, 0.06f, absU) * smoothstep(0.16f, 0.45f, lv) * smoothstep(0.84f, 0.55f, lv);
+        col = lerp(col, float3(0.10f, 0.024f, 0.005f), darkCore * 0.45f);
+        col = lerp(col, float3(0.56f, 0.28f, 0.045f), rachis * 0.55f);
+        o.rough = lerp(0.46f, 0.36f, lv);
+        o.trans = saturate(smoothstep(0.42f, 0.95f, lv) * (1.0f - rachis) * 0.72f);
     } else if (tid == 1) {
         // Saddle Hackle: deep burnt-copper/chestnut -> warm fiery copper tip (ref_rooster_adult.jpg)
         float3 baseC = float3(0.14f, 0.032f, 0.007f);
@@ -195,8 +195,8 @@ StripSample evalStripTile(int tid, float2 cellUV) {
         float fk = float(k);
         float seed = fk * 1.73f + float(tid) * 11.3f;
         float cx = (fk + 0.5f + (hash11(seed + 1.1f) - 0.5f) * 0.24f) * spacing;
-        float lenScale = 0.84f + 0.28f * hash11(seed + 2.3f);
-        float vStart   = (hash11(seed + 3.7f) - 0.5f) * 0.06f;
+        float lenScale = 0.80f + 0.30f * hash11(seed + 2.3f);
+        float vStart   = 0.14f * hash11(seed + 3.7f); // Irregular staggered root heights -> ZERO straight top line!
         float lu = (cellUV.x - cx) / halfW;
         float lv = (cellUV.y - vStart) / lenScale;
         if (abs(lu) > 1.02f || lv < 0.0f || lv > 1.0f) continue;

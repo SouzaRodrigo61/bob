@@ -164,27 +164,27 @@ inline void populateLayer2StripsAndLayer3Hero(IntegratedSceneR7& sc, RngR7& rng)
         }
     }
 
-    // 2B. Neck Hackle Cape & Collar Multi-Feather Strips (8 rings x 14 = ~108 strips, ZERO orange knives!)
-    for (int r = 0; r < 8; ++r) {
-        float t = float(r) / 7.0f;
+    // 2B. Neck Hackle Cape & Collar Multi-Feather Strips (golden-angle jittered, ZERO horizontal rows, wattles clear!)
+    const float golden = 2.39996323f;
+    const int nNeckStrips = 112;
+    for (int i = 0; i < nNeckStrips; ++i) {
+        float t = (float(i) + rng.range(0.1f, 0.9f)) / float(nNeckStrips);
         float vr = lerpf(0.18f, 0.43f, t);
-        int count = int(lerpf(12.0f, 16.0f, t));
-        for (int j = 0; j < count; ++j) {
-            float ang = ((float(j) + ((r & 1) ? 0.5f : 0.0f) + rng.range(-0.15f, 0.15f)) / float(count)) * kTwoPi;
-            SurfaceSample s = envBody.eval(vr, ang);
-            if (isBareFaceZone(s.pos)) continue;
-            float sa = std::sin(ang);
-            if (sa < -0.15f && vr > 0.38f) continue; // stops cleanly at upper breast collar!
-            Vec3 rawFlow = (sa > 0.15f) ? Vec3{0.0f, 0.38f, -0.92f} : Vec3{0.0f, 0.20f, -0.98f};
-            Vec3 flow = projectFlow(rawFlow, s.normal, s.tang);
-            float lenS = lerpf(0.76f, 1.18f, t) * lerpf(0.86f, 1.16f, sa * 0.5f + 0.5f) * rng.range(0.92f, 1.08f);
-            float widS = lerpf(0.78f, 1.24f, t);
-            // Ride gently outside Layer 1 neck so silky hackle strips cascade cleanly over the upper breast!
-            emitStrip(sc, 0, s.pos, flow, s.normal, s.normal,
-                      lerpf(0.10f, 0.14f, t), rng.range(-0.05f, 0.05f),
-                      lenS, widS, lerpf(0.0022f, 0.0002f, t),
-                      {1.02f, 0.96f, 0.88f}, lerpf(0.94f, 1.0f, 1.0f - t * 0.15f), -1.0f, 0.0f, -0.10f);
-        }
+        float ang = std::fmod(float(i) * golden + rng.range(-0.18f, 0.18f), kTwoPi);
+        SurfaceSample s = envBody.eval(vr, ang);
+        // Keep bare face & pendulous crimson wattles 100% clear of throat strips!
+        if (isBareFaceZone(s.pos)) continue;
+        if (s.pos.y < -0.092f && s.pos.z > 0.395f && std::abs(s.pos.x) < 0.032f) continue;
+        float sa = std::sin(ang);
+        if (sa < -0.15f && vr > 0.38f) continue;
+        Vec3 rawFlow = (sa > 0.15f) ? Vec3{0.0f, 0.38f, -0.92f} : Vec3{0.0f, 0.20f, -0.98f};
+        Vec3 flow = projectFlow(rawFlow, s.normal, s.tang);
+        float lenS = lerpf(0.76f, 1.18f, t) * lerpf(0.86f, 1.16f, sa * 0.5f + 0.5f) * rng.range(0.90f, 1.10f);
+        float widS = lerpf(0.76f, 1.20f, t);
+        emitStrip(sc, 0, s.pos, flow, s.normal, s.normal,
+                  lerpf(0.09f, 0.13f, t), rng.range(-0.05f, 0.05f),
+                  lenS, widS, lerpf(0.0018f, -0.0004f, t),
+                  {1.00f, 0.94f, 0.86f}, lerpf(0.94f, 1.0f, 1.0f - t * 0.15f), -1.0f, 0.0f, -0.09f);
     }
 
     // 2C. Burnt-Copper Saddle Cape Multi-Feather Strips (6 rings x 10 = 60 strips, hugged down with gravity!)
@@ -210,17 +210,21 @@ inline void populateLayer2StripsAndLayer3Hero(IntegratedSceneR7& sc, RngR7& rng)
         float sx = float(side);
         const SplineSurface& wEnv = (side < 0) ? envWingL : envWingR;
         for (int r = 0; r < 6; ++r) {
-            float v = lerpf(0.10f, 0.78f, float(r) / 5.0f);
+            float rf = float(r) / 5.0f;
+            float v = lerpf(0.14f, 0.78f, rf);
             for (int j = 0; j < 5; ++j) {
                 float aFrac = (float(j) + ((r & 1) ? 0.45f : 0.0f)) / 5.0f;
                 float ang = (side > 0) ? lerpf(-0.28f * kPi, 0.38f * kPi, aFrac) : lerpf(0.62f * kPi, 1.28f * kPi, aFrac);
                 SurfaceSample s = wEnv.eval(v, ang);
                 Vec3 flow = projectFlow({-sx * 0.24f, 0.93f, -0.25f}, s.normal, s.tang);
                 bool isBar = (r >= 2 && r <= 4 && aFrac < 0.42f);
+                // Hug front shoulder tightly in deep mahogany (ZERO orange shoulder step!)
                 emitStrip(sc, isBar ? 3 : 2, s.pos, flow, s.normal, s.normal,
-                          0.09f, rng.range(-0.04f, 0.04f),
-                          lerpf(0.64f, 0.88f, v), lerpf(0.76f, 0.94f, v),
-                          -0.0022f, {1.0f, 0.96f, 0.92f}, 0.95f, isBar ? 0.72f : 0.08f, isBar ? 468.0f : 520.0f, -0.02f, side < 0);
+                          lerpf(0.055f, 0.085f, rf), rng.range(-0.04f, 0.04f),
+                          lerpf(0.62f, 0.86f, v), lerpf(0.74f, 0.92f, v),
+                          lerpf(-0.0046f, -0.0020f, rf),
+                          isBar ? Vec3{0.95f, 0.96f, 1.00f} : Vec3{0.82f, 0.72f, 0.68f},
+                          0.95f, isBar ? 0.72f : 0.08f, isBar ? 468.0f : 520.0f, +0.02f, side < 0);
             }
         }
     }
