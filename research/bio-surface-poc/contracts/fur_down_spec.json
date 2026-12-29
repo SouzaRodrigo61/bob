@@ -1,0 +1,260 @@
+{
+  "schema_version": "0.1.0",
+  "module": "aethera_bio_surface_worker_c_fur_down",
+  "gate": "G0_G4_DESIGN",
+  "license": "MIT",
+  "external_runtime_dependencies": [],
+  "forbidden_assets": ["SMPL", "SMPL-X", "GPL", "LGPL", "AGPL", "non-commercial"],
+  "baseline_reference_in_repo": {
+    "path": "tools/gpu/fur.h",
+    "status": "existing_raytraced_ribbon_prototype",
+    "existing_capabilities": [
+      "ray_facing_ribbon_segments_in_separate_bvh",
+      "octahedral_12bit_tangent_packing",
+      "10bit_per_channel_color_packing",
+      "logistic_bell_R_TT_TRT_plus_diffuse_lobe"
+    ],
+    "gaps_for_aethera": [
+      "per_population_azimuthal_roughness_beta_n",
+      "albedo_to_sigma_a_polynomial_mapping",
+      "dual_population_underfur_and_guard_hair",
+      "medulla_scattering_control_for_down_fibers",
+      "realtime_lod_pipeline_and_subpixel_temporal_filtering"
+    ]
+  },
+  "fiber_shading_model": {
+    "offline_reference": "Chiang et al. 2016 (Disney Practical and Controllable Hair and Fur Model)",
+    "realtime_approximation": "Analytic R (logistic) + TT (backlight rim) + reduced TRT + cylindrical diffuse weighted by medulla_ratio + root-to-tip AO",
+    "parameterization": {
+      "alpha_albedo": "linear perceived multiple-scattering color mapped to physical sigma_a",
+      "beta_m": "longitudinal roughness [0.0, 1.0]",
+      "beta_n": "azimuthal roughness [0.0, 1.0] (0=directional specular, 1=isotropic diffuse)",
+      "cuticle_tilt_deg": "micro-scale tilt shifting R specular lobe along tangent",
+      "ior": 1.55,
+      "medulla_ratio": "diffuse internal scattering boost [0.0, 1.0] for animal fur/down"
+    }
+  },
+  "guide_interpolation": {
+    "controls": [
+      "clumping",
+      "clump_noise",
+      "frizz",
+      "kink_frequency",
+      "kink_amplitude",
+      "curl_turns",
+      "curl_radius_mm",
+      "root_tip_taper",
+      "flow_field_whorls"
+    ],
+    "simulation_level": "guides_only_interpolated_to_dense_strands_or_cards"
+  },
+  "lod_policy": {
+    "lod_0": { "representation": "strands_or_camera_facing_ribbons", "use_case": "closeup_hero_and_appendages" },
+    "lod_1": { "representation": "gpu_generated_ribbons_or_cards", "use_case": "mid_distance_volume" },
+    "lod_2": { "representation": "shells_and_fins_short_coat_only_or_low_cards", "use_case": "far_mid_distance" },
+    "lod_3": { "representation": "base_mesh_anisotropic_normal_and_sheen", "use_case": "horizon_background" }
+  },
+  "subpixel_filtering": {
+    "min_pixel_width_px": 1.0,
+    "energy_conserving_coverage_scale": true,
+    "stochastic_coverage_seed": "deterministic_strand_id_segment_id",
+    "specular_aa_roughness_broadening": true,
+    "temporal_stability_target": "zero_visible_tip_shimmering_on_slow_orbit_gate_g4"
+  },
+  "fixtures": {
+    "chick": {
+      "description": "Ultrasoft down plumage with smooth face, eye, and beak density ramp",
+      "design_targets_lod0_strands": 85000,
+      "zones": {
+        "body_down": {
+          "dominant_population": "down",
+          "populations": [
+            {
+              "name": "down",
+              "share": 0.90,
+              "length_mm": [8.0, 14.0],
+              "radius_um": 22.0,
+              "taper": 0.55,
+              "clumping": 0.30,
+              "frizz": 0.55,
+              "kink": 0.20,
+              "curl": 0.35,
+              "stiffness": 0.18,
+              "shading": { "beta_m": 0.48, "beta_n": 0.78, "cuticle_tilt_deg": 2.0, "medulla_ratio": 0.75, "alpha_hint": "warm_pale_yellow" }
+            },
+            {
+              "name": "halo_filaments",
+              "share": 0.10,
+              "length_mm": [13.0, 19.0],
+              "radius_um": 14.0,
+              "taper": 0.25,
+              "clumping": 0.10,
+              "frizz": 0.65,
+              "kink": 0.10,
+              "curl": 0.20,
+              "stiffness": 0.12,
+              "shading": { "beta_m": 0.38, "beta_n": 0.62, "cuticle_tilt_deg": 2.5, "medulla_ratio": 0.55, "alpha_hint": "translucent_cream" }
+            }
+          ]
+        },
+        "crown_down": {
+          "dominant_population": "down",
+          "length_mm": [6.0, 11.0],
+          "normal_elevation_bias_deg": 18.0
+        },
+        "face_eye_beak_transition": {
+          "dominant_population": "down_short",
+          "length_mm": [0.5, 4.0],
+          "density_ramp": "smoothstep_to_zero_at_eye_ring_and_beak_base",
+          "allow_cornea_or_beak_overlap": false
+        },
+        "wing_buds": {
+          "dominant_population": "down",
+          "length_mm": [10.0, 16.0],
+          "flow_bias": "caudal_directional"
+        }
+      },
+      "recommended_lod_switch": { "lod0_to_lod1": "cards_or_reduced_ribbons", "shells_fins_allowed": false }
+    },
+    "fox": {
+      "description": "Dual-population coat (dense underfur + glossy guard hairs), fluffy tail, short ears and muzzle",
+      "design_targets_lod0_strands": 240000,
+      "zones": {
+        "body_coat": {
+          "populations": [
+            {
+              "name": "underfur",
+              "share": 0.72,
+              "length_mm": [18.0, 26.0],
+              "radius_um": 18.0,
+              "taper": 0.45,
+              "clumping": 0.35,
+              "frizz": 0.60,
+              "kink": 0.55,
+              "curl": 0.40,
+              "stiffness": 0.25,
+              "shading": { "beta_m": 0.52, "beta_n": 0.68, "cuticle_tilt_deg": 2.0, "medulla_ratio": 0.65, "alpha_hint": "warm_ochre_gray" }
+            },
+            {
+              "name": "guard_hair",
+              "share": 0.28,
+              "length_mm": [32.0, 48.0],
+              "radius_um": 42.0,
+              "taper": 0.20,
+              "clumping": 0.45,
+              "frizz": 0.18,
+              "kink": 0.08,
+              "curl": 0.10,
+              "stiffness": 0.55,
+              "shading": { "beta_m": 0.28, "beta_n": 0.35, "cuticle_tilt_deg": 3.5, "medulla_ratio": 0.25, "alpha_hint": "russet_orange_tipped" }
+            }
+          ]
+        },
+        "fluffy_tail": {
+          "populations": [
+            {
+              "name": "underfur",
+              "share": 0.65,
+              "length_mm": [35.0, 55.0],
+              "radius_um": 20.0,
+              "clumping": 0.40,
+              "frizz": 0.50,
+              "kink": 0.45,
+              "stiffness": 0.22
+            },
+            {
+              "name": "guard_hair",
+              "share": 0.35,
+              "length_mm": [65.0, 110.0],
+              "radius_um": 48.0,
+              "clumping": 0.52,
+              "frizz": 0.22,
+              "stiffness": 0.38,
+              "tip_mask": "white_tail_tip"
+            }
+          ]
+        },
+        "ears_outer_inner": {
+          "outer_length_mm": [4.0, 8.0],
+          "inner_sparse_tuft_length_mm": [18.0, 30.0],
+          "outer_tip_color_hint": "dark_brown_black"
+        },
+        "muzzle_paws": {
+          "length_mm": [2.0, 6.0],
+          "density_ramp": "exclude_nose_pad_eyes_paw_pads"
+        }
+      },
+      "recommended_lod_switch": { "lod0_to_lod1": "guard_strands_plus_underfur_cards", "shells_fins_allowed": "lod2_body_only" }
+    },
+    "horse": {
+      "description": "Directional short body coat with muscular whorls plus long mane and tail strands/ribbons",
+      "design_targets_lod0_strands": 180000,
+      "zones": {
+        "body_short_coat": {
+          "dominant_population": "guard_short",
+          "populations": [
+            {
+              "name": "guard_short",
+              "share": 1.0,
+              "length_mm": [6.0, 14.0],
+              "radius_um": 35.0,
+              "taper": 0.35,
+              "clumping": 0.15,
+              "frizz": 0.08,
+              "kink": 0.02,
+              "curl": 0.0,
+              "stiffness": 0.80,
+              "flow_field": "muscular_flow_with_whorls",
+              "whorl_centers": ["forehead", "chest_point", "flank"],
+              "shading": { "beta_m": 0.26, "beta_n": 0.32, "cuticle_tilt_deg": 3.0, "medulla_ratio": 0.15, "alpha_hint": "chestnut_bay_satin" }
+            }
+          ]
+        },
+        "mane": {
+          "representation": "strands_to_ribbons",
+          "length_mm": [220.0, 450.0],
+          "radius_um": 65.0,
+          "clumping": 0.75,
+          "frizz": 0.15,
+          "curl": 0.12,
+          "stiffness": 0.30,
+          "physics": "guide_chain_gravity_inertia_neck_collision"
+        },
+        "tail": {
+          "representation": "strands_to_ribbons",
+          "length_mm": [550.0, 900.0],
+          "radius_um": 70.0,
+          "clumping": 0.68,
+          "frizz": 0.18,
+          "curl": 0.08,
+          "stiffness": 0.28,
+          "physics": "guide_chain_wind_inertia_hind_leg_collision"
+        },
+        "muzzle_lower_legs": {
+          "length_mm": [2.0, 5.0],
+          "fetlock_tuft_length_mm": [25.0, 60.0]
+        }
+      },
+      "recommended_lod_switch": { "body_lod2": "shells_and_fins_short_coat", "mane_tail_lod1_lod2": "guide_bound_cards" }
+    }
+  },
+  "aethera_bioform_compatibility": {
+    "shared_pipeline_reusable": true,
+    "subsystems": {
+      "scalp_hair": { "maps_to_fixture_zone": "horse.mane", "notes": "melanin/pheomelanin alpha->sigma_a, curl/clump groups, skull/shoulder collision" },
+      "eyebrows": { "maps_to_fixture_zone": "horse.body_short_coat", "notes": "4-12 mm medial-to-lateral whorl flow, shallow exit angle" },
+      "eyelashes": { "maps_to_fixture_zone": "chick.halo_filaments", "notes": "6-11 mm curved mini-ribbons, zero shells/fins" },
+      "body_hair": { "maps_to_fixture_zone": "horse.body_short_coat", "notes": "sparse density mask, aggressive LOD to anisotropic normal/sheen" }
+    }
+  },
+  "validation_gates": {
+    "g0_design_complete": true,
+    "g4_runtime_metrics_status": "not_yet_measured",
+    "g4_required_checks": [
+      "chiang_offline_vs_realtime_slang_parity",
+      "slow_orbit_temporal_shimmer_score",
+      "lod_transition_silhouette_pop_check",
+      "overdraw_and_frametime_budget_on_fox_tail"
+    ]
+  }
+}
