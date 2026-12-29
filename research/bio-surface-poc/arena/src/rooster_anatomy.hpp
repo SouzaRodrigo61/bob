@@ -275,7 +275,8 @@ inline BareMesh buildRoosterBareAnatomy() {
     // 3. Sculpted Organic Serrated Comb (high-res with 3D papillae)
     appendSculptedComb(mesh, combCol);
 
-    // 4. Paired Fleshy Wattles, Earlobes, Sculpted Eyelids & Wet Corneal Amber Eyes
+    // 4. Paired Fleshy Wattles, Chin/Throat Bridge (closes beak/wattle gap!), Earlobes, Eyelids & Eyes
+    appendEllipsoid(mesh, {0.0f, -0.140f, 0.477f}, {0.0155f, 0.0165f, 0.0135f}, 12, 16, 1, 1.0f, combCol * 0.94f, 0.22f);
     for (int side : {-1, 1}) {
         float sx = float(side);
         std::vector<SpineNode> wattle = {
@@ -336,15 +337,18 @@ inline BareMesh buildRoosterBareAnatomy() {
         };
         appendTubeLoft(mesh, thigh, 3, 18, 6, 0.0f, dermalCol, 0.50f, true, true);
 
-        // Organic tarsus with real 3D scute relief (scuteReliefM = 0.00075m)
+        // Organic tarsus with real 3D scute relief + flared metatarsal ankle joint smoothly blending into toes
         std::vector<SpineNode> tarsus = {
             {{sx * 0.048f, 0.019f, 0.150f}, 0.0122f, 0.0134f, 0.0f},
             {{sx * 0.048f, 0.017f, 0.125f}, 0.0098f, 0.0112f, 0.0f},
             {{footX, lerpf(0.016f, footY, 0.45f) + 0.003f, 0.082f}, 0.0090f, 0.0106f, 0.0f},
-            {{footX, lerpf(0.016f, footY, 0.80f), 0.040f}, 0.0096f, 0.0110f, 0.0f},
-            {{footX, footY, 0.015f}, 0.0124f, 0.0128f, 0.0f},
+            {{footX, lerpf(0.016f, footY, 0.80f), 0.040f}, 0.0098f, 0.0112f, 0.0f},
+            {{footX, footY, 0.018f}, 0.0128f, 0.0138f, 0.0f},
+            {{footX, footY - 0.003f, 0.010f}, 0.0152f, 0.0168f, 0.0f},
         };
         appendTubeLoft(mesh, tarsus, 7, 24, 3, 3.0f, legCol, 0.25f, true, true, 0.00075f);
+        // Sculpted metatarsal ankle/plantar heel pad bridging tarsus organically into all 4 toes
+        appendEllipsoid(mesh, {footX, footY - 0.003f, 0.012f}, {0.0155f, 0.0185f, 0.0110f}, 12, 18, 3, 3.0f, legCol * 0.94f, 0.25f);
 
         // Curved horn spur
         Vec3 spurBase = {footX - sx * 0.007f, lerpf(0.016f, footY, 0.65f) + 0.006f, 0.056f};
@@ -366,8 +370,8 @@ inline BareMesh buildRoosterBareAnatomy() {
         };
         for (const auto& toe : toes) {
             Vec3 dir = normalize({toe.dx, toe.dy, 0.0f}, {0, -1, 0});
-            Vec3 t0 = {footX, footY, 0.013f};
-            Vec3 t1 = t0 + dir * (toe.len * 0.28f); t1.z = 0.0105f;
+            Vec3 t0 = {footX, footY, 0.016f}; // merges smoothly up into metatarsal ankle joint!
+            Vec3 t1 = t0 + dir * (toe.len * 0.28f); t1.z = 0.0112f;
             Vec3 t2 = t0 + dir * (toe.len * 0.56f); t2.z = 0.0095f;
             Vec3 t3 = t0 + dir * (toe.len * 0.82f); t3.z = 0.0085f;
             Vec3 t4 = t0 + dir * toe.len;           t4.z = 0.0074f;

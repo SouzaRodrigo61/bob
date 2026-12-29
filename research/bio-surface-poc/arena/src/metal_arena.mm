@@ -93,6 +93,39 @@ GPUMesh buildGroundDisk(id<MTLDevice> device, float radius = 14.0f) {
                      {{0, 0, 1}, 0.0f}, {{1, 0, 0}, 8.0f}, {{1, 1, 1}, 0.0f}, {0, 1, 0, 0}});
         if (i < segs) { idx.push_back(0); idx.push_back(uint32_t(i + 1)); idx.push_back(uint32_t(i + 2)); }
     }
+    // 3D farm grass tufts, dry straw blades & soil pebbles around the rooster's feet
+    Rng rng(0x62A5501u);
+    for (int tuft = 0; tuft < 42; ++tuft) {
+        float ang = rng.range(0.0f, kTwoPi), dist = rng.range(0.16f, 0.95f);
+        Vec3 base = {std::cos(ang) * dist, std::sin(ang) * dist, 0.0f};
+        bool dryStraw = (tuft % 3 == 0);
+        for (int b = 0; b < 6 + (tuft % 4); ++b) {
+            float ba = rng.range(0.0f, kTwoPi), h = rng.range(0.025f, 0.072f), w = rng.range(0.0025f, 0.0050f), lean = rng.range(0.012f, 0.038f);
+            Vec3 bPos = base + Vec3{rng.range(-0.028f, 0.028f), rng.range(-0.028f, 0.028f), 0.0f};
+            Vec3 dir = {std::cos(ba), std::sin(ba), 0.0f}, side = {-dir.y * w, dir.x * w, 0.0f};
+            Vec3 mid = bPos + dir * (lean * 0.45f) + Vec3{0, 0, h * 0.55f}, tip = bPos + dir * lean + Vec3{0, 0, h};
+            Vec3 nrm = normalize(Vec3{dir.x * 0.3f, dir.y * 0.3f, 0.95f});
+            Vec3 c0 = dryStraw ? Vec3{0.26f, 0.19f, 0.08f} : Vec3{0.08f, 0.16f, 0.04f};
+            Vec3 c1 = dryStraw ? Vec3{0.44f, 0.34f, 0.15f} : Vec3{0.20f, 0.30f, 0.07f};
+            uint32_t bv = static_cast<uint32_t>(v.size());
+            v.push_back({{bPos - side, 0.0f}, {nrm, 0.0f}, {{0, 0, 1}, 10.0f}, {c0, 0.0f}, {0, 1, 0, 0}});
+            v.push_back({{bPos + side, 1.0f}, {nrm, 0.0f}, {{0, 0, 1}, 10.0f}, {c0, 0.0f}, {0, 1, 0, 0}});
+            v.push_back({{mid - side * 0.6f, 0.0f}, {nrm, 0.5f}, {{0, 0, 1}, 10.0f}, {lerp3(c0, c1, 0.5f), 0.0f}, {0, 1, 0, 0}});
+            v.push_back({{mid + side * 0.6f, 1.0f}, {nrm, 0.5f}, {{0, 0, 1}, 10.0f}, {lerp3(c0, c1, 0.5f), 0.0f}, {0, 1, 0, 0}});
+            v.push_back({{tip, 0.5f}, {nrm, 1.0f}, {{0, 0, 1}, 10.0f}, {c1, 0.0f}, {0, 1, 0, 0}});
+            idx.insert(idx.end(), {bv, bv+1, bv+2, bv+1, bv+3, bv+2, bv+2, bv+3, bv+4});
+        }
+    }
+    BareMesh pebbles;
+    for (int p = 0; p < 65; ++p) {
+        float ang = rng.range(0.0f, kTwoPi), dist = rng.range(0.11f, 0.85f);
+        float rx = rng.range(0.004f, 0.013f), ry = rng.range(0.004f, 0.012f), rz = rng.range(0.0025f, 0.0065f);
+        appendEllipsoid(pebbles, {std::cos(ang) * dist, std::sin(ang) * dist, rz * 0.4f},
+                        {rx, ry, rz}, 4, 6, 0, 10.0f, Vec3{0.26f, 0.20f, 0.14f} * rng.range(0.65f, 1.25f), 0.0f);
+    }
+    uint32_t pBase = static_cast<uint32_t>(v.size());
+    v.insert(v.end(), pebbles.vertices.begin(), pebbles.vertices.end());
+    for (uint32_t pi : pebbles.indices) idx.push_back(pBase + pi);
     return uploadMesh(device, v, idx);
 }
 

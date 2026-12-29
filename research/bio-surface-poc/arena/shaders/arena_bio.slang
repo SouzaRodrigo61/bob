@@ -124,8 +124,42 @@ float3 tractPalette(float tid) {
     return float3(0.62f, 0.60f, 0.58f);
 }
 
-float3 acesTonemap(float3 x) {
-    return saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+// Troy Sobotka AgX Filmic Tonemapper (eliminates washed-out CG grey midtones!)
+float3 agxDefaultContrastApprox(float3 x) {
+    float3 x2 = x * x;
+    float3 x4 = x2 * x2;
+    return + 15.5f * x4 * x2
+           - 40.14f * x4 * x
+           + 31.96f * x4
+           - 6.868f * x2 * x
+           + 0.4298f * x2
+           + 0.1191f * x
+           - 0.00232f;
+}
+
+float3 acesTonemap(float3 val) {
+    // AgX inset matrix (linear sRGB -> AgX log space)
+    float3x3 agxMat = float3x3(
+        0.842479062253094f, 0.0784335999999992f, 0.0792237451477643f,
+        0.0423282422610123f, 0.878468636469772f, 0.0791661274605434f,
+        0.0423756549057051f, 0.0784336f, 0.879142973793104f
+    );
+    float3x3 agxOutMat = float3x3(
+        1.19687900512017f, -0.0980208811401368f, -0.0990297440797205f,
+        -0.0528968517574562f, 1.15190312990417f, -0.0989611768448433f,
+        -0.0529716355144438f, -0.0980434501171241f, 1.15107367264116f
+    );
+    val = max(val * 1.08f, float3(1e-6f));
+    val = mul(agxMat, val);
+    val = clamp(log2(val), float3(-12.47393f), float3(4.026069f));
+    val = (val - float3(-12.47393f)) / (4.026069f - (-12.47393f));
+    val = agxDefaultContrastApprox(val);
+    val = mul(agxOutMat, val);
+    // Subtle punchy photographic look (AgX Punchy) — convert AgX display space back to linear before linearToSRGB!
+    val = saturate(val);
+    float luma = dot(val, float3(0.2126f, 0.7152f, 0.0722f));
+    val = lerp(float3(luma), val, 1.18f);
+    return pow(saturate(val), float3(2.35f));
 }
 
 float3 linearToSRGB(float3 c) {
@@ -134,11 +168,15 @@ float3 linearToSRGB(float3 c) {
     return lerp(lo, hi, step(float3(0.0031308f), c));
 }
 
+// Multi-lobe Hemisphere + Warm Earth Bounce + Sky Fill IBL
 float3 evalHemisphereIBL(float3 n, float3 albedo, float envIntensity) {
-    float sky = 0.5f + 0.5f * n.z;
-    float3 skyCol = float3(0.60f, 0.70f, 0.82f);
-    float3 gndCol = float3(0.36f, 0.29f, 0.21f);
-    return albedo * lerp(gndCol, skyCol, sky) * envIntensity * BIO_INV_PI;
+    float sky = saturate(0.5f + 0.5f * n.z);
+    float horizon = 1.0f - abs(n.z);
+    float3 zenithCol  = float3(0.42f, 0.56f, 0.78f); // cool outdoor sky fill in shadows
+    float3 horizonCol = float3(0.68f, 0.64f, 0.56f); // warm pastoral mist
+    float3 earthBounce= float3(0.44f, 0.31f, 0.17f); // warm sunlit dirt bounce onto lower plumage
+    float3 env = lerp(earthBounce, zenithCol, sky) + horizonCol * (horizon * 0.25f);
+    return albedo * env * envIntensity * BIO_INV_PI;
 }
 
 // 2048x2048 Directional PCF 3x3 Shadow Map visibility
@@ -224,6 +262,15 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         float distFade = smoothstep(0.9f, 5.5f, length(gp));
         rad = lerp(rad, horizonCol, distFade);
         return float4(linearToSRGB(acesTonemap(rad)), 1.0f);
+    }
+
+    // 3D Grass Tufts & Farm Pebbles (matId 10) receiving real PCF shadow & sunlight translucency
+    if (matId == 10) {
+        float sh = evalShadowPCF(inp.worldPos, n, keyL);
+        float ndl = saturate(dot(n, keyL));
+        float3 col = albedo * (ndl * keyCol * lerp(0.25f, 1.0f, sh) * BIO_INV_PI + saturate(dot(n, fillL)) * fillCol * BIO_INV_PI)
+                   + evalHemisphereIBL(n, albedo, envInt * 1.1f);
+        return float4(linearToSRGB(acesTonemap(col)), 1.0f);
     }
 
     // Crisp Asymmetric Diagonal Feather Barbs + Analytic Normal Relief + Contact AO + Split Barbs

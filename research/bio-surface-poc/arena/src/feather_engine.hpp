@@ -31,10 +31,11 @@ inline PlumageStyle evaluateRoosterColor(uint32_t tractId, Vec3 pos, float seed0
             s.albedo = {0.14f + v * 0.25f, 0.09f + v * 0.15f, 0.06f + v * 0.1f};
             break;
         case 2: {
-            float upperBlend = smoothstep(0.30f, 0.37f, pos.z) * smoothstep(-0.02f, -0.09f, pos.y);
-            Vec3 darkBreast = {0.065f + v * 0.15f, 0.065f + v * 0.15f, 0.070f + v * 0.15f};
-            Vec3 chestnutLace = {0.42f + v * 0.3f, 0.16f + v * 0.15f, 0.05f};
-            s.albedo = lerp3(darkBreast, chestnutLace, upperBlend * 0.85f);
+            // Calibrated against ref_rooster_adult.jpg: deep obsidian-slate breast with subtle bronze lacing near collar
+            float upperBlend = smoothstep(0.32f, 0.37f, pos.z) * smoothstep(-0.03f, -0.09f, pos.y);
+            Vec3 darkBreast = {0.038f + v * 0.08f, 0.042f + v * 0.08f, 0.048f + v * 0.09f};
+            Vec3 chestnutLace = {0.26f + v * 0.18f, 0.09f + v * 0.09f, 0.025f};
+            s.albedo = lerp3(darkBreast, chestnutLace, upperBlend * 0.72f);
             break;
         }
         case 3:
@@ -48,11 +49,12 @@ inline PlumageStyle evaluateRoosterColor(uint32_t tractId, Vec3 pos, float seed0
             break;
         case 6:
             if (pos.z < 0.280f && pos.y > 0.005f && pos.y < 0.075f) {
-                s.albedo = {0.04f, 0.07f, 0.12f};
+                s.albedo = {0.022f, 0.052f, 0.095f};
                 s.iridMix = 0.82f;
                 s.filmNm = 455.0f;
             } else {
-                s.albedo = {0.44f + v * 0.28f, 0.09f + v * 0.10f, 0.03f};
+                // Deep rich mahogany-chestnut wing bow (calibrated to ref_rooster_adult.jpg)
+                s.albedo = {0.34f + v * 0.20f, 0.065f + v * 0.07f, 0.018f};
             }
             break;
         case 7:
@@ -61,19 +63,20 @@ inline PlumageStyle evaluateRoosterColor(uint32_t tractId, Vec3 pos, float seed0
             s.filmNm = 520.0f;
             break;
         case 8: {
-            float neckT = clampf((0.49f - pos.z) / 0.16f, 0.0f, 1.0f);
-            Vec3 upperCopper = {0.42f, 0.11f, 0.02f};
-            Vec3 midGold     = {0.58f, 0.24f, 0.03f};
-            Vec3 lowerChest  = {0.34f, 0.11f, 0.025f}; // smooth warm transition into dark breast!
-            Vec3 c = (neckT < 0.60f) ? lerp3(upperCopper, midGold, neckT / 0.60f)
-                                     : lerp3(midGold, lowerChest, (neckT - 0.60f) / 0.40f);
-            s.albedo = {clampf(c.x + v * 0.22f, 0.04f, 0.85f),
-                        clampf(c.y + v * 0.15f, 0.02f, 0.65f),
-                        clampf(c.z + v * 0.03f, 0.01f, 0.20f)};
+            // Calibrated warm copper-gold hackles transitioning smoothly into dark bronze at breast collar (no stray bright spikes!)
+            float neckT = clampf((0.49f - pos.z) / 0.155f, 0.0f, 1.0f);
+            Vec3 upperCopper = {0.46f, 0.13f, 0.018f};
+            Vec3 midGold     = {0.62f, 0.25f, 0.025f};
+            Vec3 lowerBronze = {0.20f, 0.065f, 0.018f};
+            Vec3 c = (neckT < 0.62f) ? lerp3(upperCopper, midGold, neckT / 0.62f)
+                                     : lerp3(midGold, lowerBronze, (neckT - 0.62f) / 0.38f);
+            s.albedo = {clampf(c.x + v * 0.20f, 0.03f, 0.85f),
+                        clampf(c.y + v * 0.14f, 0.015f, 0.65f),
+                        clampf(c.z + v * 0.03f, 0.01f, 0.18f)};
             break;
         }
         case 9:
-            s.albedo = {0.48f + v * 0.22f, 0.14f + v * 0.12f, 0.022f};
+            s.albedo = {0.46f + v * 0.20f, 0.13f + v * 0.10f, 0.018f};
             break;
         case 10:
             s.albedo = {0.02f, 0.05f, 0.04f};
@@ -97,8 +100,15 @@ inline Vec3 evaluateDirectionField(uint32_t tractId, Vec3 pos, Vec3 nrm) {
         }
         case 2: rawFlow = {0.0f, 0.55f, -0.83f}; break; // breast contour flows down & back
         case 4: rawFlow = {0.0f, 0.28f, -0.96f}; break; // thighs flow downward cleanly
-        case 5: rawFlow = {-pos.x * 0.15f, 0.97f, -0.20f}; break;
-        case 6: rawFlow = {0.0f, 0.90f, -0.42f}; break;
+        case 5: {
+            float sx = (pos.x >= 0.0f) ? 1.0f : -1.0f;
+            return normalize({-sx * 0.14f, 0.96f, -0.22f});
+        }
+        case 6: {
+            // Strictly hug wing flank posteriorly (ZERO shoulder coverts sticking out sideways!)
+            float sx = (pos.x >= 0.0f) ? 1.0f : -1.0f;
+            return normalize({-sx * 0.12f, 0.92f, -0.36f});
+        }
         case 9: { // saddle drapes strictly backward & downward hugging the flanks (zero straw-skirt flare!)
             float sx = (pos.x >= 0.0f) ? 1.0f : -1.0f;
             return normalize({-sx * 0.06f, 0.52f, -0.85f});
@@ -196,7 +206,7 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
         {3, 0, 2,  460, 0.09f, 0.0022f, 0.44f, 0.52f},
         {4, 0, 2,  720, 0.11f, 0.0036f, 1.08f, 1.24f},
         {5, 2, 3,   44, 0.08f, 0.0040f, 0.92f, 1.05f},
-        {6, 1, 4,  540, 0.11f, 0.0048f, 1.08f, 1.22f},
+        {6, 1, 4,  560, 0.05f, 0.0038f, 1.02f, 1.18f},
         {7, 3, 3,   24, 0.12f, 0.0030f, 0.66f, 1.08f},
         {8, 4, 4, 1550, 0.10f, 0.0048f, 1.04f, 1.28f},
         {9, 5, 4,  680, 0.04f, 0.0044f, 0.86f, 1.24f},
@@ -209,7 +219,7 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
         uint32_t tid = bare.triTract[t];
         if (tid >= 11 || bare.triArea[t] < 1e-8f) continue;
         tractTris[tid].push_back(uint32_t(t));
-        if (tid == 2 || tid == 4 || tid == 9) {
+        if (tid == 2 || tid == 4) {
             tractTris[0].push_back(uint32_t(t));
             tractTris[1].push_back(uint32_t(t));
         }
@@ -303,8 +313,8 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
             if (length(pos - eyeL) < 0.024f || length(pos - eyeR) < 0.024f) continue;
             if (pos.z > 0.460f && pos.y < -0.100f && pos.z < 0.514f) continue;
             if (pos.z > 0.480f && pos.y < -0.132f) continue;
-            // Keep anterior wing bow filled while preventing clipping into front sternum
-            if (tb.tractId == 6 && pos.y < -0.038f) continue;
+            // Keep anterior wing bow filled while preventing clipping into sternum (tight posterior flow keeps shoulders sleek)
+            if (tb.tractId == 6 && pos.y < -0.032f) continue;
 
             Vec3 flow = evaluateDirectionField(tb.tractId, pos, nrm);
             Vec3 side = normalize(cross(flow, nrm), {1, 0, 0});
@@ -314,8 +324,10 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
             float widMod = tb.widthScale * rng.range(0.88f, 1.12f);
             if (tb.tractId == 8) {
                 float neckFrac = clampf((0.48f - pos.z) / 0.13f, 0.0f, 1.0f);
-                lenMod *= lerpf(0.50f, 1.32f, neckFrac);
-                widMod *= lerpf(0.75f, 1.18f, neckFrac);
+                // Shorten lowest hackles near breast so zero stray orange tips pierce the dark lower breast
+                float bottomTrim = smoothstep(0.340f, 0.375f, pos.z);
+                lenMod *= lerpf(0.50f, 1.22f, neckFrac) * lerpf(0.58f, 1.0f, bottomTrim);
+                widMod *= lerpf(0.75f, 1.16f, neckFrac);
             } else if (tb.tractId == 9) {
                 float rearFrac = clampf((pos.y - 0.02f) / 0.11f, 0.0f, 1.0f);
                 lenMod *= lerpf(0.78f, 1.24f, rearFrac);
@@ -365,18 +377,35 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
         }
     }
 
-    // Cervical-pectoral collar & anterior shoulder pocket fill (zero bald neck ring or shoulder gap!)
-    for (int k = 0; k < 360; ++k) {
-        float ang = (float(k) / 360.0f) * kTwoPi + rng.range(-0.04f, 0.04f);
-        float z = rng.range(0.305f, 0.378f);
-        float rX = lerpf(0.074f, 0.048f, (z - 0.305f) / 0.073f);
-        float rY = lerpf(0.072f, 0.048f, (z - 0.305f) / 0.073f);
+    // Cervical-pectoral collar & dorsal cape mantle (100% closes dorsal neck-base bald ring seen in top view!)
+    for (int k = 0; k < 420; ++k) {
+        float ang = (float(k) / 420.0f) * kTwoPi + rng.range(-0.04f, 0.04f);
+        float z = rng.range(0.312f, 0.392f);
+        float rX = lerpf(0.072f, 0.044f, (z - 0.312f) / 0.080f);
+        float rY = lerpf(0.070f, 0.044f, (z - 0.312f) / 0.080f);
         Vec3 pos = {std::cos(ang) * rX, -0.076f + std::sin(ang) * rY, z};
-        Vec3 nrm = normalize({std::cos(ang), std::sin(ang), 0.12f});
-        Vec3 flow = normalize({std::cos(ang) * 0.10f, 0.30f, -0.95f});
-        uint32_t tr = (z > 0.354f) ? 8u : 2u;
-        emitInstance(tr, 0, 3, 0, 0.33f, 0.33f, pos, nrm, flow, 0.09f,
-                     rng.range(0.90f, 1.18f), rng.range(1.00f, 1.28f), 0.0036f, rng.next01(), false);
+        Vec3 nrm = normalize({std::cos(ang), std::sin(ang), 0.18f});
+        Vec3 flow = normalize({std::cos(ang) * 0.08f, 0.36f, -0.92f});
+        uint32_t tr = (z > 0.358f) ? 8u : 2u;
+        emitInstance(tr, 0, 3, 0, 0.33f, 0.33f, pos, nrm, flow, 0.07f,
+                     rng.range(0.84f, 1.10f), rng.range(1.02f, 1.28f), 0.0034f, rng.next01(), false);
+    }
+    // Dedicated dorsal cape & upper-back mantle sweeping posteriorly across neck-base -> back -> saddle -> tail base!
+    for (int k = 0; k < 380; ++k) {
+        float u = rng.next01();
+        float y = lerpf(-0.088f, 0.135f, u);
+        float maxX = lerpf(0.048f, 0.068f, std::sin(u * kPi * 0.85f + 0.15f));
+        float x = rng.range(-maxX, maxX);
+        float archZ = lerpf(0.395f, 0.348f, smoothstep(-0.088f, -0.020f, y))
+                    - 0.012f * (x * x) / std::max(maxX * maxX, 1e-4f);
+        if (y > 0.01f) archZ = lerpf(0.350f, 0.336f, (y - 0.01f) / 0.125f)
+                             - 0.014f * (x * x) / std::max(maxX * maxX, 1e-4f);
+        Vec3 pos = {x, y, archZ};
+        Vec3 nrm = normalize({x * 6.0f, -0.10f, 1.0f});
+        Vec3 flow = normalize({x * 1.2f, 0.94f, -0.32f});
+        uint32_t tr = (y < -0.010f) ? 8u : 9u;
+        emitInstance(tr, 4, 4, 0, 0.33f, 0.33f, pos, nrm, flow, 0.05f,
+                     rng.range(0.85f, 1.15f), rng.range(1.15f, 1.45f), 0.0036f, rng.next01(), false);
     }
 
     // Tapered tibiotarsal hock cuff (soft overlapping feathers tapering into yellow shank — ZERO square trouser cut!)
