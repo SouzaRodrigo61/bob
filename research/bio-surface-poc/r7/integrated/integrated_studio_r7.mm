@@ -88,7 +88,7 @@ IntegratedUniformsR7 buildUniforms(
     u.fillColor_diag  = {env.fillCol, float(diagMode)};
     u.rimDir_int      = {env.rimDir,  env.rimInt};
     u.rimColor_anim   = {env.rimCol,  animTime};
-    u.params          = {env.envInt, 0.62f, 0.0014f, 0.0f};
+    u.params          = {env.envInt, 0.82f, 0.0014f, 0.0f};
     return u;
 }
 

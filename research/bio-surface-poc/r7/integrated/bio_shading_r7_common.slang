@@ -153,8 +153,8 @@ float3 evalThinFilmIridescence(float cosTheta, float filmNm, float barbAnisoShif
     float opd = 2.0f * 1.68f * filmNm * cosFilm * (1.0f + 0.22f * barbAnisoShift);
     float3 phase = (TWO_PI * opd) / float3(635.0f, 532.0f, 465.0f);
     float3 interference = 0.5f + 0.5f * cos(phase + float3(0.55f, 0.05f, -0.45f));
-    float3 emeraldPetrol = interference * float3(0.022f, 0.42f, 0.30f);
-    return clamp(emeraldPetrol, float3(0.0f), float3(0.42f));
+    float3 emeraldPetrol = interference * float3(0.014f, 0.24f, 0.18f);
+    return clamp(emeraldPetrol, float3(0.0f), float3(0.22f));
 }
 
 // 4-Environment Sky & IBL Evaluator (0=Neutral Studio, 1=Clear Sunlight, 2=Overcast, 3=Backlit)
@@ -276,35 +276,35 @@ void applyExtraArchAndBreath(inout float3 lp, inout float3 ln, inout float3 lt, 
 float3 evalFeatherLightD(
     float3 lDir, float3 lCol, float3 nMacro, float3 nMicro, float3 v, float3 tBarb, float3 bBarb,
     float3 albedo, float rough, float rachisMask, float plumMask, float localTrans,
-    float iridMask, float filmNm
+    float iridMask, float filmNm, bool isDarkTail
 ) {
     float ndlMacroRaw = dot(nMacro, lDir);
-    float wrap = lerp(0.24f, 0.56f, plumMask);
+    float wrap = lerp(0.26f, 0.56f, plumMask);
     float wrapNdl = saturate((ndlMacroRaw + wrap) / (1.0f + wrap));
     float3 diff = albedo * wrapNdl * INV_PI;
     float ndl = saturate(dot(nMicro, lDir)), ndv = max(dot(nMicro, v), 0.04f);
     float3 h  = safeNormalize(v + lDir, nMicro);
     float ndh = saturate(dot(nMicro, h)), vdh = saturate(dot(v, h));
-    float ax = clamp(lerp(rough * 0.52f, rough, rachisMask), 0.14f, 0.88f);
-    float ay = clamp(lerp(rough * 1.58f, rough, rachisMask), 0.28f, 0.96f);
+    float ax = isDarkTail ? clamp(rough * 0.90f, 0.44f, 0.88f) : clamp(lerp(rough * 0.56f, rough, rachisMask), 0.18f, 0.88f);
+    float ay = isDarkTail ? clamp(rough * 1.15f, 0.52f, 0.96f) : clamp(lerp(rough * 1.54f, rough, rachisMask), 0.32f, 0.96f);
     float D  = D_GGX_Aniso(ndh, dot(tBarb, h), dot(bBarb, h), ax, ay);
     float V  = V_SmithGGX_Aniso(ndv, max(ndl, 0.04f), dot(tBarb, v), dot(bBarb, v), dot(tBarb, lDir), dot(bBarb, lDir), ax, ay);
-    float3 F = F_Schlick(vdh, float3(lerp(0.026f, 0.046f, rachisMask)));
-    float3 spec = (D * V) * F * ndl * lerp(0.85f, 0.26f, plumMask);
-    float sheenPow = pow(1.0f - saturate(dot(nMacro, v)), 3.2f) * (0.28f + 0.72f * wrapNdl);
-    float3 sheenCol = lerp(albedo * 1.55f + float3(0.014f), float3(0.92f, 0.85f, 0.76f), 0.14f);
-    float3 sheen = sheenCol * sheenPow * lerp(0.10f, 0.24f, plumMask) * (1.0f - rachisMask);
+    float3 F = F_Schlick(vdh, float3(isDarkTail ? 0.012f : lerp(0.024f, 0.044f, rachisMask)));
+    float3 spec = min((D * V) * F * ndl * (isDarkTail ? 0.25f : lerp(0.75f, 0.24f, plumMask)), float3(isDarkTail ? 0.08f : 0.45f));
+    float sheenPow = pow(1.0f - saturate(dot(nMacro, v)), 3.5f) * (0.25f + 0.75f * wrapNdl);
+    float3 sheenCol = isDarkTail ? float3(0.010f, 0.038f, 0.032f) : lerp(albedo * 1.45f + float3(0.012f), float3(0.88f, 0.80f, 0.70f), 0.10f);
+    float3 sheen = sheenCol * sheenPow * (isDarkTail ? 0.14f : lerp(0.09f, 0.22f, plumMask)) * (1.0f - rachisMask);
     float3 irid = float3(0.0f);
     if (iridMask > 0.01f) {
         float3 filmCol = evalThinFilmIridescence(vdh, filmNm, dot(tBarb, h));
-        float iridLobe = D_GGX_Aniso(ndh, dot(tBarb, h), dot(bBarb, h), clamp(ax * 0.58f, 0.12f, 0.34f), clamp(ay * 0.72f, 0.22f, 0.52f)) * V * ndl;
-        float grazing = pow(1.0f - ndv, 3.0f) * saturate(ndlMacroRaw + 0.25f) * 0.068f;
-        irid = filmCol * (min(iridLobe * 0.26f, 0.48f) + grazing) * iridMask;
+        float iridLobe = D_GGX_Aniso(ndh, dot(tBarb, h), dot(bBarb, h), clamp(ax * 0.70f, 0.24f, 0.46f), clamp(ay * 0.80f, 0.34f, 0.62f)) * V * ndl;
+        float grazing = pow(1.0f - ndv, 3.0f) * saturate(ndlMacroRaw + 0.25f) * 0.048f;
+        irid = filmCol * (min(iridLobe * 0.16f, 0.24f) + grazing) * iridMask;
     }
     float3 transDir = safeNormalize(-lDir - nMacro * 0.28f, -lDir);
-    float backScatter = pow(saturate(dot(v, transDir)), 2.0f) * 0.85f + saturate(dot(-lDir, v)) * 0.25f;
-    float3 warmTint = saturate(albedo * float3(2.20f, 1.55f, 0.75f) + float3(0.055f, 0.028f, 0.006f));
-    float3 trans = warmTint * backScatter * localTrans * 0.92f;
+    float backScatter = pow(saturate(dot(v, transDir)), 2.2f) * 0.82f + saturate(dot(-lDir, v)) * 0.20f;
+    float3 warmTint = saturate(albedo * float3(2.10f, 1.45f, 0.65f) + float3(0.032f, 0.015f, 0.003f));
+    float3 trans = min(warmTint * backScatter * localTrans * (isDarkTail ? 0.08f : 0.75f), float3(isDarkTail ? 0.03f : 0.42f));
     return (diff + spec + sheen + irid + trans) * lCol;
 }
 
@@ -337,7 +337,7 @@ float3 evalMeshDirectLighting(
         float scatter = saturate(ndlWrap - ndl) * sssStr;
         float3 diff = albedo * INV_PI * ndl + sssColor * albedo * INV_PI * scatter * 1.85f;
         float3 backH = safeNormalize(L + N * 0.35f, L);
-        float3 trans = sssColor * thinTrans * pow(saturate(dot(V, -backH)), 2.6f) * 1.15f;
+        float3 trans = min(sssColor * thinTrans * pow(saturate(dot(V, -backH)), 2.8f) * 0.75f, float3(0.32f, 0.024f, 0.012f));
         float3 F = F_Schlick(vdh, f0);
         float spec1 = D_GGX(ndh, rough) * V_SmithGGX(ndv, max(ndl, 0.001f), rough);
         float r2 = min(rough + 0.24f, 0.85f);

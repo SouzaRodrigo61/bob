@@ -269,7 +269,7 @@ inline bool initIntegratedCtx(
     ctx.groundMesh = uploadMesh(ctx.device, sc.groundMesh, ctx.memoryBytes);
     ctx.totalTriCount = ctx.opaqueMesh.triCount + ctx.corneaMesh.triCount + ctx.groundMesh.triCount;
 
-    ctx.featherLib = aethera_r7::buildFeatherTemplateLibraryR7();
+    ctx.featherLib = buildCompactFeatherLibraryR7();
     size_t fvbSz = ctx.featherLib.vertices.size() * sizeof(aethera_r7::FeatherVertexR7);
     size_t fibSz = ctx.featherLib.indices.size() * sizeof(uint32_t);
     ctx.featherVB = [ctx.device newBufferWithBytes:ctx.featherLib.vertices.data() length:fvbSz options:MTLResourceStorageModeShared];
