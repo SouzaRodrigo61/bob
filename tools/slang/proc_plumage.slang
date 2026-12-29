@@ -156,8 +156,19 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
     float local_scale = scale * lerp(1.0f, 2.2f, smoothstep(0.72f, 0.92f, hz));
     float warp_n = pl_fbm3(local * (local_scale * 0.35f) + float3(3.1f, 7.4f, 1.9f), 3u) - 0.5f;
     float fine_n = pl_fbm3(local * (local_scale * 1.4f) + float3(9.2f, 2.7f, 5.3f), 2u);
+    bool is_lock = (tract_mode <= 0.5f) || (tract_mode >= 2.5f);
     FeatherCell fc;
-    if (is_card && sheet.at.z > 0.0f) {
+    if (is_lock) {
+        // Fine parallel silky barb striations for solid 3D sculpted feather locks (ZERO miniature shingle tiling!).
+        float b_ph = (dot(local, b_side) * 4.4f - dot(local, t_flow) * 2.1f) * local_scale + warp_n * 3.0f;
+        float sb = sin(b_ph), cb = cos(b_ph);
+        fc.barbs = 0.5f + 0.5f * sb;
+        fc.height = saturate(0.32f + 0.44f * fine_n + 0.24f * fc.barbs);
+        fc.rachis = 0.0f;
+        fc.edge_rim = smoothstep(0.55f, 0.95f, fine_n);
+        fc.cell_id = pl_fbm3(local * 14.0f + float3(1.3f, 4.7f, 2.9f), 2u);
+        fc.dh = float2(cb * 0.22f, -cb * 0.10f);
+    } else if (is_card && sheet.at.z > 0.0f) {
         float2 cuv = float2((sheet.at.x - 0.5f) * 2.2f, sheet.at.y * 1.4f);
         fc = eval_feather_grid(cuv, 46.0f, warp_n * 0.4f);
     } else {
@@ -176,19 +187,20 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         fc.dh = lerp(fc_d.dh, fc_l.dh, blend);
     }
 
-    float3 col = lerp(m.color.xyz, m.secondary.xyz, saturate(0.20f + 0.55f * fc.height + 0.25f * fc.edge_rim));
+    float3 col = lerp(m.color.xyz, m.secondary.xyz, saturate(0.18f + 0.56f * fc.height + 0.26f * fc.edge_rim));
     float face_mask = 0.0f;
+    float irid_rough = 0.0f;
     float4 pap0 = pl_noise3(local * 460.0f);
     float4 pap1 = pl_noise3(local * 1080.0f + float3(5.3f, 2.1f, 8.7f));
     float pap_h = smoothstep(0.18f, 0.84f, 0.56f * pap0.w + 0.44f * pap1.w);
     float3 pap_g = pap0.xyz * 0.55f + pap1.xyz * 0.85f;
     if (tract_mode > 0.5f && tract_mode < 1.5f) {
-        // Rooster continuous anatomical height_blend (linear RGB matched to dark mahogany/copper plumage, 0 yellow/beige spots).
-        float3 c_breast = lerp(float3(0.012f, 0.015f, 0.020f), float3(0.036f, 0.042f, 0.050f), fc.height);
-        c_breast = lerp(c_breast, float3(0.16f, 0.062f, 0.018f), fc.edge_rim * 0.58f);
-        float3 c_back = lerp(float3(0.045f, 0.010f, 0.004f), float3(0.145f, 0.034f, 0.008f), saturate(fc.height + 0.16f * fc.edge_rim));
-        float3 c_hackle = lerp(float3(0.085f, 0.018f, 0.003f), float3(0.34f, 0.115f, 0.012f), saturate(0.25f + 0.55f * fc.barbs + 0.20f * fc.rachis));
-        float3 c_crown = lerp(float3(0.075f, 0.014f, 0.003f), float3(0.24f, 0.062f, 0.008f), fc.height);
+        // Rooster continuous anatomical height_blend (Naturalist Medieval PBR matched to ref_rooster_adult.jpg).
+        float3 c_breast = lerp(float3(0.010f, 0.012f, 0.015f), float3(0.028f, 0.030f, 0.035f), fc.height);
+        c_breast = lerp(c_breast, float3(0.12f, 0.048f, 0.014f), fc.edge_rim * 0.45f);
+        float3 c_back = lerp(float3(0.040f, 0.008f, 0.003f), float3(0.145f, 0.034f, 0.008f), saturate(fc.height + 0.16f * fc.edge_rim));
+        float3 c_hackle = lerp(float3(0.075f, 0.016f, 0.003f), float3(0.32f, 0.110f, 0.012f), saturate(0.24f + 0.56f * fc.barbs + 0.20f * fc.rachis));
+        float3 c_crown = lerp(float3(0.068f, 0.013f, 0.003f), float3(0.22f, 0.056f, 0.007f), fc.height);
         float m_back = smoothstep(-0.08f, 0.38f, hy + warp_n * 0.22f) * smoothstep(0.24f, 0.54f, hz + warp_n * 0.16f);
         float m_hackle = smoothstep(0.42f, 0.68f, hz + warp_n * 0.18f) * smoothstep(0.28f, -0.10f, hy + warp_n * 0.20f);
         float m_crown = smoothstep(0.74f, 0.90f, hz + warp_n * 0.10f);
@@ -199,9 +211,9 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         col = lerp(c_breast, c_back, b_back);
         col = lerp(col, c_hackle, b_hackle);
         col = lerp(col, c_crown, b_crown);
-        col = lerp(col, lerp(float3(0.058f, 0.0020f, 0.0024f), float3(0.28f, 0.0055f, 0.0068f), pap_h), face_mask);
-    } else if (tract_mode >= 1.5f) {
-        // Hen continuous anatomical height_blend (linear RGB matched to rich dark chestnut-cinnamon, 0 beige patches).
+        col = lerp(col, lerp(float3(0.052f, 0.0030f, 0.0030f), float3(0.145f, 0.0062f, 0.0060f), pap_h), face_mask);
+    } else if (tract_mode >= 1.5f && tract_mode < 2.5f) {
+        // Hen continuous anatomical height_blend (rich dark chestnut-cinnamon).
         float3 c_torso = lerp(float3(0.048f, 0.014f, 0.005f), float3(0.175f, 0.058f, 0.016f), saturate(fc.height * 0.85f + 0.20f * fc.edge_rim));
         float3 c_neck = lerp(float3(0.062f, 0.018f, 0.005f), float3(0.24f, 0.085f, 0.022f), saturate(0.25f + 0.52f * fc.barbs + 0.20f * fc.rachis));
         float3 c_belly = lerp(float3(0.065f, 0.022f, 0.007f), float3(0.19f, 0.072f, 0.024f), fc.height);
@@ -210,21 +222,33 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         face_mask = smoothstep(0.76f, 0.85f, hz) * smoothstep(-0.18f, -0.35f, hy) * 0.88f;
         col = lerp(c_torso, c_neck, pl_height_blend(fc.height, fc.height + 0.10f, m_neck, 0.22f));
         col = lerp(col, c_belly, pl_height_blend(fc.height, fc.height + 0.06f, m_belly, 0.24f));
-        col = lerp(col, lerp(float3(0.060f, 0.0024f, 0.0028f), float3(0.27f, 0.0062f, 0.0074f), pap_h), face_mask);
+        col = lerp(col, lerp(float3(0.055f, 0.0032f, 0.0034f), float3(0.15f, 0.0068f, 0.0065f), pap_h), face_mask);
+    } else if (tract_mode >= 2.5f) {
+        // Subtle obsidian oil-slick iridescence: 3=deep obsidian emerald-teal-indigo tail, 4=deep teal-blue wing bar.
+        bool is_bar = tract_mode >= 3.5f;
+        float cos_i = saturate((is_bar ? 0.36f : 0.28f) + 0.52f * abs(is_bar ? n.x : n.z) + 0.16f * fc.barbs);
+        float film = is_bar ? 472.0f : 522.0f;
+        float opd = 2.0f * 1.68f * film * sqrt(max(1.0f - (1.0f - cos_i * cos_i) / 2.8224f, 0.08f));
+        float3 ph = (6.2831853f * opd) / float3(635.0f, 532.0f, 465.0f);
+        float3 interf = 0.5f + 0.5f * cos(ph + float3(0.55f, 0.05f, -0.45f));
+        float3 irid = is_bar ? (interf * float3(0.008f, 0.036f, 0.064f)) : (interf * float3(0.004f, 0.038f, 0.032f));
+        col = lerp(m.color.xyz, m.secondary.xyz, saturate(0.20f + 0.50f * fc.height)) + irid * (0.40f + 0.60f * fc.barbs);
+        irid_rough = is_bar ? 0.52f : 0.48f;
     }
 
-    float root_ao = lerp(lerp(0.64f, 1.04f, saturate(fc.height * 0.85f + 0.15f * fine_n)), 0.72f + 0.30f * pap_h, face_mask);
-    float cell_var = lerp(0.88f + 0.24f * fc.cell_id, 1.0f, face_mask);
+    float root_ao = lerp(lerp(0.62f, 1.02f, saturate(fc.height * 0.85f + 0.15f * fine_n)), 0.74f + 0.26f * pap_h, face_mask);
+    float cell_var = lerp(0.86f + 0.28f * fc.cell_id, 1.0f, face_mask);
     o_mat.base = col * (root_ao * cell_var);
-    o_mat.rough = lerp(clamp(m.pbr.y + (0.5f - fc.barbs) * 0.16f - fc.rachis * 0.12f, 0.24f, 0.92f), 0.36f - 0.12f * pap_h, face_mask);
-    o_mat.sheen = lerp(-max(m.finish.y, 0.14f), 0.0f, face_mask);
-    o_mat.asp = lerp(0.62f, 1.0f, face_mask);
+    float base_r = irid_rough > 0.0f ? irid_rough : m.pbr.y;
+    o_mat.rough = lerp(clamp(base_r + (0.5f - fc.barbs) * 0.10f - fc.rachis * 0.08f, 0.42f, 0.92f), 0.66f - 0.06f * pap_h, face_mask);
+    o_mat.sheen = lerp(-max(m.finish.y, 0.08f), 0.0f, face_mask);
+    o_mat.asp = lerp(0.68f, 1.0f, face_mask);
     o_mat.bt = t_flow;
 
     if (bump > 0.0f) {
         float aa = saturate(1.0f - fp * scale * 0.30f);
-        float2 dh_pap = float2(dot(pap_g, b_side), dot(pap_g, t_flow)) * 0.62f;
-        n = pl_rnm_perturb(n, b_side, t_flow, lerp(fc.dh, dh_pap, face_mask), bump * 0.55f * aa);
+        float2 dh_pap = float2(dot(pap_g, b_side), dot(pap_g, t_flow)) * 0.42f;
+        n = pl_rnm_perturb(n, b_side, t_flow, lerp(fc.dh, dh_pap, face_mask), bump * (is_lock ? 0.42f : 0.55f) * aa);
     }
 }
 
