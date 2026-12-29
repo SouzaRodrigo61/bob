@@ -158,28 +158,28 @@ def avian_beak_lower(age=1.0, sex="hen", seed=1, a=_hd_a(age), r=_hd_r(_hd_a(age
 def _cw_s(a) = clamp((a - 0.08) / 0.92, 0.0, 1.0) ** 1.15
 
 # Crown height curve along comb u in [0..1] (u=0 front above beak, u=1 swept-back rear crown heel).
-def _cb_y(a, u, r=0.0, hy=_hd_hy(a, r), hr=_hd_hr(a, r)) = hy - hr * (0.98 + 0.14 * r) + hr * (1.76 + 0.68 * r) * u
-def _cb_zbot(a, u, r=0.0, hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = hz + hr * (0.30 + 0.28 * sin(pi * clamp(u, 0.02, 0.98)) - 0.16 * u)
-# Organic rounded 6-point single-comb serration (fuller fleshy lobes matching ref_rooster_adult.jpg).
-def _cb_serr(u) = 1.0 - ((0.5 - 0.5 * cos(2.0 * pi * (5.5 * u - 0.32))) ** 1.35)
-def _cb_env(u) = (sin(pi * clamp(u, 0.008, 0.992)) ** 0.42) * (0.64 + 0.44 * sin(pi * clamp((u - 0.18) / 0.82, 0.0, 1.0)))
-def _cb_h(a, u, r=0.0, s=_cw_s(a)) = (0.025 * s * (1.0 + 0.96 * r)) * _cb_env(u) * ((0.58 - 0.14 * r) + (0.42 + 0.14 * r) * _cb_serr(u))
+def _cb_y(a, u, r=0.0, hy=_hd_hy(a, r), hr=_hd_hr(a, r)) = hy - hr * (0.98 + 0.14 * r) + hr * (1.82 + 0.74 * r) * u
+def _cb_zbot(a, u, r=0.0, hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = hz + hr * (0.28 + 0.28 * sin(pi * clamp(u, 0.02, 0.98)) - 0.16 * u)
+# Continuous fleshy single comb with broad rounded organic lobes sweeping gently back (zero thin conical spikes!).
+def _cb_serr(u) = (0.5 + 0.5 * cos(2.0 * pi * (5.5 * u - 0.34))) ** 0.52
+def _cb_env(u) = (sin(pi * clamp(u, 0.008, 0.992)) ** 0.38) * (0.72 + 0.36 * sin(pi * clamp((u - 0.18) / 0.82, 0.0, 1.0)))
+def _cb_h(a, u, r=0.0, s=_cw_s(a)) = (0.024 * s * (1.0 + 0.88 * r)) * _cb_env(u) * (0.68 + 0.32 * _cb_serr(u))
 def _cb_tx(a, u, ang, r=0.0, s=_cw_s(a)) = (
-  (0.0048 * s * (1.0 + 0.44 * r)) * (sin(pi * clamp(u, 0.015, 0.985)) ** 0.44)
-  * (0.52 + 0.48 * ((1.0 - sin(ang)) * 0.5))
-  + 0.0010 * s
+  (0.0058 * s * (1.0 + 0.52 * r)) * (sin(pi * clamp(u, 0.015, 0.985)) ** 0.40)
+  * (0.74 + 0.26 * ((1.0 - sin(ang)) * 0.5))
+  + 0.0014 * s
 )
 
-# Swept-back fleshy organic 6-point single comb (rounded organic points, smooth j=16 cross-section, zero faceted ridge).
+# Swept-back thick fleshy 6-lobe single comb blade (rounded organic lobes leaning softly back, smooth j=16 cross-section).
 def _cb_blade(a, r=0.0, s=_cw_s(a)) = loft(
   [[
     (
-      0.0008 * s * (1.0 + 0.4 * r) * sin(pi * 1.4 * (k / 42.0)) * (0.35 + 0.65 * max(0.0, sin(radians(360.0 * j / 16))))
-        + _cb_tx(a, k / 42.0, radians(360.0 * j / 16), r, s) * cos(radians(360.0 * j / 16)),
-      _cb_y(a, k / 42.0, r) + 0.0044 * s * (1.0 + 0.85 * r) * max(0.0, sin(radians(360.0 * j / 16))) * (0.35 + 0.65 * _cb_serr(k / 42.0)),
-      _cb_zbot(a, k / 42.0, r) + _cb_h(a, k / 42.0, r, s) * (0.5 + 0.5 * sin(radians(360.0 * j / 16)))
+      0.0008 * s * (1.0 + 0.4 * r) * sin(pi * 1.4 * (k / 48.0)) * (0.35 + 0.65 * max(0.0, sin(radians(360.0 * j / 16))))
+        + _cb_tx(a, k / 48.0, radians(360.0 * j / 16), r, s) * cos(radians(360.0 * j / 16)),
+      _cb_y(a, k / 48.0, r) + 0.0058 * s * (1.0 + 0.95 * r) * max(0.0, sin(radians(360.0 * j / 16))) * (0.55 + 0.45 * _cb_serr(k / 48.0)),
+      _cb_zbot(a, k / 48.0, r) + _cb_h(a, k / 48.0, r, s) * (0.5 + 0.5 * sin(radians(360.0 * j / 16)))
     ) for j in range(16)
-  ] for k in range(43)],
+  ] for k in range(49)],
   closed=false
 )
 

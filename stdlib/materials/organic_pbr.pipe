@@ -308,10 +308,10 @@ def mat_avian_body_base(m, a=1.0, r=0.0, res=256, seed=101, zone="hen_body", pom
                ((0.32, 0.12, 0.035) if zone == "hen_tail" else
                 ((0.44, 0.17, 0.048) if zone == "hen_wing" else
                  ((0.56, 0.30, 0.10) if a < 0.70 else (0.40, 0.15, 0.042)))))))),
-    scale=(56.0 if (zone == "rooster_breast" or zone == "hen_body") else 60.0),
-    bump=0.95,
+    scale=(112.0 if zone == "rooster_breast" else (56.0 if zone == "hen_body" else 68.0)),
+    bump=0.92,
     snow=(1.0 if zone == "rooster_breast" else (2.0 if zone == "hen_body" else 0.0)),
-    roughness=(0.44 if zone == "rooster_tail" else (0.64 if (zone == "rooster_neck" or zone == "rooster_breast") else 0.74)),
+    roughness=(0.56 if zone == "rooster_tail" else (0.68 if (zone == "rooster_neck" or zone == "rooster_breast") else 0.74)),
     sheen=(0.24 if zone == "rooster_tail" else 0.18),
     metallic=(0.18 if zone == "rooster_tail" else 0.0),
     subsurface=(0.10 if zone == "rooster_neck" else 0.04),
@@ -319,26 +319,26 @@ def mat_avian_body_base(m, a=1.0, r=0.0, res=256, seed=101, zone="hen_body", pom
   )
 )
 
-# Solid 3D Sculpted Rooster Feather Lock procedural PBR (SH_PLUMAGE, 0 PNGs, silky barb striations + obsidian iridescence).
+# Solid 3D Sculpted Rooster Plume procedural PBR (SH_PLUMAGE, 0 PNGs, silky barb striations + deep obsidian/petrol-blue iridescence).
 def mat_rooster_lock(m, tone="breast") = m | mat(
   shader="plumage",
-  color=((0.009, 0.010, 0.013) if tone == "breast" else
-         ((0.065, 0.014, 0.002) if tone == "hackle" else
-          ((0.058, 0.012, 0.002) if tone == "crown" else
-           ((0.045, 0.009, 0.002) if tone == "wing_covert" else
-            ((0.005, 0.010, 0.018) if tone == "wing_bar" else
-             ((0.032, 0.012, 0.004) if tone == "wing_primary" else (0.002, 0.004, 0.005))))))),
-  color2=((0.028, 0.026, 0.024) if tone == "breast" else
-          ((0.34, 0.115, 0.012) if tone == "hackle" else
-           ((0.22, 0.056, 0.006) if tone == "crown" else
-            ((0.175, 0.036, 0.007) if tone == "wing_covert" else
-             ((0.012, 0.032, 0.052) if tone == "wing_bar" else
-              ((0.145, 0.052, 0.014) if tone == "wing_primary" else (0.005, 0.016, 0.014))))))),
-  scale=(92.0 if (tone == "hackle" or tone == "crown") else (165.0 if tone == "tail" else 84.0)),
+  color=((0.010, 0.011, 0.014) if tone == "breast" else
+         ((0.085, 0.020, 0.003) if tone == "hackle" else
+          ((0.068, 0.014, 0.003) if tone == "crown" else
+           ((0.052, 0.010, 0.003) if tone == "wing_covert" else
+            ((0.008, 0.024, 0.052) if tone == "wing_bar" else
+             ((0.055, 0.018, 0.005) if tone == "wing_primary" else (0.002, 0.004, 0.005))))))),
+  color2=((0.030, 0.028, 0.025) if tone == "breast" else
+          ((0.40, 0.145, 0.014) if tone == "hackle" else
+           ((0.24, 0.064, 0.007) if tone == "crown" else
+            ((0.20, 0.042, 0.008) if tone == "wing_covert" else
+             ((0.022, 0.088, 0.165) if tone == "wing_bar" else
+              ((0.22, 0.078, 0.018) if tone == "wing_primary" else (0.005, 0.015, 0.013))))))),
+  scale=(96.0 if (tone == "hackle" or tone == "crown") else (165.0 if tone == "tail" else 88.0)),
   bump=(0.34 if tone == "tail" else 0.40),
-  snow=(3.0 if tone == "tail" else (4.0 if tone == "wing_bar" else 0.0)),
-  roughness=(0.48 if tone == "tail" else (0.50 if tone == "wing_bar" else (0.68 if (tone == "hackle" or tone == "crown") else 0.80))),
-  sheen=(0.14 if (tone == "tail" or tone == "wing_bar") else 0.06),
+  snow=(3.0 if tone == "tail" else (5.0 if tone == "wing_covert" else (4.0 if tone == "wing_bar" else 0.0))),
+  roughness=(0.76 if tone == "tail" else (0.50 if tone == "wing_bar" else (0.68 if (tone == "hackle" or tone == "crown") else 0.78))),
+  sheen=(0.02 if tone == "tail" else (0.14 if tone == "wing_bar" else 0.06)),
   subsurface=(0.10 if tone == "hackle" else (0.06 if tone == "crown" else 0.02)),
   sss_color=((0.72, 0.28, 0.05) if (tone == "hackle" or tone == "crown") else (0.20, 0.08, 0.04))
 )

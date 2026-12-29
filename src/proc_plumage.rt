@@ -99,22 +99,11 @@ fn onb_tb(n: V3) -> (V3, V3) {
     (v3(rl(1.0) + s * n.x * n.x * a, s * h, -s * n.x), v3(h, s + n.y * n.y * a, -n.y))
 }
 
-struct FeatherCell {
-    height: Real,
-    barbs: Real,
-    rachis: Real,
-    edge_rim: Real,
-    cell_id: Real,
-    dh_x: Real,
-    dh_y: Real,
-}
+struct FeatherCell { height: Real, barbs: Real, rachis: Real, edge_rim: Real, cell_id: Real, dh_x: Real, dh_y: Real }
 
 #[inline(never)]
 fn eval_feather_grid(u: Real, v: Real, barb_freq: Real, warp_v: Real) -> FeatherCell {
-    let mut best = FeatherCell {
-        height: rl(0.0), barbs: rl(0.5), rachis: rl(0.0),
-        edge_rim: rl(0.0), cell_id: rl(0.5), dh_x: rl(0.0), dh_y: rl(0.0),
-    };
+    let mut best = FeatherCell { height: rl(0.0), barbs: rl(0.5), rachis: rl(0.0), edge_rim: rl(0.0), cell_id: rl(0.5), dh_x: rl(0.0), dh_y: rl(0.0) };
     let mut best_score = rl(-1.0);
     let by = v.floor().to_i64_in();
     let mut ry: i64 = -1;
@@ -155,8 +144,8 @@ fn eval_feather_grid(u: Real, v: Real, barb_freq: Real, warp_v: Real) -> Feather
                         let dbu = cb * sgn_u * rl(1.18) * rl(0.28) * vane;
                         let dbv = -cb * rl(0.82) * rl(0.24) * vane;
                         let dru = -lu * rl(480.0) * rachis * rl(0.04);
-                        let ddu = -lu * rl(1.35) * vane;
-                        let ddv = (rl(0.65) - rl(1.1) * lv) * vane;
+                        let ddu = -lu * rl(0.58) * vane;
+                        let ddv = (rl(0.35) - rl(0.60) * lv) * vane;
                         best.dh_x = dbu + dru + ddu;
                         best.dh_y = dbv + ddv;
                     }
@@ -199,12 +188,12 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
         b_side = unit_or_z(uv[1]);
     }
 
-    let local_scale = scale * (rl(1.0) + rl(1.2) * sstep(rl(0.72), rl(0.92), hz));
+    let local_scale = scale * (rl(1.0) + rl(1.5) * sstep(rl(0.70), rl(0.92), hz));
     let warp_n = pl_fbm3(local.mul(local_scale * rl(0.35)).add(vf(3.1, 7.4, 1.9)), 3) - rl(0.5);
     let fine_n = pl_fbm3(local.mul(local_scale * rl(1.4)).add(vf(9.2, 2.7, 5.3)), 2);
     let is_lock = tract_mode <= rl(0.5) || tract_mode >= rl(2.5);
     let fc = if is_lock {
-        let bp = (local.dot(b_side) * rl(4.4) - local.dot(t_flow) * rl(2.1)) * local_scale + warp_n * rl(3.0);
+        let bp = (local.dot(b_side) * rl(4.6) - local.dot(t_flow) * rl(2.2)) * local_scale + warp_n * rl(3.0);
         let (sb, cb) = (bp.sin(), bp.cos());
         let bs = rl(0.5) + rl(0.5) * sb;
         FeatherCell {
@@ -215,9 +204,9 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
     } else if is_card && uv[0].z > rl(0.0) {
         eval_feather_grid((uv[0].x - rl(0.5)) * rl(2.2), uv[0].y * rl(1.4), rl(46.0), warp_n * rl(0.4))
     } else {
-        let v_along = (local.y * rl(0.72) - local.z * rl(0.69)) * local_scale * rl(0.64) + warp_n * rl(0.22);
-        let fc_d = eval_feather_grid(local.x * local_scale + warp_n * rl(0.18), v_along, rl(42.0), warp_n);
-        let fc_l = eval_feather_grid((local.z * rl(0.72) + local.y * rl(0.69)) * local_scale + warp_n * rl(0.18), v_along, rl(42.0), warp_n);
+        let v_along = (local.y * rl(0.72) - local.z * rl(0.69)) * local_scale * (rl(0.68) - rl(0.32) * neck_w) + warp_n * rl(0.20);
+        let fc_d = eval_feather_grid(local.x * local_scale + warp_n * rl(0.16), v_along, rl(76.0), warp_n);
+        let fc_l = eval_feather_grid((local.z * rl(0.72) + local.y * rl(0.69)) * local_scale + warp_n * rl(0.16), v_along, rl(76.0), warp_n);
         let bl = pl_height_blend(fc_d.height, fc_l.height, sstep(rl(0.32), rl(0.76), n.x.abs()), rl(0.18));
         FeatherCell {
             height: fc_d.height + (fc_l.height - fc_d.height) * bl, barbs: fc_d.barbs + (fc_l.barbs - fc_d.barbs) * bl,
@@ -233,18 +222,17 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
     let pap_h = sstep(rl(0.18), rl(0.84), rl(0.56) * p0v + rl(0.44) * p1v);
     let pap_g = p0g.mul(rl(0.55)).add(p1g.mul(rl(0.85)));
     if tract_mode > rl(0.5) && tract_mode < rl(1.5) {
-        let mut c_breast = vf(0.010, 0.012, 0.015).lerp(vf(0.028, 0.030, 0.035), fc.height);
-        c_breast = c_breast.lerp(vf(0.12, 0.048, 0.014), fc.edge_rim * rl(0.45));
-        let c_back = vf(0.040, 0.008, 0.003).lerp(vf(0.145, 0.034, 0.008), clamp(fc.height + rl(0.16) * fc.edge_rim, rl(0.0), rl(1.0)));
-        let c_hackle = vf(0.075, 0.016, 0.003).lerp(vf(0.32, 0.110, 0.012), clamp(rl(0.24) + rl(0.56) * fc.barbs + rl(0.20) * fc.rachis, rl(0.0), rl(1.0)));
-        let c_crown = vf(0.068, 0.013, 0.003).lerp(vf(0.22, 0.056, 0.007), fc.height);
-        let m_back = sstep(rl(-0.08), rl(0.38), hy + warp_n * rl(0.22)) * sstep(rl(0.24), rl(0.54), hz + warp_n * rl(0.16));
-        let m_hackle = sstep(rl(0.42), rl(0.68), hz + warp_n * rl(0.18)) * sstep(rl(0.28), rl(-0.10), hy + warp_n * rl(0.20));
-        let m_crown = sstep(rl(0.74), rl(0.90), hz + warp_n * rl(0.10));
-        face_mask = sstep(rl(0.76), rl(0.85), hz) * sstep(rl(-0.15), rl(-0.32), hy);
+        let mut c_breast = vf(0.006, 0.007, 0.009).lerp(vf(0.020, 0.022, 0.026), fc.height);
+        c_breast = c_breast.lerp(vf(0.072, 0.028, 0.008), fc.edge_rim * rl(0.42));
+        let c_back = vf(0.036, 0.007, 0.002).lerp(vf(0.155, 0.036, 0.006), clamp(fc.height + rl(0.16) * fc.edge_rim, rl(0.0), rl(1.0)));
+        let c_hackle = vf(0.052, 0.010, 0.002).lerp(vf(0.245, 0.072, 0.007), clamp(rl(0.20) + rl(0.58) * fc.barbs + rl(0.22) * fc.rachis, rl(0.0), rl(1.0)));
+        let c_crown = vf(0.042, 0.008, 0.002).lerp(vf(0.140, 0.032, 0.005), fc.height);
+        let m_back = sstep(rl(-0.06), rl(0.36), hy + warp_n * rl(0.20)) * sstep(rl(0.24), rl(0.52), hz + warp_n * rl(0.14));
+        let m_hackle = sstep(rl(0.40), rl(0.64), hz + warp_n * rl(0.16)) * sstep(rl(0.30), rl(-0.08), hy + warp_n * rl(0.18));
+        face_mask = sstep(rl(0.75), rl(0.83), hz) * sstep(rl(0.92), rl(0.85), hz) * sstep(rl(-0.24), rl(-0.37), hy);
         col = c_breast.lerp(c_back, pl_height_blend(fc.height, fc.height * rl(0.95) + rl(0.08), m_back, rl(0.22)));
-        col = col.lerp(c_hackle, pl_height_blend(fc.height, fc.height + rl(0.12), m_hackle, rl(0.20)));
-        col = col.lerp(c_crown, pl_height_blend(fc.height, fc.height + rl(0.06), m_crown, rl(0.18)));
+        col = col.lerp(c_hackle, pl_height_blend(fc.height, fc.height + rl(0.14), m_hackle, rl(0.20)));
+        col = col.lerp(c_crown, pl_height_blend(fc.height, fc.height + rl(0.08), sstep(rl(0.74), rl(0.88), hz + warp_n * rl(0.08)), rl(0.18)));
         col = col.lerp(vf(0.052, 0.0030, 0.0030).lerp(vf(0.145, 0.0062, 0.0060), pap_h), face_mask);
     } else if tract_mode >= rl(1.5) && tract_mode < rl(2.5) {
         let c_torso = vf(0.048, 0.014, 0.005).lerp(vf(0.175, 0.058, 0.016), clamp(fc.height * rl(0.85) + rl(0.20) * fc.edge_rim, rl(0.0), rl(1.0)));
@@ -255,28 +243,34 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
         col = col.lerp(c_belly, pl_height_blend(fc.height, fc.height + rl(0.06), sstep(rl(0.34), rl(0.14), hz + warp_n * rl(0.14)), rl(0.24)));
         col = col.lerp(vf(0.055, 0.0032, 0.0034).lerp(vf(0.15, 0.0068, 0.0065), pap_h), face_mask);
     } else if tract_mode >= rl(2.5) {
-        let is_bar = tract_mode >= rl(3.5);
-        let cos_i = clamp((if is_bar { rl(0.36) } else { rl(0.28) }) + rl(0.52) * (if is_bar { n.x.abs() } else { n.z.abs() }) + rl(0.16) * fc.barbs, rl(0.0), rl(1.0));
-        let opd = rl(2.0 * 1.68) * (if is_bar { rl(472.0) } else { rl(522.0) }) * fmax(rl(1.0) - (rl(1.0) - cos_i * cos_i) / rl(2.8224), rl(0.08)).sqrt();
-        let (ir, ig, ib) = (rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(635.0) + rl(0.55)).cos(), rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(532.0) + rl(0.05)).cos(), rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(465.0) - rl(0.45)).cos());
-        let sc = if is_bar { vf(0.012, 0.058, 0.105) } else { vf(0.004, 0.036, 0.030) };
-        col = m.color.lerp(m.color2, clamp(rl(0.20) + rl(0.50) * fc.height, rl(0.0), rl(1.0))).add(v3(ir, ig, ib).hadamard(sc).mul(rl(0.40) + rl(0.60) * fc.barbs));
-        irid_rough = if is_bar { rl(0.52) } else { rl(0.48) };
+        let is_wing = tract_mode >= rl(3.5);
+        let broad = clamp(rl(0.15) + rl(0.85) * n.x.abs(), rl(0.0), rl(1.0));
+        let cos_i = clamp(rl(0.30) + rl(0.52) * (if is_wing { n.x.abs() } else { n.z.abs() }) + rl(0.16) * fc.barbs, rl(0.0), rl(1.0));
+        let opd = rl(2.0 * 1.68) * (if is_wing { rl(464.0) } else { rl(520.0) }) * fmax(rl(1.0) - (rl(1.0) - cos_i * cos_i) / rl(2.8224), rl(0.08)).sqrt();
+        let iv = v3(rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(635.0) + rl(0.55)).cos(), rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(532.0) + rl(0.05)).cos(), rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(465.0) - rl(0.45)).cos());
+        if is_wing {
+            let m_bar = sstep(rl(0.28), rl(0.38), hz + warp_n * rl(0.06)) * sstep(rl(0.58), rl(0.46), hz + warp_n * rl(0.06));
+            col = col.lerp(vf(0.004, 0.016, 0.028).add(iv.hadamard(vf(0.004, 0.044, 0.072))), m_bar);
+            irid_rough = rl(0.68) - rl(0.18) * m_bar;
+        } else {
+            col = m.color.lerp(m.color2, clamp(rl(0.16) + rl(0.48) * fc.height, rl(0.0), rl(1.0))).add(iv.hadamard(vf(0.004, 0.048, 0.038)).mul(broad * (rl(0.42) + rl(0.58) * fc.barbs))).mul(rl(0.18) + rl(0.82) * broad);
+            irid_rough = rl(0.92) - rl(0.34) * broad;
+        }
     }
 
-    let ao_f = rl(0.62) + rl(0.40) * clamp(fc.height * rl(0.85) + rl(0.15) * fine_n, rl(0.0), rl(1.0));
+    let ao_f = rl(0.52) + rl(0.52) * clamp(fc.height * rl(0.85) + rl(0.15) * fine_n, rl(0.0), rl(1.0));
     let root_ao = ao_f + ((rl(0.74) + rl(0.26) * pap_h) - ao_f) * face_mask;
     let cv_f = rl(0.86) + rl(0.28) * fc.cell_id;
     let base = col.mul(root_ao * (cv_f + (rl(1.0) - cv_f) * face_mask));
     let base_r = if irid_rough > rl(0.0) { irid_rough } else { m.roughness };
-    let r_f = clamp(base_r + (rl(0.5) - fc.barbs) * rl(0.10) - fc.rachis * rl(0.08), rl(0.42), rl(0.92));
+    let r_f = clamp(base_r + (rl(0.5) - fc.barbs) * rl(0.10) - fc.rachis * rl(0.08), rl(0.44), rl(0.92));
     let rough = r_f + ((rl(0.66) - rl(0.06) * pap_h) - r_f) * face_mask;
-    let sheen = -fmax(m.sheen, rl(0.08)) * (rl(1.0) - face_mask);
-    let asp = rl(0.68) + (rl(1.0) - rl(0.68)) * face_mask;
+    let sheen = -fmax(m.sheen, rl(0.06)) * (rl(1.0) - face_mask);
+    let asp = rl(0.66) + (rl(1.0) - rl(0.66)) * face_mask;
     if bump > rl(0.0) {
         let aa = clamp(rl(1.0) - fp * scale * rl(0.30), rl(0.0), rl(1.0));
         let (dpx, dpy) = (pap_g.dot(b_side) * rl(0.42), pap_g.dot(t_flow) * rl(0.42));
-        n = pl_rnm_perturb(n, b_side, t_flow, fc.dh_x + (dpx - fc.dh_x) * face_mask, fc.dh_y + (dpy - fc.dh_y) * face_mask, bump * (if is_lock { rl(0.42) } else { rl(0.55) }) * aa);
+        n = pl_rnm_perturb(n, b_side, t_flow, fc.dh_x + (dpx - fc.dh_x) * face_mask, fc.dh_y + (dpy - fc.dh_y) * face_mask, bump * (if is_lock { rl(0.38) } else { rl(0.64) }) * aa);
     }
     PlumageOut { base, rough, sheen, asp, bt: t_flow, n }
 }
