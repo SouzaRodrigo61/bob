@@ -304,10 +304,11 @@ void renderG1TemplatesBoard(const ArenaContext& ctx, const std::string& outPath)
 
 void renderG2Cap10Split(const ArenaContext& ctx, const RenderTarget& rt, const std::string& outPath) {
     uint32_t halfW = rt.width / 2;
-    FrameUniforms uHead = makeStudioUniforms({{0.21f, -0.21f, 0.52f}, {0.0f, -0.125f, 0.495f}, {0, 0, 1}, 32.0f},
-                                             float(halfW) / float(rt.height), 0, true);
-    FrameUniforms uFeet = makeStudioUniforms({{0.26f, -0.18f, 0.11f}, {0.0f, 0.0f, 0.070f}, {0, 0, 1}, 34.0f},
-                                             float(rt.width - halfW) / float(rt.height), 0, true);
+    uint32_t gap = 4;
+    FrameUniforms uHead = makeStudioUniforms({{0.26f, -0.24f, 0.52f}, {0.0f, -0.125f, 0.498f}, {0, 0, 1}, 34.0f},
+                                             float(halfW - gap) / float(rt.height), 0, true);
+    FrameUniforms uFeet = makeStudioUniforms({{0.31f, -0.21f, 0.12f}, {0.0f, 0.0f, 0.072f}, {0, 0, 1}, 34.0f},
+                                             float(rt.width - halfW - gap) / float(rt.height), 0, true);
     id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
     encodeShadowPass(cmd, ctx, uHead, true, true, false, 0);
 
@@ -316,16 +317,16 @@ void renderG2Cap10Split(const ArenaContext& ctx, const RenderTarget& rt, const s
     rp.colorAttachments[0].resolveTexture = rt.resolveColor;
     rp.colorAttachments[0].loadAction = MTLLoadActionClear;
     rp.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
-    rp.colorAttachments[0].clearColor = MTLClearColorMake(0.36, 0.46, 0.60, 1.0);
+    rp.colorAttachments[0].clearColor = MTLClearColorMake(0.10, 0.11, 0.12, 1.0);
     rp.depthAttachment.texture = rt.msaaDepth;
     rp.depthAttachment.loadAction = MTLLoadActionClear;
     rp.depthAttachment.storeAction = MTLStoreActionDontCare;
     rp.depthAttachment.clearDepth = 1.0;
 
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rp];
-    [enc setViewport:MTLViewport{0.0, 0.0, double(halfW), double(rt.height), 0.0, 1.0}];
+    [enc setViewport:MTLViewport{0.0, 0.0, double(halfW - gap), double(rt.height), 0.0, 1.0}];
     drawRoosterPass(enc, ctx, uHead, true, true, false, true, false, 0);
-    [enc setViewport:MTLViewport{double(halfW), 0.0, double(rt.width - halfW), double(rt.height), 0.0, 1.0}];
+    [enc setViewport:MTLViewport{double(halfW + gap), 0.0, double(rt.width - halfW - gap), double(rt.height), 0.0, 1.0}];
     drawRoosterPass(enc, ctx, uFeet, true, true, false, true, false, 0);
     [enc endEncoding];
     [cmd commit];
@@ -442,8 +443,8 @@ int main(int argc, char** argv) {
         renderSingleShot(ctx, rt1024, {{0.00f,  1.12f, 0.38f}, {0.0f, 0.05f, 0.29f}, {0,0,1}, 36.0f}, 0, true, true, false, true, false, showcaseDir + "/g2_cap_03_rear.png");
         renderSingleShot(ctx, rt1024, {{0.00f, -0.02f, 1.24f}, {0.0f, 0.04f, 0.28f}, {0,-1,0}, 36.0f}, 0, true, true, false, true, false, showcaseDir + "/g2_cap_04_top.png");
         renderSingleShot(ctx, rt1024, hero34, 0, true, true, false, true, false, showcaseDir + "/g2_cap_05_three_quarter.png");
-        renderSingleShot(ctx, rt1024, {{0.30f, -0.25f, 0.46f}, {0.0f, -0.10f, 0.44f}, {0,0,1}, 34.0f}, 0, true, true, false, true, false, showcaseDir + "/g2_cap_06_macro_neck.png");
-        renderSingleShot(ctx, rt1024, {{0.26f, -0.36f, 0.31f}, {0.0f, -0.06f, 0.29f}, {0,0,1}, 34.0f}, 0, true, true, false, true, false, showcaseDir + "/g2_cap_07_macro_breast.png");
+        renderSingleShot(ctx, rt1024, {{0.38f, -0.29f, 0.48f}, {0.0f, -0.105f, 0.465f}, {0,0,1}, 36.0f}, 0, true, true, false, true, false, showcaseDir + "/g2_cap_06_macro_neck.png");
+        renderSingleShot(ctx, rt1024, {{0.38f, -0.48f, 0.35f}, {0.0f, -0.04f, 0.32f}, {0,0,1}, 36.0f}, 0, true, true, false, true, false, showcaseDir + "/g2_cap_07_macro_breast.png");
         renderSingleShot(ctx, rt1024, {{0.38f,  0.04f, 0.29f}, {0.05f, 0.04f, 0.28f}, {0,0,1}, 34.0f}, 0, true, true, false, true, false, showcaseDir + "/g2_cap_08_macro_wing.png");
         renderSingleShot(ctx, rt1024, {{0.56f,  0.38f, 0.39f}, {0.0f, 0.16f, 0.34f}, {0,0,1}, 36.0f}, 0, true, true, false, true, false, showcaseDir + "/g2_cap_09_tail_silhouette.png");
         renderG2Cap10Split(ctx, rt1024, showcaseDir + "/g2_cap_10_feet_comb_beak.png");

@@ -226,44 +226,50 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         return float4(linearToSRGB(acesTonemap(rad)), 1.0f);
     }
 
-    // Organic Aperiodic Feather Barb Micro-Fibers (stretched fBM noise — ZERO periodic sine-wave FFT peaks!)
+    // Crisp Asymmetric Diagonal Feather Barbs + Analytic Normal Relief + Contact AO + Split Barbs
     float barbGroove = 0.5f, edgeThinness = 0.0f;
     if (matId == 5 || matId == 6) {
         float absU = abs(u), sideSign = (u >= 0.0f) ? 1.0f : -1.0f;
         float slope = 1.0f / max(tan(clamp(barbAngle, 0.22f, 1.35f)), 0.15f);
-        float barbCoord = (vCoord - absU * slope * 0.28f);
+        float barbCoord = (vCoord - absU * slope * 0.32f);
 
-        // Anisotropic stretched multi-octave noise along barb direction (zero periodic FFT harmonics!)
-        float jFreq = 0.72f + 0.58f * fract(seed01 * 19.37f);
-        float2 fUv1 = float2(barbCoord * 36.0f * jFreq + seed01 * 37.0f, absU * 4.5f + sideSign * 2.3f);
-        float2 fUv2 = float2(barbCoord * 78.0f * jFreq + seed01 * 71.0f, absU * 9.0f + seed01 * 13.0f);
-        float fw = max(fwidth(barbCoord * 36.0f), 1e-4f);
-        float aaFade = smoothstep(0.65f, 0.12f, fw);
+        // Per-feather jittered diagonal keratin barbs (fwidth band-limited — crisp in macro, zero moire at distance!)
+        float jFreq = 0.74f + 0.54f * fract(seed01 * 19.37f);
+        float2 fUv1 = float2(barbCoord * 48.0f * jFreq + seed01 * 37.0f, absU * 4.5f + sideSign * 2.3f);
+        float2 fUv2 = float2(barbCoord * 105.0f * jFreq + seed01 * 71.0f, absU * 10.0f + seed01 * 13.0f);
+        float fw = max(fwidth(barbCoord * 48.0f), 1e-4f);
+        float aaFade = smoothstep(0.65f, 0.08f, fw);
         float fiber1 = noise2(fUv1);
         float fiber2 = noise2(fUv2);
-        barbGroove = lerp(0.5f, fiber1 * 0.65f + fiber2 * 0.35f, aaFade);
+        // Subtle warped diagonal barb ridge (non-periodic) for unmistakable keratin barb lines in G1 & macros
+        float barbWarp = barbCoord * 44.0f * jFreq + fiber1 * 1.15f;
+        float ridge = 0.5f + 0.5f * sin(barbWarp * BIO_TWO_PI + seed01 * 31.0f);
+        barbGroove = lerp(0.5f, ridge * 0.45f + fiber1 * 0.35f + fiber2 * 0.20f, aaFade);
 
-        // Soft organic barb splits only near outer margin (solid 4x MSAA geometric silhouette, zero stipple!)
+        // Organic split-barb notches along feather margins
         float plumZone = smoothstep(plumFrac + 0.12f, max(plumFrac - 0.15f, 0.0f), vCoord);
-        float looseFactor = saturate((1.0f - barbZip) * 0.95f + plumZone * 0.60f);
-        float splitNoise = noise2(float2(barbCoord * 16.0f * jFreq + seed01 * 29.0f, sideSign * 3.7f));
+        float looseFactor = saturate((1.0f - barbZip) * 0.95f + plumZone * 0.65f);
+        float splitNoise = noise2(float2(barbCoord * 20.0f * jFreq + seed01 * 29.0f, sideSign * 3.7f));
         float edgeDist = 1.0f - absU;
-        float cutAmt = smoothstep(0.64f - looseFactor * 0.20f, 0.92f - looseFactor * 0.12f, splitNoise)
-                     * (0.04f + 0.24f * looseFactor);
+        float cutAmt = smoothstep(0.60f - looseFactor * 0.20f, 0.90f - looseFactor * 0.12f, splitNoise)
+                     * (0.06f + 0.26f * looseFactor);
         if (renderMode != 2 && rachisMask < 0.25f && edgeDist < cutAmt) discard;
 
-        // Subtle organic normal perturbation along barb fibers (band-limited)
-        float fdx = noise2(fUv1 + float2(0.4f, 0.0f)) - fiber1;
+        // Strong analytic diagonal barb normal perturbation so light catches every barb!
+        float fdx = (noise2(fUv1 + float2(0.35f, 0.0f)) - fiber1) * 0.55f
+                  + cos(barbWarp * BIO_TWO_PI + seed01 * 31.0f) * 0.28f;
         float3 acrossBarb = bioSafeNormalize(t * cos(barbAngle) - b * sideSign * sin(barbAngle), b);
-        n = bioSafeNormalize(n + acrossBarb * (fdx * 0.32f * aaFade * (1.0f - rachisMask * 0.7f)), n);
+        n = bioSafeNormalize(n + acrossBarb * (fdx * aaFade * (1.0f - rachisMask * 0.65f)), n);
 
-        // Root-to-tip self-shading depth + per-feather melanin micro-variation
-        float rootDepth = 0.66f + 0.38f * smoothstep(0.0f, 0.85f, vCoord);
-        float melaninVar = 0.84f + 0.32f * fract(seed01 * 37.91f);
+        // Deep root-to-tip contact AO + per-feather melanin variation + subtle laced rim (eliminates flat gray breast!)
+        float rootAO = 0.44f + 0.62f * smoothstep(0.0f, 0.72f, vCoord);
+        float melaninVar = 0.78f + 0.44f * fract(seed01 * 37.91f);
+        float rimLace = smoothstep(0.55f, 0.95f, absU) * smoothstep(0.35f, 0.90f, vCoord);
         float rachisHighlight = smoothstep(0.35f, 0.85f, rachisMask);
-        albedo *= rootDepth * melaninVar;
-        albedo = lerp(albedo * (0.86f + 0.28f * barbGroove), albedo * 0.74f + float3(0.035f, 0.03f, 0.025f), rachisHighlight);
-        albedo = lerp(albedo, lerp(albedo, float3(0.18f, 0.16f, 0.14f), 0.35f), plumZone * 0.60f);
+        albedo *= rootAO * melaninVar;
+        albedo += albedo * rimLace * 0.28f + float3(0.015f, 0.012f, 0.010f) * rimLace;
+        albedo = lerp(albedo * (0.80f + 0.40f * barbGroove), albedo * 0.72f + float3(0.045f, 0.038f, 0.030f), rachisHighlight);
+        albedo = lerp(albedo, lerp(albedo, float3(0.16f, 0.14f, 0.12f), 0.35f), plumZone * 0.60f);
         edgeThinness = saturate((1.0f - edgeDist) * (1.0f - rachisHighlight) * (0.65f + 0.35f * looseFactor));
     }
 
@@ -338,19 +344,23 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         radiance += evalHemisphereIBL(n, albedo, envInt);
     } else if (matId == 2 || matId == 3) {
         if (matId == 3) {
-            // Organic arched overlapping avian tarsal scutes (NOT flat cylindrical bricks!)
-            float arch = 0.38f * sin(u * 4.0f * BIO_TWO_PI);
-            float scuteRow = inp.worldPos.z * 82.0f + arch;
+            // Crisp horizontal arched overlapping avian tarsal & toe scutes with earthy cavity seams
+            float arch = 0.28f * sin(u * 3.0f * BIO_TWO_PI);
+            float scuteRow = inp.worldPos.z * 96.0f + vCoord * 18.0f + arch;
             float rowIdx = floor(scuteRow), rowF = fract(scuteRow);
-            float colF = fract(u * 3.5f + 0.5f * fmod(rowIdx, 2.0f));
-            float archEdge = smoothstep(0.0f, 0.22f, rowF) * smoothstep(1.0f, 0.76f, rowF)
-                           * smoothstep(0.0f, 0.18f, colF) * smoothstep(1.0f, 0.82f, colF);
-            float micro = noise2(float2(u * 40.0f, inp.worldPos.z * 160.0f));
-            n = bioSafeNormalize(n + t * ((0.45f - rowF) * 0.55f) + b * ((0.5f - colF) * 0.25f), n);
-            albedo *= (0.78f + 0.26f * archEdge) * (0.94f + 0.12f * micro);
+            float colF = fract(u * 3.0f + 0.5f * fmod(rowIdx, 2.0f));
+            float rowEdge = smoothstep(0.0f, 0.16f, rowF) * smoothstep(1.0f, 0.80f, rowF);
+            float colEdge = smoothstep(0.0f, 0.10f, colF) * smoothstep(1.0f, 0.90f, colF);
+            float archEdge = rowEdge * lerp(0.55f, 1.0f, colEdge);
+            float micro = noise2(float2(u * 44.0f, inp.worldPos.z * 180.0f));
+            float dirtSeam = 1.0f - archEdge;
+            n = bioSafeNormalize(n + t * ((0.45f - rowF) * 0.70f) + b * ((0.5f - colF) * 0.18f), n);
+            albedo = lerp(albedo * (0.90f + 0.16f * micro), float3(0.24f, 0.18f, 0.09f), dirtSeam * 0.65f);
         } else {
-            float stria = noise2(float2(u * 55.0f, vCoord * 9.0f));
-            albedo *= (0.93f + 0.12f * stria);
+            // Beak/spur keratin growth striations + darker culmen/tomia shading
+            float stria = noise2(float2(u * 62.0f, vCoord * 14.0f));
+            float culmen = smoothstep(0.3f, 0.9f, n.z);
+            albedo = lerp(albedo, albedo * 0.72f, culmen * 0.45f) * (0.90f + 0.16f * stria);
         }
         KeratinParams kp;
         kp.albedo = albedo; kp.ior = 1.54f; kp.growthTangent = t;
@@ -363,15 +373,20 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         radiance += evalKeratinBRDF(kp, n, v, fillL, fillCol);
         radiance += evalHemisphereIBL(n, albedo, envInt);
     } else if (matId == 4) {
+        // Expressive wet avian eye: fibrous amber-orange iris + dark limbal ring + deep pupil + crisp corneal glint
         float2 eyeUV = float2(u, vCoord) * 2.0f - 1.0f;
         float r = length(eyeUV);
-        float3 irisCol = lerp(float3(0.88f, 0.38f, 0.04f), float3(0.45f, 0.14f, 0.02f), smoothstep(0.86f, 0.96f, r));
-        float3 eyeAlb = lerp(float3(0.01f, 0.01f, 0.01f), irisCol, smoothstep(0.36f, 0.44f, r));
+        float ang = atan2(eyeUV.y, eyeUV.x);
+        float irisFibers = noise2(float2(ang * 9.0f, r * 14.0f));
+        float3 irisCol = lerp(float3(0.95f, 0.44f, 0.04f), float3(0.58f, 0.18f, 0.02f), smoothstep(0.45f, 0.90f, r));
+        irisCol *= (0.85f + 0.30f * irisFibers);
+        irisCol = lerp(irisCol, float3(0.08f, 0.03f, 0.01f), smoothstep(0.84f, 0.96f, r)); // dark limbal ring
+        float3 eyeAlb = lerp(float3(0.008f, 0.008f, 0.010f), irisCol, smoothstep(0.34f, 0.42f, r));
         float3 h = bioSafeNormalize(v + keyL, n);
-        float spec = bioDGGX(saturate(dot(n, h)), 0.04f) * bioVSmithGGXCorrelated(max(dot(n, v), BIO_EPS), saturate(dot(n, keyL)), 0.04f);
-        float fres = bioFresnelDielectric(saturate(dot(v, h)), 1.0f, 1.42f);
+        float spec = bioDGGX(saturate(dot(n, h)), 0.032f) * bioVSmithGGXCorrelated(max(dot(n, v), BIO_EPS), saturate(dot(n, keyL)), 0.032f);
+        float fres = bioFresnelDielectric(saturate(dot(v, h)), 1.0f, 1.44f);
         radiance = eyeAlb * (saturate(dot(n, keyL)) * shadowedKeyCol * BIO_INV_PI + evalHemisphereIBL(n, float3(1.0f), envInt))
-                 + float3(spec * fres * saturate(dot(n, keyL))) * shadowedKeyCol * 2.0f;
+                 + float3(spec * fres * saturate(dot(n, keyL))) * shadowedKeyCol * 2.8f;
     } else {
         // Silky, matte-anisotropic biological feather BRDF (ZERO harsh white plastic glare!)
         float ca = cos(barbAngle), sa = sin(barbAngle);
@@ -397,15 +412,15 @@ float4 fs_main(VSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
 
         if (matId == 6 && inp.layer_irid.z > 0.01f) {
             IridescenceParams ip;
-            ip.baseAlbedo = albedo;
-            ip.roughness = 0.36f; // silky velvety structural iridescence, never chrome mirror!
+            ip.baseAlbedo = float3(0.015f, 0.042f, 0.036f);
+            ip.roughness = 0.48f; // velvety dark emerald/petrol-blue iridescence — ZERO white plastic glare!
             ip.filmThicknessNm = inp.layer_irid.w + 26.0f * (vCoord - 0.5f);
             ip.filmIOR = 1.72f; ip.baseIOR = 1.56f; ip.mediumIOR = 1.0f;
-            ip.braggStrength = 0.55f; ip.braggLayers = 4.0f;
-            ip.mixWeight = inp.layer_irid.z;
+            ip.braggStrength = 0.42f; ip.braggLayers = 4.0f;
+            ip.mixWeight = inp.layer_irid.z * 0.72f;
 
-            float3 iridKey = evalIridescenceBRDF(ip, n, v, keyL, shadowedKeyCol);
-            float3 iridFill = evalIridescenceBRDF(ip, n, v, fillL, fillCol);
+            float3 iridKey = evalIridescenceBRDF(ip, n, v, keyL, shadowedKeyCol) * 0.55f;
+            float3 iridFill = evalIridescenceBRDF(ip, n, v, fillL, fillCol) * 0.65f;
             float mixW = saturate(inp.layer_irid.z) * 0.62f * (1.0f - 0.5f * rachisMask);
             radiance = lerp(radiance, iridKey + iridFill + featherIbl * 0.85f, mixW);
         }

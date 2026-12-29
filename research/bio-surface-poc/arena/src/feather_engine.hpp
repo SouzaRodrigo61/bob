@@ -300,9 +300,11 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
 
             // Strict 3D ocular, facial-mask, beak & comb exclusion (zero feathers covering eye or red cheek!)
             Vec3 eyeL{-0.022f, -0.127f, 0.498f}, eyeR{0.022f, -0.127f, 0.498f};
-            if (length(pos - eyeL) < 0.028f || length(pos - eyeR) < 0.028f) continue;
-            if (pos.z > 0.456f && pos.y < -0.098f && pos.z < 0.514f) continue;
-            if (pos.z > 0.480f && pos.y < -0.132f) continue; // beak & fore-comb exclusion
+            if (length(pos - eyeL) < 0.024f || length(pos - eyeR) < 0.024f) continue;
+            if (pos.z > 0.460f && pos.y < -0.100f && pos.z < 0.514f) continue;
+            if (pos.z > 0.480f && pos.y < -0.132f) continue;
+            // Keep anterior wing bow filled while preventing clipping into front sternum
+            if (tb.tractId == 6 && pos.y < -0.038f) continue;
 
             Vec3 flow = evaluateDirectionField(tb.tractId, pos, nrm);
             Vec3 side = normalize(cross(flow, nrm), {1, 0, 0});
@@ -341,28 +343,80 @@ inline RoosterPlumageData generateRoosterPlumage(const BareMesh& bare, uint32_t 
         }
     }
 
-    // Tail rectrices (Tract 7) & sweeping iridescent sickles (Tract 10):
-    // Tight sagittal inverted-V fan (|yaw| <= 12..16 deg, ZERO palm-tree lateral splay in rear view!)
-    for (int i = 0; i < 24; ++i) {
-        float sx = (i % 2 == 0) ? -1.0f : 1.0f;
-        float rank = float(i / 2) / 11.0f;
-        Vec3 root = {sx * lerpf(0.004f, 0.018f, rank), lerpf(0.145f, 0.134f, rank), lerpf(0.326f, 0.296f, rank)};
-        Vec3 flow = normalize({sx * lerpf(0.04f, 0.15f, rank), lerpf(0.60f, 0.86f, rank), lerpf(0.80f, 0.28f, rank)});
-        // Normal oriented upward-forward in sagittal plane so arch curves backward & down, NOT sideways!
-        Vec3 nrm = normalize({sx * lerpf(0.18f, 0.35f, rank), -0.68f, 0.68f});
-        emitInstance(7, 3, 3, 0, 0.33f, 0.33f, root, nrm, flow, 0.06f,
-                     lerpf(0.74f, 0.56f, rank) * rng.range(0.95f, 1.05f),
-                     lerpf(1.12f, 0.92f, rank), 0.002f + rank * 0.001f, rng.next01(), (i % 3 == 0));
+    // Facial micro-feather transition ring (4-8mm micro-feathers around organic curved cheek/earlobe/brow border!)
+    for (int side : {-1, 1}) {
+        float sx = float(side);
+        for (int k = 0; k < 180; ++k) {
+            float t = float(k) / 179.0f;
+            float ang = lerpf(-0.62f * kPi, 0.58f * kPi, t); // wraps rear & bottom & top brow of facial mask
+            float radY = 0.024f + rng.range(0.0f, 0.013f);
+            float radZ = 0.020f + rng.range(0.0f, 0.012f);
+            Vec3 pos = {sx * lerpf(0.022f, 0.025f, rng.next01()),
+                        -0.118f + std::cos(ang) * radY,
+                        0.492f + std::sin(ang) * radZ};
+            if (pos.y < -0.112f && pos.z > 0.474f && pos.z < 0.508f) continue; // keep eye & red cheek 100% clear
+            Vec3 nrm = normalize({sx * 0.90f, std::cos(ang) * 0.35f, std::sin(ang) * 0.35f});
+            Vec3 flow = normalize({sx * 0.08f, 0.55f, -0.82f});
+            if (pos.z > 0.506f) flow = normalize({sx * 0.05f, 0.96f, -0.25f}); // brow flows strictly back
+            float distGrow = smoothstep(0.022f, 0.036f, std::hypot(pos.y + 0.122f, pos.z - 0.494f));
+            float lenS = lerpf(0.14f, 0.34f, distGrow) * rng.range(0.85f, 1.15f);
+            float widS = lerpf(0.18f, 0.36f, distGrow) * rng.range(0.85f, 1.15f);
+            emitInstance(8, 0, 3, 0, 0.33f, 0.33f, pos, nrm, flow, 0.06f, lenS, widS, 0.0014f, rng.next01(), false);
+        }
     }
+
+    // Cervical-pectoral collar & anterior shoulder pocket fill (zero bald neck ring or shoulder gap!)
+    for (int k = 0; k < 360; ++k) {
+        float ang = (float(k) / 360.0f) * kTwoPi + rng.range(-0.04f, 0.04f);
+        float z = rng.range(0.305f, 0.378f);
+        float rX = lerpf(0.074f, 0.048f, (z - 0.305f) / 0.073f);
+        float rY = lerpf(0.072f, 0.048f, (z - 0.305f) / 0.073f);
+        Vec3 pos = {std::cos(ang) * rX, -0.076f + std::sin(ang) * rY, z};
+        Vec3 nrm = normalize({std::cos(ang), std::sin(ang), 0.12f});
+        Vec3 flow = normalize({std::cos(ang) * 0.10f, 0.30f, -0.95f});
+        uint32_t tr = (z > 0.354f) ? 8u : 2u;
+        emitInstance(tr, 0, 3, 0, 0.33f, 0.33f, pos, nrm, flow, 0.09f,
+                     rng.range(0.90f, 1.18f), rng.range(1.00f, 1.28f), 0.0036f, rng.next01(), false);
+    }
+
+    // Tapered tibiotarsal hock cuff (soft overlapping feathers tapering into yellow shank — ZERO square trouser cut!)
+    for (int side : {-1, 1}) {
+        float sx = float(side);
+        for (int k = 0; k < 120; ++k) {
+            float ang = (float(k) / 120.0f) * kTwoPi + rng.range(-0.05f, 0.05f);
+            float t = rng.next01(); // 0 = upper knee, 1 = lower hock taper
+            float z = lerpf(0.172f, 0.136f, t);
+            float rad = lerpf(0.023f, 0.0125f, t);
+            Vec3 pos = {sx * 0.048f + std::cos(ang) * rad, 0.017f + std::sin(ang) * rad, z};
+            Vec3 nrm = normalize({std::cos(ang), std::sin(ang), -0.15f});
+            Vec3 flow = normalize({-std::cos(ang) * 0.14f, -std::sin(ang) * 0.14f, -0.98f}); // hugs inward onto hock!
+            float lenS = lerpf(0.72f, 0.36f, t) * rng.range(0.85f, 1.15f);
+            float widS = lerpf(0.82f, 0.44f, t) * rng.range(0.85f, 1.15f);
+            emitInstance(4, 0, 2, 0, 0.33f, 0.33f, pos, nrm, flow, 0.04f, lenS, widS, 0.0018f, rng.next01(), false);
+        }
+    }
+
+    // Tail rectrices (Tract 7) & sweeping iridescent sickles (Tract 10):
+    // Volumetric layered inverted-V fan (broad inner rectrices + arched sickles — real 3D volume from rear!)
     for (int i = 0; i < 28; ++i) {
         float sx = (i % 2 == 0) ? -1.0f : 1.0f;
         float rank = float(i / 2) / 13.0f;
-        Vec3 root = {sx * lerpf(0.002f, 0.015f, rank), lerpf(0.140f, 0.130f, rank), lerpf(0.334f, 0.305f, rank)};
-        Vec3 flow = normalize({sx * lerpf(0.02f, 0.11f, rank), lerpf(0.38f, 0.68f, rank), lerpf(0.92f, 0.65f, rank)});
-        Vec3 nrm = normalize({sx * lerpf(0.06f, 0.22f, rank), -0.84f, 0.52f});
-        emitInstance(10, 3, 5, 0, 0.33f, 0.33f, root, nrm, flow, 0.04f,
+        Vec3 root = {sx * lerpf(0.005f, 0.024f, rank), lerpf(0.145f, 0.130f, rank), lerpf(0.326f, 0.292f, rank)};
+        Vec3 flow = normalize({sx * lerpf(0.06f, 0.22f, rank), lerpf(0.58f, 0.86f, rank), lerpf(0.80f, 0.28f, rank)});
+        Vec3 nrm = normalize({sx * lerpf(0.24f, 0.46f, rank), -0.62f, 0.64f});
+        emitInstance(7, 3, 3, 0, 0.33f, 0.33f, root, nrm, flow, 0.07f,
+                     lerpf(0.76f, 0.56f, rank) * rng.range(0.95f, 1.05f),
+                     lerpf(1.38f, 1.10f, rank), 0.002f + rank * 0.0015f, rng.next01(), (i % 4 == 0));
+    }
+    for (int i = 0; i < 32; ++i) {
+        float sx = (i % 2 == 0) ? -1.0f : 1.0f;
+        float rank = float(i / 2) / 15.0f;
+        Vec3 root = {sx * lerpf(0.003f, 0.020f, rank), lerpf(0.140f, 0.128f, rank), lerpf(0.334f, 0.302f, rank)};
+        Vec3 flow = normalize({sx * lerpf(0.04f, 0.18f, rank), lerpf(0.38f, 0.70f, rank), lerpf(0.92f, 0.62f, rank)});
+        Vec3 nrm = normalize({sx * lerpf(0.12f, 0.32f, rank), -0.80f, 0.54f});
+        emitInstance(10, 3, 5, 0, 0.33f, 0.33f, root, nrm, flow, 0.05f,
                      lerpf(1.18f, 0.74f, rank) * rng.range(0.94f, 1.06f),
-                     lerpf(1.15f, 0.88f, rank), 0.003f + (1.0f - rank) * 0.002f, rng.next01(), (i % 3 == 0));
+                     lerpf(1.24f, 0.96f, rank), 0.003f + (1.0f - rank) * 0.0025f, rng.next01(), (i % 4 == 0));
     }
     return out;
 }
