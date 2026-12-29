@@ -279,3 +279,69 @@ def mat_chick_down_tuft(m, res=256, seed=61) = m | pbr_graph(
   + "h=r6;ao=r13;rough=r14;rgb=c0;alpha=r11",
   res=res, seed=seed, rough=0.88, bump=0.34, alpha_cutoff=0.5, double_sided=true
 ) | mat(subsurface=0.45, sss_color=(1.0, 0.88, 0.48))
+
+# Directional 256px micro-feather body base (POM + barb() inner plumage, ZERO flat grey mannequin!).
+# Zones: rooster_neck, rooster_breast, rooster_wing, rooster_tail, hen_body, hen_wing, hen_tail, chick_down.
+def mat_avian_body_base(m, a=1.0, r=0.0, res=256, seed=101, zone="hen_body", pom=0.012) = m | pbr_graph(
+  "r0=fbm(10,16,3);r1=fbm(14,10,3);warp(r0,r1,0.016);r2=barb(136,0.52,0.010,1);r3=voronoi(18,24,3,1);warp();"
+  + "r4=fbm(48,140,3);r5=ridged(36,120,3);r6=mix(r2,r3,0.42);r6=mix(r6,r4,0.28);r6=mix(r6,r5,0.20);"
+  + "r7=remap(r6,0.12,0.88,0.0,1.0);r8=remap(r3,0.08,0.64,0.46,1.0);r9=remap(r2,0.18,0.86,0.72,1.0);r8=mul(r8,r9);"
+  + ("c0=ramp(r7,#3a0f02,#8e3206,#d67816);r10=remap(r7,0.12,0.88,0.76,0.52);" if zone == "rooster_neck" else
+     ("c0=ramp(r7,#0c0e11,#1e1d1c,#442814);r10=remap(r7,0.12,0.88,0.84,0.60);" if zone == "rooster_breast" else
+      ("c0=ramp(r7,#280b04,#681e0a,#9e3612);r10=remap(r7,0.12,0.88,0.78,0.54);" if zone == "rooster_wing" else
+       ("c0=ramp(r7,#030908,#07221b,#104637);r10=remap(r7,0.12,0.88,0.56,0.34);" if zone == "rooster_tail" else
+        ("c0=ramp(r7,#cc9430,#efc968,#fce8a8);r10=remap(r7,0.12,0.88,0.94,0.80);" if zone == "chick_down" else
+         ("c0=ramp(r7,#1a0e09,#3e1e10,#76381a);r10=remap(r7,0.12,0.88,0.86,0.64);" if zone == "hen_tail" else
+          ("c0=ramp(r7,#361407,#763212,#b05624);r10=remap(r7,0.12,0.88,0.86,0.64);" if zone == "hen_wing" else
+           ("c0=ramp(r7,#683616,#b27438,#dca966);r10=remap(r7,0.12,0.88,0.88,0.68);" if a < 0.70 else
+            "c0=ramp(r7,#3e1708,#843a15,#be622a);r10=remap(r7,0.12,0.88,0.86,0.64);"))))))))
+  + "h=r7;ao=r8;rough=r10;rgb=c0",
+  res=res, seed=seed, rough=0.78, bump=0.62, pom=pom
+) | mat(
+  subsurface=(0.32 if zone == "chick_down" else 0.16),
+  sss_color=((1.0, 0.86, 0.46) if zone == "chick_down" else ((0.88, 0.40, 0.12) if zone == "rooster_neck" else (0.76, 0.36, 0.16)))
+)
+
+# 3-5 Feather Cluster Card alpha-cutout recipe with internal inter-feather AO & wispy barbs (ZERO single-petal coin look!).
+def mat_feather_cluster(m, a=1.0, res=256, seed=71, tone="contour") = m | pbr_graph(
+  "r0=fbm(5,7,2);r1=fbm(7,5,2);warp(r0,r1,0.014);"
+  + ("r2=radial(0.22,0.44,0.16,0.44);r3=radial(0.78,0.44,0.16,0.44);r4=radial(0.50,0.50,0.19,0.48);"
+     + "r5=radial(0.36,0.34,0.15,0.34);r6=radial(0.64,0.34,0.15,0.34);r7=barb(196,0.42,0.004,1);warp();"
+     if (tone == "rooster_hackle" or tone == "rooster_saddle" or tone == "rooster_crown" or tone == "hackle") else
+     "r2=radial(0.24,0.44,0.23,0.43);r3=radial(0.76,0.44,0.23,0.43);r4=radial(0.50,0.52,0.27,0.46);"
+     + "r5=radial(0.36,0.26,0.20,0.25);r6=radial(0.64,0.26,0.20,0.25);r7=barb(168,0.46,0.005,1);warp();")
+  + "r8=max(r2,r3);r9=max(r5,r6);r8=max(r8,r9);r10=max(r8,r4);"
+  + "r11=fbm(44,18,3);r12=mix(r10,r7,0.26);r12=mix(r12,r11,0.18);r12=remap(r12,0.22,0.46,0.0,1.0);"
+  + "r13=grad(1,1,0);r14=remap(r13,0.86,1.0,1.0,0.0);r12=mul(r12,r14);"
+  + "r15=mul(r8,0.74);r15=max(r15,r4);r15=mix(r15,r7,0.34);"
+  + "r0=remap(r4,0.16,0.44,0.48,1.0);r1=remap(r8,0.20,0.60,0.68,1.0);r0=min(r0,r1);r1=remap(r7,0.16,0.82,0.66,1.0);r0=mul(r0,r1);"
+  + "r1=fbm(10,18,3);r2=remap(r13,0.06,0.92,1.0,0.0);"
+  + ("r3=mix(r1,r2,0.54);r3=remap(r3,0.10,0.88,0.0,1.0);r5=remap(r7,0.68,0.86,0.0,0.24);"
+     + "c0=ramp(r3,#380d02,#963406,#df8218);c1=ramp(r13,#5c1a04,#e89a28);c2=mix(c0,c1,r5);r6=remap(r15,0.16,0.86,0.72,0.46);"
+     if (tone == "rooster_hackle" or tone == "rooster_saddle") else
+     ("r3=mix(r1,r2,0.52);r3=remap(r3,0.10,0.88,0.0,1.0);"
+      + "c2=ramp(r3,#2e0b02,#782706,#bc5814);r6=remap(r15,0.16,0.86,0.74,0.50);"
+      if tone == "rooster_crown" else
+      ("r3=mix(r1,r2,0.44);r3=remap(r3,0.12,0.88,0.0,1.0);r5=remap(r10,0.18,0.44,0.38,0.0);"
+       + "c0=ramp(r3,#0b0d10,#1a1e24,#322820);c1=ramp(r1,#422210,#743e1a);c2=mix(c0,c1,r5);r6=remap(r15,0.16,0.86,0.84,0.60);"
+       if tone == "rooster_breast" else
+       ("r3=mix(r1,r2,0.46);r3=remap(r3,0.12,0.88,0.0,1.0);r5=remap(r13,0.56,0.88,0.0,0.65);"
+        + "c0=ramp(r3,#2a0b04,#6c1f0a,#a43814);c1=ramp(r1,#081622,#1a3e56);c2=mix(c0,c1,r5);r6=remap(r15,0.16,0.86,0.78,0.54);"
+        if tone == "rooster_wing" else
+        ("r3=mix(r1,r2,0.48);r3=remap(r3,0.12,0.88,0.0,1.0);r5=remap(r7,0.70,0.86,0.0,0.22);"
+         + ("c0=ramp(r3,#6a3816,#b47034,#dda45e);c1=ramp(r13,#884c20,#ca8e4a);c2=mix(c0,c1,r5);" if a < 0.70 else
+            "c0=ramp(r3,#461808,#9c4618,#d27830);c1=ramp(r13,#68280e,#c46826);c2=mix(c0,c1,r5);")
+         + "r6=remap(r15,0.16,0.86,0.84,0.62);"
+         if tone == "hackle" else
+         ("r3=mix(r1,r2,0.46);r3=remap(r3,0.14,0.86,0.0,1.0);r5=remap(r10,0.18,0.46,0.28,0.0);"
+          + ("c0=ramp(r3,#5e3014,#a6642e,#d69c5a);c1=ramp(r1,#3d1e0c,#6e3a18);c2=mix(c0,c1,r5);" if a < 0.70 else
+             "c0=ramp(r3,#421808,#8c3d16,#c2642c);c1=ramp(r1,#2a1106,#5c260e);c2=mix(c0,c1,r5);")
+          + "r6=remap(r15,0.16,0.86,0.88,0.66);"))))))
+  + "h=r15;ao=r0;rough=r6;rgb=c2;alpha=r12",
+  res=res, seed=seed,
+  rough=(0.56 if (tone == "rooster_hackle" or tone == "rooster_saddle" or tone == "rooster_crown") else 0.78),
+  bump=0.38, alpha_cutoff=0.5, double_sided=true
+) | mat(
+  subsurface=(0.34 if (tone == "rooster_hackle" or tone == "rooster_saddle" or tone == "hackle") else 0.28),
+  sss_color=((0.94, 0.48, 0.14) if (tone == "rooster_hackle" or tone == "rooster_saddle" or tone == "rooster_crown") else (0.86, 0.44, 0.20))
+)
