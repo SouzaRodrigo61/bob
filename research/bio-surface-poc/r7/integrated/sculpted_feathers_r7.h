@@ -60,7 +60,7 @@ inline SolidLockLibraryR7 buildSolidFeatherLockLibraryR7() {
         { 4, 0.094f, 0.0068f, 0.0018f, 0.26f, 1.25f, 0.00f, 520.0f}, // 1: Fine Silky Saddle (32 tris)
         { 4, 0.056f, 0.0165f, 0.0026f, 0.14f, 2.20f, 0.08f, 500.0f}, // 2: Wing Covert (32 tris)
         { 3, 0.052f, 0.0170f, 0.0024f, 0.15f, 2.30f, 0.10f, 495.0f}, // 3: Breast/Thigh Tuft (24 tris)
-        { 8, 0.222f, 0.0390f, 0.0032f, 0.48f, 3.40f, 0.78f, 516.0f}, // 4: Broad Lush Rounded Tail Sickle (64 tris)
+        {14, 0.222f, 0.0365f, 0.0032f, 0.48f, 3.40f, 0.85f, 516.0f}, // 4: Smooth 14-seg Broad Lush Tail Sickle (112 tris, ZERO origami!)
         { 5, 0.125f, 0.0175f, 0.0026f, 0.16f, 1.80f, 0.05f, 500.0f}, // 5: Hero Wing Primary (40 tris)
     };
 
@@ -177,38 +177,38 @@ inline void emitLock(
 inline void populateSolidFeatherLocksR7(IntegratedSceneR7& sc, RngR7& rng) {
     const float golden = 2.39996323f;
 
-    // 1a. CROWN, NAPE & CHEEK MICRO-FEATHERS (160 dense fine locks sitting cleanly ABOVE skull/cheek SDF!)
-    for (int i = 0; i < 160; ++i) {
-        float t = (float(i) + rng.range(0.1f, 0.9f)) / 160.0f;
-        float z = lerpf(0.462f, 0.392f, t);
+    // 1a. CROWN, NAPE & CHEEK MICRO-FEATHERS (200 dense fine locks closing 100% of peach cheek/neck skin!)
+    for (int i = 0; i < 200; ++i) {
+        float t = (float(i) + rng.range(0.1f, 0.9f)) / 200.0f;
+        float z = lerpf(0.462f, 0.370f, t);
         float ang = std::fmod(float(i) * golden + rng.range(-0.14f, 0.14f), kTwoPi);
-        Vec3 n; Vec3 p = snapToSdfSurface({std::cos(ang) * 0.036f, -0.096f + std::sin(ang) * 0.036f, z}, n);
+        Vec3 n; Vec3 p = snapToSdfSurface({std::cos(ang) * 0.038f, -0.094f + std::sin(ang) * 0.038f, z}, n);
         if (p.z > 0.461f) continue;
-        if (p.y < -0.104f && p.z > 0.394f && std::abs(p.x) < 0.026f) continue;
+        if (p.y < -0.106f && p.z > 0.382f && std::abs(p.x) < 0.028f) continue;
         if (p.y < -0.106f && p.z > 0.434f) continue;
-        Vec3 flow = projectFlow({0.0f, 0.46f, -0.89f}, n, {0, 1, -1});
-        Vec3 col = lerp3({0.28f, 0.072f, 0.012f}, {0.39f, 0.130f, 0.016f}, t) + Vec3{rng.range(-0.02f, 0.02f), 0.0f, 0.0f};
-        emitLock(sc, 0, p, flow, n, n, 0.095f, rng.range(-0.05f, 0.05f),
-                 lerpf(0.28f, 0.56f, t) * rng.range(0.85f, 1.15f), lerpf(0.68f, 0.92f, t), +0.0012f, col, 0.94f, 0.0f, 520.0f, -0.01f);
+        Vec3 flow = projectFlow({0.0f, 0.44f, -0.90f}, n, {0, 1, -1});
+        Vec3 col = lerp3({0.28f, 0.072f, 0.012f}, {0.40f, 0.135f, 0.016f}, t) + Vec3{rng.range(-0.02f, 0.02f), 0.0f, 0.0f};
+        emitLock(sc, 0, p, flow, n, n, 0.105f, rng.range(-0.05f, 0.05f),
+                 lerpf(0.30f, 0.62f, t) * rng.range(0.85f, 1.15f), lerpf(0.72f, 0.98f, t), +0.0014f, col, 0.94f, 0.0f, 520.0f, -0.01f);
     }
 
-    // 1b. FINE SILKY NECK HACKLE MANE (420 slender flowing locks covering neck 360 deg!)
-    const int nHackles = 420;
+    // 1b. FINE SILKY NECK HACKLE MANE (440 slender flowing locks covering neck 360 deg, clear of wattles!)
+    const int nHackles = 440;
     for (int i = 0; i < nHackles; ++i) {
         float t = (float(i) + rng.range(0.1f, 0.9f)) / float(nHackles);
-        float z = lerpf(0.458f, 0.310f, t);
+        float z = lerpf(0.458f, 0.296f, t);
         float ang = std::fmod(float(i) * golden + rng.range(-0.18f, 0.18f), kTwoPi);
         float cy = lerpf(-0.102f, -0.056f, t);
         float rad = lerpf(0.026f, 0.078f, t);
         Vec3 seedP = {std::cos(ang) * rad, cy + std::sin(ang) * rad, z};
         Vec3 n; Vec3 p = snapToSdfSurface(seedP, n);
 
-        // Keep bare face, eye sockets, comb (incl. rear blade!), and separated crimson wattles 100% clear!
+        // Keep bare face, eye sockets, comb, and BOTH separated crimson wattles 100% clear!
         if (p.z > 0.460f) continue;
-        if (p.y < -0.104f && p.z > 0.394f && std::abs(p.x) < 0.028f) continue;
+        if (p.y < -0.106f && p.z > 0.382f && std::abs(p.x) < 0.032f) continue;
         if (p.y < -0.100f && p.z > 0.436f && std::abs(p.x) > 0.010f) continue;
-        // Soft wispy tapered collar overlapping upper breast smoothly (ZERO stray knives!)
-        if (p.y < -0.060f && p.z < 0.344f + 0.018f * rng.next01()) continue;
+        // Soft wispy tapered collar overlapping upper breast smoothly (ZERO gap & ZERO stray knives!)
+        if (p.y < -0.062f && p.z < 0.332f + 0.018f * rng.next01()) continue;
 
         Vec3 rawFlow = (p.y > cy) ? Vec3{0.0f, 0.42f, -0.91f} : Vec3{0.0f, 0.18f, -0.98f};
         Vec3 flow = projectFlow(rawFlow, n, {0, 0, -1});
@@ -318,70 +318,82 @@ inline void populateSolidFeatherLocksR7(IntegratedSceneR7& sc, RngR7& rng) {
     for (int side : {-1, 1}) {
         float sx = float(side);
         float hy = (side < 0) ? 0.046f : 0.024f;
-        // Fluffy overlapping thigh & hock cuff (88 locks/leg draping gently OVER the top of the hock!)
-        for (int i = 0; i < 88; ++i) {
-            float t = (float(i) + rng.range(0.1f, 0.9f)) / 88.0f;
-            float z = lerpf(0.228f, 0.114f, t);
+        // Fluffy staggered thigh & hock cuff (96 locks/leg draping softly OVER hock — ZERO sawtooth cut!)
+        for (int i = 0; i < 96; ++i) {
+            float t = (float(i) + rng.range(0.1f, 0.9f)) / 96.0f;
+            float z = lerpf(0.228f, 0.108f, t) + rng.range(-0.006f, 0.006f);
             float ang = std::fmod(float(i) * golden + rng.range(-0.15f, 0.15f), kTwoPi);
-            float r = lerpf(0.050f, 0.016f, t);
+            float r = lerpf(0.054f, 0.019f, t);
             Vec3 n; Vec3 p = snapToSdfSurface({sx * 0.048f + std::cos(ang) * r, lerpf(0.004f, hy, t) + std::sin(ang) * r, z}, n);
             Vec3 flow = projectFlow({0.0f, 0.18f, -0.98f}, n, {0, 0, -1});
-            float tap = lerpf(0.92f, 0.40f, smoothstep(0.06f, 0.98f, t));
-            emitLock(sc, 3, p, flow, n, n, lerpf(0.09f, 0.06f, t), rng.range(-0.07f, 0.07f), tap, tap * 1.28f, lerpf(-0.0018f, 0.0002f, t),
+            float tap = lerpf(0.92f, 0.34f, smoothstep(0.06f, 0.98f, t)) * rng.range(0.84f, 1.18f);
+            emitLock(sc, 3, p, flow, n, n, lerpf(0.09f, 0.04f, t), rng.range(-0.07f, 0.07f), tap, tap * 1.24f, lerpf(-0.0014f, 0.0004f, t),
                      {0.011f, 0.013f, 0.015f}, 0.90f, 0.08f, 495.0f, 0.0f);
         }
     }
 
-    // 5. HIGH CRESCENT-ARCHED SOLID TAIL WITH CLEAN INVERTED-V (46 broad overlapping emerald-teal ribbons!)
+    // 5. SYMMETRIC 14-SEG HIGH CRESCENT TAIL WITH CRISP INVERTED-V (52 smooth arcs — ZERO origami, ZERO tilt!)
     for (int side : {-1, 1}) {
         float sx = float(side);
-        // 16 dense inner tail-base coverts (8/side)
-        for (int k = 0; k < 8; ++k) {
-            float u = float(k) / 7.0f;
+        // 8 slender upper-tail coverts (4/side) bridging saddle into tail seamlessly from view_top!
+        for (int k = 0; k < 4; ++k) {
+            float u = float(k) / 3.0f;
+            float pr = lerpf(56.0f, 28.0f, u) * kPi / 180.0f;
+            float yr = sx * lerpf(6.0f, 22.0f, u) * kPi / 180.0f;
+            Vec3 root = {sx * lerpf(0.008f, 0.028f, u), lerpf(0.118f, 0.106f, u), lerpf(0.302f, 0.280f, u)};
+            Vec3 flow = normalize({std::sin(yr) * std::cos(pr), std::cos(yr) * std::cos(pr), std::sin(pr)});
+            Vec3 nrm  = normalize({sx * 0.60f, -0.22f, 0.76f});
+            emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, -sx * 0.18f,
+                     lerpf(0.46f, 0.36f, u), lerpf(0.68f, 0.76f, u), -0.001f,
+                     {0.009f, 0.028f, 0.026f}, 0.92f, 0.65f, 510.0f, lerpf(0.85f, 0.58f, u), false);
+        }
+        // 14 inner tail-base coverts (7/side)
+        for (int k = 0; k < 7; ++k) {
+            float u = float(k) / 6.0f;
             float pr = lerpf(62.0f, 16.0f, u) * kPi / 180.0f;
-            float yr = sx * lerpf(3.0f, 14.0f, u) * kPi / 180.0f;
+            float yr = sx * lerpf(3.0f, 15.0f, u) * kPi / 180.0f;
             Vec3 root = {sx * lerpf(0.005f, 0.022f, u), lerpf(0.128f, 0.118f, u), lerpf(0.300f, 0.264f, u)};
             Vec3 flow = normalize({std::sin(yr) * std::cos(pr), std::cos(yr) * std::cos(pr), std::sin(pr)});
-            Vec3 nrm  = normalize({sx * 0.84f, -0.20f, lerpf(0.50f, 0.30f, u)});
-            emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, sx * 0.26f,
-                     lerpf(0.60f, 0.44f, u), lerpf(1.36f, 1.46f, u), -0.002f,
-                     {0.009f, 0.024f, 0.024f}, 0.92f, 0.52f, 504.0f, lerpf(0.76f, 0.48f, u), side < 0);
+            Vec3 nrm  = normalize({sx * 0.80f, -0.20f, lerpf(0.56f, 0.34f, u)});
+            emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, -sx * 0.22f,
+                     lerpf(0.60f, 0.44f, u), lerpf(1.18f, 1.26f, u), -0.002f,
+                     {0.009f, 0.024f, 0.024f}, 0.92f, 0.62f, 504.0f, lerpf(0.76f, 0.48f, u), false);
         }
-        // 12 broad main rectrices forming crisp inverted-V roof from rear (6/side)
+        // 12 main rectrices forming exact mirror-symmetric inverted-V from rear (6/side)
         for (int k = 0; k < 6; ++k) {
             float u = float(k) / 5.0f;
             float pr = lerpf(68.0f, 26.0f, u) * kPi / 180.0f;
-            float yr = sx * lerpf(2.2f, 11.5f, u) * kPi / 180.0f;
+            float yr = sx * lerpf(2.5f, 13.0f, u) * kPi / 180.0f;
             Vec3 root = {sx * lerpf(0.004f, 0.019f, u), lerpf(0.134f, 0.124f, u), lerpf(0.304f, 0.270f, u)};
             Vec3 flow = normalize({std::sin(yr) * std::cos(pr), std::cos(yr) * std::cos(pr), std::sin(pr)});
-            Vec3 nrm  = normalize({sx * 0.82f, -0.22f, lerpf(0.52f, 0.36f, u)});
-            emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, sx * lerpf(0.28f, 0.18f, u),
-                     lerpf(0.78f, 0.58f, u), lerpf(1.32f, 1.42f, u), -0.002f,
-                     {0.009f, 0.026f, 0.026f}, 0.95f, 0.62f, 506.0f, lerpf(1.04f, 0.66f, u), side < 0);
+            Vec3 nrm  = normalize({sx * 0.78f, -0.22f, lerpf(0.58f, 0.38f, u)});
+            emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, -sx * lerpf(0.24f, 0.16f, u),
+                     lerpf(0.78f, 0.58f, u), lerpf(1.16f, 1.24f, u), -0.002f,
+                     {0.009f, 0.026f, 0.026f}, 0.95f, 0.72f, 508.0f, lerpf(1.04f, 0.66f, u), false);
         }
-        // 12 broad lesser sickles (6/side)
+        // 12 smooth lesser sickles (6/side)
         for (int k = 0; k < 6; ++k) {
             float u = float(k) / 5.0f;
             float pr = lerpf(82.0f, 44.0f, u) * kPi / 180.0f;
-            float yr = sx * lerpf(1.6f, 9.5f, u) * kPi / 180.0f;
+            float yr = sx * lerpf(1.8f, 10.0f, u) * kPi / 180.0f;
             Vec3 root = {sx * lerpf(0.003f, 0.015f, u), lerpf(0.132f, 0.120f, u), lerpf(0.306f, 0.278f, u)};
             Vec3 flow = normalize({std::sin(yr) * std::cos(pr), std::cos(yr) * std::cos(pr), std::sin(pr)});
-            Vec3 nrm  = normalize({sx * lerpf(0.38f, 0.64f, u), -0.54f, lerpf(0.70f, 0.48f, u)});
-            emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, sx * lerpf(0.22f, 0.28f, u),
-                     lerpf(0.90f, 0.70f, u), lerpf(1.28f, 1.38f, u), -0.001f,
-                     {0.009f, 0.032f, 0.030f}, 0.98f, 0.80f, 518.0f, lerpf(1.68f, 1.28f, u), side < 0);
+            Vec3 nrm  = normalize({sx * lerpf(0.34f, 0.60f, u), -0.54f, lerpf(0.74f, 0.52f, u)});
+            emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, -sx * lerpf(0.18f, 0.24f, u),
+                     lerpf(0.90f, 0.70f, u), lerpf(1.14f, 1.22f, u), -0.001f,
+                     {0.009f, 0.032f, 0.030f}, 0.98f, 0.88f, 518.0f, lerpf(1.68f, 1.28f, u), false);
         }
         // 6 hero crowning crescent sickles (3/side)
         for (int k = 0; k < 3; ++k) {
             float u = float(k) / 2.0f;
             float pr = lerpf(88.0f, 68.0f, u) * kPi / 180.0f;
-            float yr = sx * lerpf(1.0f, 5.5f, u) * kPi / 180.0f;
+            float yr = sx * lerpf(1.2f, 5.5f, u) * kPi / 180.0f;
             Vec3 root = {sx * lerpf(0.002f, 0.008f, u), lerpf(0.134f, 0.128f, u), lerpf(0.310f, 0.300f, u)};
             Vec3 flow = normalize({std::sin(yr) * std::cos(pr), std::cos(yr) * std::cos(pr), std::sin(pr)});
-            Vec3 nrm  = normalize({sx * 0.34f, -0.64f, 0.66f});
-            emitLock(sc, 4, root, flow, nrm, nrm, 0.01f, sx * 0.18f,
-                     lerpf(1.04f, 0.88f, u), lerpf(1.30f, 1.24f, u), 0.000f,
-                     {0.010f, 0.036f, 0.034f}, 1.00f, 0.88f, 524.0f, lerpf(1.94f, 1.66f, u), side < 0);
+            Vec3 nrm  = normalize({sx * 0.30f, -0.64f, 0.68f});
+            emitLock(sc, 4, root, flow, nrm, nrm, 0.01f, -sx * 0.14f,
+                     lerpf(1.04f, 0.88f, u), lerpf(1.12f, 1.08f, u), 0.000f,
+                     {0.010f, 0.036f, 0.034f}, 1.00f, 0.95f, 524.0f, lerpf(1.94f, 1.66f, u), false);
         }
     }
 }

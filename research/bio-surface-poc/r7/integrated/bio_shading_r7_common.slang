@@ -240,23 +240,22 @@ float4 evalDiagnosticOutput(int diagMode, float3 albedo, float3 nrm, float rough
     return float4(float3(saturate(ao)), 1.0f);
 }
 
-// Concave Fibrous Avian Iris + Deep Recessed Pupil
+// Concave Fibrous Avian Iris + Realistic Small Rooster Pupil (amber-orange-red radial fibers + dark limbal ring)
 float3 evalFibrousIris(float2 irisUV, float3 n, float3 lDir) {
     float r = length(irisUV);
     float ang = atan2(irisUV.y, irisUV.x);
-    float pupilMask = smoothstep(0.38f, 0.43f, r);
-    float limbusMask = smoothstep(0.72f, 0.96f, r); // Rich dark limbal ring framing the amber iris!
-    float f1 = 0.5f + 0.5f * sin(ang * 18.0f + sin(ang * 7.0f + r * 9.0f) * 1.4f);
-    float f2 = 0.5f + 0.5f * sin(ang * 42.0f - r * 14.0f + sin(ang * 13.0f) * 1.2f);
-    float crypt = smoothstep(0.35f, 0.82f, 0.5f + 0.5f * sin(ang * 11.0f + r * 22.0f) * cos(ang * 17.0f - r * 16.0f));
-    float collarette = exp(-pow((r - 0.55f) / 0.075f, 2.0f));
-    float tRad = saturate((r - 0.40f) / 0.54f);
-    // Rich amber-orange inner iris -> deep reddish-amber radial fibers -> dark limbal ring!
-    float3 stroma = lerp(float3(0.98f, 0.42f, 0.025f), float3(0.76f, 0.12f, 0.012f), smoothstep(0.0f, 0.52f, tRad));
-    stroma = lerp(stroma, float3(0.36f, 0.038f, 0.008f), smoothstep(0.46f, 0.90f, tRad));
-    stroma *= (0.68f + 0.42f * f1 + 0.24f * f2 - 0.24f * crypt);
-    stroma += float3(0.28f, 0.11f, 0.012f) * collarette * (0.5f + 0.5f * f2);
-    stroma = lerp(stroma, float3(0.032f, 0.010f, 0.006f), limbusMask * 0.92f);
+    float pupilMask = smoothstep(0.26f, 0.30f, r); // Realistic alert rooster pupil proportion!
+    float limbusMask = smoothstep(0.70f, 0.95f, r);
+    float f1 = 0.5f + 0.5f * sin(ang * 22.0f + sin(ang * 7.0f + r * 11.0f) * 1.5f);
+    float f2 = 0.5f + 0.5f * sin(ang * 48.0f - r * 16.0f + sin(ang * 13.0f) * 1.3f);
+    float crypt = smoothstep(0.32f, 0.82f, 0.5f + 0.5f * sin(ang * 11.0f + r * 24.0f) * cos(ang * 17.0f - r * 18.0f));
+    float collarette = exp(-pow((r - 0.44f) / 0.07f, 2.0f));
+    float tRad = saturate((r - 0.28f) / 0.66f);
+    float3 stroma = lerp(float3(0.94f, 0.30f, 0.018f), float3(0.68f, 0.085f, 0.010f), smoothstep(0.0f, 0.50f, tRad));
+    stroma = lerp(stroma, float3(0.28f, 0.025f, 0.006f), smoothstep(0.45f, 0.88f, tRad));
+    stroma *= (0.64f + 0.46f * f1 + 0.26f * f2 - 0.26f * crypt);
+    stroma += float3(0.30f, 0.095f, 0.010f) * collarette * (0.5f + 0.5f * f2);
+    stroma = lerp(stroma, float3(0.022f, 0.007f, 0.004f), limbusMask * 0.94f);
     float caustic = saturate(dot(-normalize(float3(irisUV.x, irisUV.y, 0.0f) + float3(1e-4f)), lDir) * 0.5f + 0.5f);
     float ndlWrap = saturate(dot(n, lDir) * 0.65f + 0.35f);
     return lerp(float3(0.004f, 0.004f, 0.005f), stroma * (0.48f + 1.18f * ndlWrap + 0.42f * caustic * pupilMask), pupilMask);
@@ -298,9 +297,12 @@ float3 evalFeatherLightD(
     float3 irid = float3(0.0f);
     if (iridMask > 0.01f) {
         float3 filmCol = evalThinFilmIridescence(vdh, filmNm, dot(tBarb, h));
-        float iridLobe = D_GGX_Aniso(ndh, dot(tBarb, h), dot(bBarb, h), clamp(ax * 0.70f, 0.24f, 0.46f), clamp(ay * 0.80f, 0.34f, 0.62f)) * V * ndl;
-        float grazing = pow(1.0f - ndv, 3.0f) * saturate(ndlMacroRaw + 0.25f) * 0.048f;
-        irid = filmCol * (min(iridLobe * 0.16f, 0.24f) + grazing) * iridMask;
+        // Real oil-slick view-angle shift: emerald -> petrol-teal -> deep violet at grazing!
+        float3 oilShift = lerp(float3(0.04f, 0.42f, 0.28f), lerp(float3(0.02f, 0.24f, 0.44f), float3(0.18f, 0.06f, 0.36f), smoothstep(0.55f, 0.95f, 1.0f - ndv)), smoothstep(0.18f, 0.65f, 1.0f - ndv));
+        filmCol = lerp(filmCol, oilShift, 0.52f);
+        float iridLobe = D_GGX_Aniso(ndh, dot(tBarb, h), dot(bBarb, h), clamp(ax * 0.68f, 0.22f, 0.44f), clamp(ay * 0.78f, 0.32f, 0.58f)) * V * ndl;
+        float grazing = pow(1.0f - ndv, 2.6f) * saturate(ndlMacroRaw + 0.30f) * 0.095f;
+        irid = filmCol * (min(iridLobe * 0.24f, 0.34f) + grazing) * iridMask;
     }
     float3 transDir = safeNormalize(-lDir - nMacro * 0.28f, -lDir);
     float backScatter = pow(saturate(dot(v, transDir)), 2.6f) * 0.85f;

@@ -9,15 +9,15 @@
   "warmup_frames": 30,
   "measured_frames": 200,
   "r7_integrated": {
-    "geometry_count": 78406,
-    "feather_count": 1386,
-    "memory_bytes": 175720349,
-    "atlas_gen_ms": 45.2077,
+    "geometry_count": 84186,
+    "feather_count": 1447,
+    "memory_bytes": 175812909,
+    "atlas_gen_ms": 44.7653,
     "overdraw_est": 3.4500,
-    "gpu_idle_ms": { "avg": 1.8006, "p95": 2.2225, "p99": 2.6628, "max": 2.8584 },
-    "gpu_moving_ms": { "avg": 1.9804, "p95": 2.5396, "p99": 2.8414, "max": 3.2899 },
-    "fps_idle_avg": 555.3551,
-    "fps_moving_avg": 504.9602
+    "gpu_idle_ms": { "avg": 1.5807, "p95": 2.0812, "p99": 2.6273, "max": 2.8984 },
+    "gpu_moving_ms": { "avg": 2.4932, "p95": 3.4426, "p99": 3.7269, "max": 3.9840 },
+    "fps_idle_avg": 632.6498,
+    "fps_moving_avg": 401.0876
   },
   "r6_frozen_baseline": {
     "source": "research/bio-surface-poc/benchmarks/m4_pro_benchmark.json (hero_1)",
@@ -29,8 +29,8 @@
     "fps_avg": 112.5403
   },
   "delta_r7_vs_r6": {
-    "idle_speedup_x": 4.9347,
-    "moving_speedup_x": 4.4869,
-    "memory_ratio": 1.3402
+    "idle_speedup_x": 5.6215,
+    "moving_speedup_x": 3.5639,
+    "memory_ratio": 1.3409
   }
 }

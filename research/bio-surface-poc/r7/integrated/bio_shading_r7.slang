@@ -146,28 +146,28 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
         float earD    = length((ps - float3(0.0215f, -0.106f, 0.438f)) / float3(0.0068f, 0.0072f, 0.0092f));
         float earM    = 1.0f - smoothstep(0.65f, 1.15f, earD); // Subtle organic earlobe fold (ZERO painted pink disc!)
         float skinM   = saturate(max(max(combM, wattleM), max(faceM, earM)));
-        float beakM   = smoothstep(-0.129f, -0.138f, wp.y) * smoothstep(0.424f, 0.434f, wp.z) * smoothstep(0.462f, 0.452f, wp.z);
-        float narisD  = length((ps - float3(0.0068f, -0.146f, 0.451f)) / float3(0.0032f, 0.0046f, 0.0028f));
-        float narisM  = (1.0f - smoothstep(0.55f, 1.10f, narisD)) * beakM;
-        float legM    = smoothstep(0.127f, 0.115f, wp.z);
+        float beakM   = (matId == 2) ? 1.0f : (smoothstep(-0.129f, -0.138f, wp.y) * smoothstep(0.424f, 0.434f, wp.z) * smoothstep(0.462f, 0.452f, wp.z));
+        float narisD  = length((ps - float3(0.0068f, -0.144f, 0.4505f)) / float3(0.0032f, 0.0044f, 0.0024f));
+        float narisM  = (1.0f - smoothstep(0.50f, 1.05f, narisD)) * beakM;
+        float legM    = smoothstep(0.115f, 0.103f, wp.z);
 
-        // Apply vascular skin & pale earlobe smoothly per-pixel
-        if (skinM > 0.01f) {
+        // Apply vascular skin & pale earlobe smoothly per-pixel (matte organic micro-papillae, roughness 0.50-0.62!)
+        if (skinM > 0.01f && matId != 2) {
             float2 qUV = skinQuadUV(uv, 0);
             float4 albS = gSkinAlb.Sample(gAnisoSampler, qUV), nrmS = gSkinNormH.Sample(gAnisoSampler, qUV), rmaS = gSkinRMA.Sample(gAnisoSampler, qUV);
             float3 tN = safeNormalize(nrmS.xyz * 2.0f - 1.0f, float3(0, 0, 1));
-            float3 skinN = safeNormalize(T * (tN.x * 0.88f) + B * (tN.y * 0.88f) + geomN * tN.z, geomN);
+            float3 skinN = safeNormalize(T * (tN.x * 0.92f) + B * (tN.y * 0.92f) + geomN * tN.z, geomN);
             float3 crimson = lerp(srgbToLinear(albS.rgb) * float3(0.48f, 0.14f, 0.11f), float3(0.20f, 0.008f, 0.007f), 0.72f);
             float3 earCol  = lerp(crimson, float3(0.32f, 0.13f, 0.12f), 0.54f);
             float3 sAlb    = lerp(crimson, earCol, earM);
             float  sThin   = saturate(smoothstep(0.472f, 0.514f, wp.z) * combM + smoothstep(0.436f, 0.394f, wp.z) * wattleM * 0.82f + earM * 0.20f);
             albedo    = lerp(albedo, sAlb, skinM);
             N         = safeNormalize(lerp(N, skinN, skinM), geomN);
-            rough     = lerp(rough, clamp(rmaS.r * 0.88f + 0.16f, 0.45f, 0.58f), skinM); // Organic matte micro-pore vascular skin (ZERO plastic!)
-            oilWeight = lerp(oilWeight, lerp(0.16f, 0.10f, earM), skinM);
+            rough     = lerp(rough, clamp(rmaS.r * 0.82f + 0.22f, 0.50f, 0.62f), skinM);
+            oilWeight = lerp(oilWeight, lerp(0.08f, 0.06f, earM), skinM);
             sssStr    = lerp(sssStr, 0.74f, skinM);
             thinTrans = lerp(thinTrans, sThin, skinM);
-            f0        = lerp(f0, float3(0.036f), skinM);
+            f0        = lerp(f0, float3(0.032f), skinM);
             sssColor  = (envId == 3) ? float3(0.72f, 0.028f, 0.010f) : float3(0.46f, 0.014f, 0.008f);
         }
         // Smooth semi-gloss curved keratin beak (horn/ivory-gray, darker culmen/base, 5x finer micro-striation — ZERO wooden bark!)
@@ -186,23 +186,29 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
             thinTrans = lerp(thinTrans, 0.08f * tipT, beakM);
             f0        = lerp(f0, float3(0.045f), beakM);
         }
-        // Apply scaled legs, spurs & claws smoothly per-pixel
+        // Seam-free cylindrical tarsus UVs (seam hidden on posterior +Y!) + transverse dorsal toe scutella!
         if (legM > 0.01f) {
             float scuteMask = smoothstep(-0.10f, -0.65f, geomN.y);
-            float isToe = step(wp.z, 0.024f);
-            float2 uvS = (isToe > 0.5f) ? float2(uv.x * 0.65f + 0.25f, uv.y * 0.85f) : float2(uv.x * 1.65f + 0.50f, uv.y * 0.85f);
-            float2 q1 = skinQuadUV(uvS, 1), q2 = skinQuadUV(float2(uv.x * 1.80f, uv.y * 1.15f), 2);
+            float isToe = smoothstep(0.026f, 0.018f, wp.z);
+            float2 ank = (wp.x < 0.0f) ? float2(-0.047f, 0.004f) : float2(0.047f, -0.022f);
+            float2 dLeg = wp.xy - ank;
+            float legU = abs(atan2(dLeg.x, -dLeg.y)) / PI; // Symmetric anterior-to-posterior [0..1] -> ZERO front seam!
+            float2 uvTarsus = float2(legU * 1.45f, wp.z * 26.0f);
+            float2 uvToe    = float2(wp.z * 42.0f + 0.25f, length(dLeg) * 32.0f); // Transverse toe scutella!
+            float2 uvS = lerp(uvTarsus, uvToe, isToe);
+            float2 q1 = skinQuadUV(uvS, 1), q2 = skinQuadUV(float2(legU * 2.2f, wp.z * 28.0f), 2);
             float4 alb1 = gSkinAlb.Sample(gAnisoSampler, q1), nrm1 = gSkinNormH.Sample(gAnisoSampler, q1), rma1 = gSkinRMA.Sample(gAnisoSampler, q1);
             float4 alb2 = gSkinAlb.Sample(gAnisoSampler, q2), nrm2 = gSkinNormH.Sample(gAnisoSampler, q2), rma2 = gSkinRMA.Sample(gAnisoSampler, q2);
-            float3 tN = safeNormalize(lerp(nrm2.xyz * 2.0f - 1.0f, nrm1.xyz * 2.0f - 1.0f, scuteMask), float3(0, 0, 1));
-            float3 legN = safeNormalize(T * (tN.x * 1.18f) + B * (tN.y * 1.18f) + geomN * tN.z, geomN);
-            float3 lAlb = lerp(srgbToLinear(alb2.rgb), srgbToLinear(alb1.rgb), scuteMask) * 0.74f;
+            float sm = lerp(scuteMask, smoothstep(0.10f, 0.65f, geomN.z), isToe);
+            float3 tN = safeNormalize(lerp(nrm2.xyz * 2.0f - 1.0f, nrm1.xyz * 2.0f - 1.0f, sm), float3(0, 0, 1));
+            float3 legN = safeNormalize(T * (tN.x * 1.15f) + B * (tN.y * 1.15f) + geomN * tN.z, geomN);
+            float3 lAlb = lerp(srgbToLinear(alb2.rgb), srgbToLinear(alb1.rgb), sm) * 0.74f;
             float dust = smoothstep(0.042f, 0.002f, wp.z) * ((envId == 0) ? 0.14f : 0.36f);
             lAlb = lerp(lAlb, float3(0.16f, 0.12f, 0.08f), dust);
-            if (matId == 7) lAlb = float3(0.18f, 0.14f, 0.09f); // claws & spurs
+            if (matId == 7) { lAlb = float3(0.19f, 0.15f, 0.10f); legN = geomN; } // Smooth keratin claws & conical spurs
             albedo = lerp(albedo, lAlb, legM);
             N      = safeNormalize(lerp(N, legN, legM), geomN);
-            rough  = lerp(rough, lerp(rma2.r, rma1.r, scuteMask) + dust * 0.15f, legM);
+            rough  = lerp(rough, (matId == 7) ? 0.36f : (lerp(rma2.r, rma1.r, sm) + dust * 0.15f), legM);
             f0     = lerp(f0, float3(0.042f), legM);
         }
     } else if (matId == 4) {
@@ -213,37 +219,6 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
         float3 fillDir = safeNormalize(gU.fillDir_int.xyz, float3(0.6f, -0.3f, 0.4f));
         float3 col = irisCol * (0.88f + 0.35f * saturate(dot(N, fillDir) * 0.5f + 0.5f) * gU.fillDir_int.w);
         return float4(linearToSRGB(tonemapAgX(col * gU.camPos_exposure.w)), 1.0f);
-    } else if (matId == 6) {
-        // Facial Micro-Feathers & Hock Cuff — rich warm copper-russet matching crown/hackles (zero beige band!)
-        float2 fUV = featherTileUV(uv.x, uv.y, int(inp.uv_mat_ext.w + 0.5f));
-        float4 albA = gFeatherAlbAlpha.Sample(gAnisoSampler, fUV);
-        if (albA.a < 0.28f) discard;
-        cov = albA.a;
-        float4 nrmH = gFeatherNormH.Sample(gAnisoSampler, fUV);
-        float4 rmaF = gFeatherRMA.Sample(gAnisoSampler, fUV);
-        float3 tNrm = safeNormalize(nrmH.xyz * 2.0f - 1.0f, float3(0, 0, 1));
-        N = safeNormalize(T * (tNrm.x * 0.72f) + B * (tNrm.y * 0.72f) + geomN * tNrm.z, geomN);
-        float3 baseF = srgbToLinear(albA.rgb);
-        bool isHeadMicro = (inp.worldPos.z > 0.30f);
-        float3 targetTint = isHeadMicro ? float3(0.58f, 0.14f, 0.025f) : float3(0.022f, 0.022f, 0.025f);
-        float lumaF = clamp(dot(baseF, float3(0.30f, 0.59f, 0.11f)) * 2.2f + 0.35f, 0.45f, 1.30f);
-        albedo = targetTint * lumaF;
-        rough  = clamp(rmaF.r, 0.36f, 0.76f);
-        ao    *= lerp(0.78f, 1.0f, rmaF.g);
-        sssStr = 0.25f;
-        thinTrans = rmaF.b * 0.55f;
-        sssColor = saturate(albedo * 1.55f);
-        f0 = float3(0.032f);
-    } else if (matId == 7) {
-        // Claws & Spur (Keratin IOR 1.54)
-        float2 qUV = skinQuadUV(uv, 3);
-        float4 albS = gSkinAlb.Sample(gAnisoSampler, qUV), nrmS = gSkinNormH.Sample(gAnisoSampler, qUV), rmaS = gSkinRMA.Sample(gAnisoSampler, qUV);
-        float3 tNrm = safeNormalize(nrmS.xyz * 2.0f - 1.0f, float3(0, 0, 1));
-        N = safeNormalize(T * (tNrm.x * 0.70f) + B * (tNrm.y * 0.70f) + geomN * tNrm.z, geomN);
-        albedo = srgbToLinear(inp.color_ao.rgb) * lerp(float3(0.80f), srgbToLinear(albS.rgb) * 1.45f, 0.42f);
-        rough  = (inp.uv_mat_ext.w > 0.5f) ? clamp(rmaS.r * 1.05f, 0.34f, 0.56f) : clamp(rmaS.r * 1.35f, 0.54f, 0.72f);
-        ao    *= lerp(0.76f, 1.0f, rmaS.g);
-        f0     = float3(0.045f);
     } else if (matId == 8) {
         // Ground Plane (Studio Cyclorama OR Natural Sunlit Dirt/Pebbles/Grass matching ref_rooster_adult.jpg!)
         float shG = sampleShadowPCF(inp.worldPos, float3(0, 0, 1), 1.0f);
@@ -439,9 +414,10 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     }
 
     float3 f0 = float3(isDarkTail ? 0.012f : 0.026f);
-    float iblW = isDarkTail ? ((envId == 3) ? 0.20f : 0.36f) : 0.85f;
+    float underShade = isDarkTail ? lerp(0.18f, 1.0f, smoothstep(-0.35f, 0.25f, nGeo.z)) : 1.0f; // ZERO white underside artifact!
+    float iblW = (isDarkTail ? ((envId == 3) ? 0.20f : 0.36f) : 0.85f) * underShade;
     rad += evalEnvIBL(nMacro, reflect(-V, nMacro), albedo, rough, f0, envId, Lkey) * gU.params.x * iblW;
-    rad *= softAO;
+    rad *= softAO * (isFrontFace ? 1.0f : 0.42f);
 
     return float4(linearToSRGB(tonemapAgX(rad * gU.camPos_exposure.w)), 1.0f);
 }

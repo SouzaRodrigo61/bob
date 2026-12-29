@@ -185,8 +185,49 @@ inline MeshR7 extractRoosterSurfaceNetsR7() {
     return mesh;
 }
 
-// Seat crisp eyeballs (concave amber-gold iris + black pupil + wet convex cornea) INSIDE the concave SDF sockets!
+// High-resolution parametric closed curved keratin beak (stout hooked upper maxilla closing over lower mandible!)
+inline void appendHeroBeakR7(MeshR7& mesh) {
+    auto addMandible = [&](bool upper) {
+        const int nU = 18, nV = 16;
+        uint32_t baseV = uint32_t(mesh.vertices.size());
+        for (int iv = 0; iv <= nV; ++iv) {
+            float t = float(iv) / float(nV); // 0 = base embedded in skull, 1 = curved stout tip
+            float y = upper ? lerpf(-0.126f, -0.170f, t) : lerpf(-0.128f, -0.161f, t);
+            float arch = upper ? (-0.0135f * t * t * t - 0.0020f * t) : (-0.0035f * t * t);
+            float zC = (upper ? 0.4480f : 0.4435f) + arch;
+            float tap = std::sqrt(std::max(1.0f - t * t * 0.992f, 0.0f)) * (1.0f - 0.22f * t);
+            float rx = (upper ? 0.0102f : 0.0080f) * tap;
+            float rz = (upper ? 0.0105f : 0.0072f) * tap;
+            for (int iu = 0; iu <= nU; ++iu) {
+                float a = (float(iu) / float(nU)) * kTwoPi;
+                float ca = std::cos(a), sa = std::sin(a);
+                float lx = ca * rx;
+                float lz = sa * rz;
+                // Flat closed tomia meeting cleanly along z ~ 0.444, curved culmen ridge on top!
+                if (upper && sa < 0.0f) lz *= 0.36f;
+                if (!upper && sa > 0.0f) lz *= 0.28f;
+                if (upper && sa > 0.0f) lx *= (1.0f - 0.24f * sa);
+                Vec3 p = {lx, y, zC + lz};
+                Vec3 n = normalize({ca / std::max(rx, 0.0010f), -0.32f * t, sa / std::max(rz, 0.0010f)}, {0, -1, 0});
+                Vec3 tg = normalize({0.0f, -1.0f, upper ? (-0.50f * t * t) : (-0.18f * t)}, {0, -1, 0});
+                mesh.vertices.push_back({{p.x, p.y, p.z, float(iu) / float(nU)}, {n.x, n.y, n.z, t}, {tg.x, tg.y, tg.z, 2.0f}, {0.4f, 0.3f, 0.2f, 0.1f}, {0, 1, 2, 0}});
+            }
+        }
+        int cols = nU + 1;
+        for (int iv = 0; iv < nV; ++iv)
+            for (int iu = 0; iu < nU; ++iu) {
+                uint32_t a = baseV + iv * cols + iu, b = a + 1, c = a + cols, d = c + 1;
+                mesh.indices.push_back(a); mesh.indices.push_back(b); mesh.indices.push_back(c);
+                mesh.indices.push_back(b); mesh.indices.push_back(d); mesh.indices.push_back(c);
+            }
+    };
+    addMandible(true);
+    addMandible(false);
+}
+
+// Seat crisp eyeballs (concave amber-red iris + realistic pupil + wet convex cornea) + parametric hero beak!
 inline void appendNestedEyesR7(MeshR7& opaqueMesh, MeshR7& corneaMesh) {
+    appendHeroBeakR7(opaqueMesh);
     for (int side : {-1, 1}) {
         float sx = float(side);
         Vec3 c = {sx * 0.0184f, -0.120f, 0.453f}; // Seated directly inside the concave SDF eye socket!
