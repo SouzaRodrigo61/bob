@@ -201,18 +201,18 @@ inline void populateSoftLayer2(
         float ang = std::fmod(float(i) * golden + rng.range(-0.22f, 0.22f), kTwoPi);
         SurfaceSample s = evalBlendedBody(bareBody, envBody, vr, ang, 0.72f);
         if (isBareFaceZone(s.pos)) continue;
-        // Organic ragged lower edge on ventral neck (NO horizontal cutoff!)
-        if (std::sin(ang) < -0.10f && vr > 0.34f + 0.12f * rng.next01()) continue;
+        // Organic ragged lower edge on ventral neck (clamped above mid-sternum!)
+        if (std::sin(ang) < -0.10f && vr > 0.31f + 0.07f * rng.next01()) continue;
 
-        Vec3 flow = projectFlow({0.0f, 0.28f, -0.96f}, s.normal, s.tang);
+        Vec3 flow = projectFlow({0.0f, 0.24f, -0.97f}, s.normal, s.tang);
         float t = smoothstep(0.12f, 0.44f, vr);
-        Vec3 tint = lerp3({0.78f, 0.24f, 0.05f}, {0.98f, 0.52f, 0.12f}, t);
+        Vec3 tint = lerp3({0.72f, 0.22f, 0.04f}, {0.96f, 0.48f, 0.10f}, t);
         emitFeather(
             out, L2, HACKLE, s.pos, flow, s.normal, s.normal,
-            lerpf(0.14f, 0.20f, t), rng.range(-0.08f, 0.08f),
-            lerpf(0.32f, 0.92f, t) * rng.range(0.75f, 1.25f),
-            lerpf(0.55f, 0.92f, t) * rng.range(0.85f, 1.15f),
-            0.002f, -0.0045f, tint, 0.0f, 0.86f, -1.0f, 0.0f, +0.08f
+            lerpf(0.08f, 0.12f, t), rng.range(-0.06f, 0.06f),
+            lerpf(0.30f, 0.72f, t) * rng.range(0.85f, 1.15f),
+            lerpf(0.55f, 0.88f, t) * rng.range(0.88f, 1.12f),
+            0.002f, lerpf(-0.0015f, -0.0050f, t), tint, 0.0f, 0.86f, -1.0f, 0.0f, -0.14f
         );
     }
 
@@ -231,9 +231,10 @@ inline void populateSoftLayer2(
         Vec3 tint = isDorsal ? Vec3{0.44f, 0.12f, 0.035f} : Vec3{0.18f, 0.20f, 0.24f};
         emitFeather(
             out, L2, isDorsal ? COVERT : BREAST, s.pos, flow, s.normal, s.normal,
-            0.16f, rng.range(-0.08f, 0.08f),
-            rng.range(0.85f, 1.25f), rng.range(1.15f, 1.45f),
-            0.002f, -0.0045f, tint, 0.0f, 0.86f, 0.08f, 495.0f, +0.06f
+            0.12f, rng.range(-0.07f, 0.07f),
+            rng.range(0.85f, 1.18f), rng.range(1.15f, 1.42f),
+            0.002f, lerpf(-0.0080f, -0.0045f, smoothstep(0.40f, 0.56f, vr)),
+            tint, 0.0f, 0.86f, 0.08f, 495.0f, -0.06f
         );
     }
 }

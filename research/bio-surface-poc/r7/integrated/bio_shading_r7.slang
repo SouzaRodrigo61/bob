@@ -117,10 +117,8 @@ MeshVSOut vs_mesh_r7(uint vid : SV_VertexID) {
 
 [shader("fragment")]
 float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
-    int matId    = int(inp.uv_mat_ext.z + 0.5f);
-    int envId    = int(gU.keyColor_envId.w + 0.5f);
-    int diagMode = int(gU.fillColor_diag.w + 0.5f);
-    float2 uv    = inp.uv_mat_ext.xy;
+    int matId = int(inp.uv_mat_ext.z + 0.5f), envId = int(gU.keyColor_envId.w + 0.5f), diagMode = int(gU.fillColor_diag.w + 0.5f);
+    float2 uv = inp.uv_mat_ext.xy;
 
     float3 geomN = safeNormalize(inp.worldNormal, float3(0, 0, 1));
     if (matId == 6 && !isFrontFace) geomN = -geomN;
@@ -365,8 +363,9 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     float rootFade = smoothstep(0.06f, 0.20f, vCoord);
     if (albAlpha.a * rootFade < 0.22f) discard;
 
-    float3 nGeo = safeNormalize(inp.worldNormal, float3(0, 0, 1));
-    if (!isFrontFace) nGeo = -nGeo;
+    float3 nBody = safeNormalize(inp.bodyNrm_ao.xyz, float3(0, 0, 1));
+    float3 nGeo  = safeNormalize(inp.worldNormal, nBody);
+    if (dot(nGeo, nBody) < 0.0f) nGeo = -nGeo; // Handles mirrorX negative-det winding cleanly!
     float3 tGeo = safeNormalize(inp.worldTang - nGeo * dot(nGeo, inp.worldTang), float3(0, 1, 0));
     float3 bGeo = safeNormalize(cross(tGeo, nGeo), float3(1, 0, 0));
     if (dot(bGeo, inp.worldBitan) < 0.0f) bGeo = -bGeo;
@@ -375,7 +374,6 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     // Soften micro-normal slightly on contour/hackles so feathers read silky, never crunchy/hard!
     float nStr = (tid == 0 || tid == 1 || tid == 2) ? 0.72f : 0.85f;
     float3 nMicro = safeNormalize(bGeo * (tn.x * nStr) + tGeo * (tn.y * nStr) + nGeo * max(tn.z, 0.25f), nGeo);
-    float3 nBody  = safeNormalize(inp.bodyNrm_ao.xyz, nGeo);
     float3 nMacro = safeNormalize(lerp(nMicro, nBody, gU.params.y), nBody);
 
     float3 atlasLin = srgbToLinear(albAlpha.rgb);
@@ -391,6 +389,10 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
         // Warm copper-umber hackle/saddle roots (zero gray-white base!)
         float baseMix = 1.0f - smoothstep(0.18f, 0.48f, vCoord);
         atlasLin = lerp(atlasLin, float3(0.16f, 0.038f, 0.007f), baseMix * 0.88f);
+    } else if (tid == 3) {
+        // Wing coverts: eliminate pale gray basal root so ZERO white/gray facets appear on top of wing!
+        float rootMix = 1.0f - smoothstep(0.18f, 0.48f, vCoord);
+        atlasLin = lerp(atlasLin, float3(0.085f, 0.018f, 0.006f), rootMix * 0.92f);
     } else if (tid == 5 || tid == 6) {
         float rootDark = lerp(0.14f, 1.0f, smoothstep(0.16f, 0.48f, vCoord));
         atlasLin *= rootDark;
@@ -404,13 +406,12 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     float3 albedo = lerp(atlasLin * tint, tint * lumaMod, tBlend);
 
     bool isDarkTail  = (tid == 5 || tid == 6);
-    float rough      = isDarkTail ? clamp(rma.r * 1.45f, 0.48f, 0.86f) : clamp(rma.r, 0.32f, 0.86f);
-    float barbAO     = rma.g;
-    float rachisMask = rma.a;
-    float plumMask   = bMeta.a;
-    // Local transmission: strongest on thin golden/copper barb edges & tips; low on thick black tail plumes
+    float rough      = isDarkTail ? clamp(rma.r * 1.45f, 0.48f, 0.86f)
+                     : (tid == 3) ? clamp(rma.r * 1.25f, 0.52f, 0.78f)
+                                  : clamp(rma.r, 0.34f, 0.86f);
+    float barbAO = rma.g, rachisMask = rma.a, plumMask = bMeta.a;
     float tipThin    = smoothstep(0.35f, 0.96f, vCoord) * (0.45f + 0.55f * abs(u));
-    float localTrans = isDarkTail ? 0.05f : saturate((rma.b * 0.70f + tipThin * 0.44f) * (1.0f - rachisMask));
+    float localTrans = isDarkTail ? 0.05f : (tid == 3) ? 0.10f : saturate((rma.b * 0.68f + tipThin * 0.42f) * (1.0f - rachisMask));
     float iridMask   = (inp.meta.x >= 0.0f) ? (inp.meta.x * smoothstep(0.18f, 0.45f, vCoord) * (1.0f - rachisMask)) : bMeta.g;
     float filmNm     = inp.meta.y + (bMeta.b - 0.5f) * 60.0f;
 
@@ -432,9 +433,8 @@ float4 fs_feather_r7(FeatherVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_T
     int envId    = int(gU.keyColor_envId.w + 0.5f);
     float sh     = sampleShadowPCF(inp.worldPos, nBody, 1.35f);
 
-    float3 keyCol  = gU.keyColor_envId.rgb * gU.keyDir_int.w * lerp((envId == 2) ? 0.72f : 0.38f, 1.0f, sh);
-    float3 fillCol = gU.fillColor_diag.rgb * gU.fillDir_int.w;
-    float3 rimCol  = gU.rimColor_anim.rgb  * gU.rimDir_int.w;
+    float3 keyCol = gU.keyColor_envId.rgb * gU.keyDir_int.w * lerp((envId == 2) ? 0.72f : 0.38f, 1.0f, sh);
+    float3 fillCol = gU.fillColor_diag.rgb * gU.fillDir_int.w, rimCol = gU.rimColor_anim.rgb * gU.rimDir_int.w;
 
     float3 rad = float3(0.0f);
     rad += evalFeatherLightD(Lkey,  keyCol,  nMacro, nMicro, V, tBarb, bBarb, albedo, rough, rachisMask, plumMask, localTrans, iridMask, filmNm, isDarkTail);
