@@ -13,8 +13,8 @@
 static constexpr uint32_t kWidth         = 1920;
 static constexpr uint32_t kHeight        = 1080;
 static constexpr uint32_t kShadowSize    = 2048;
-static constexpr uint32_t kCacheBaseSize = 256;
-static constexpr uint32_t kCacheMipCount = 9; // 256..1
+static constexpr uint32_t kCacheTexSize  = 1024;
+static constexpr uint32_t kCacheMipCount = 10; // 1024..2
 static constexpr float    kCacheTileM    = 0.90f;
 static constexpr uint32_t kSeed          = 42u;
 static constexpr float    kBudget120FpsMs = 8.3333f;
@@ -55,27 +55,23 @@ struct HeightCacheDesc {
 struct BakeParams {
     uint32_t material_id;
     uint32_t seed;
-    uint32_t base_size;
-    uint32_t mip_level;
-    uint32_t src_offset;
-    uint32_t dst_offset;
-    uint32_t src_dim;
-    uint32_t dst_dim;
+    uint32_t tex_size;
+    uint32_t _pad0;
     float    tile_m;
     float    h_min;
     float    inv_span;
-    float    _pad;
+    float    _pad1;
 };
 
 struct DisplaceParams {
     uint32_t vertex_count;
     uint32_t material_id;
     uint32_t seed;
-    uint32_t macro_only;
+    uint32_t use_cache_tex;
     float    disp_scale;
-    float    _pad0;
-    float    _pad1;
-    float    _pad2;
+    float    tile_m;
+    float    h_min;
+    float    h_span;
 };
 
 static inline simd::float3 f3(float x, float y, float z) {
@@ -190,8 +186,8 @@ static inline CpuMesh make_sphere(float radius_m, uint32_t seg_u, uint32_t seg_v
     CpuMesh m;
     m.vertices.reserve((seg_u + 1) * (seg_v + 1));
     m.indices.reserve(seg_u * seg_v * 6);
-    float circ = 2.0f * (float)M_PI * radius_m;
-    float hemi = (float)M_PI * radius_m;
+    float circ = 1.80f; // Exact 2x kCacheTileM (8 bricks around equator -> zero wrap seam!)
+    float hemi = 0.90f; // Exact 1x kCacheTileM (12 courses pole-to-pole)
     for (uint32_t iv = 0; iv <= seg_v; ++iv) {
         float fv = (float)iv / (float)seg_v;
         float theta = fv * (float)M_PI;
@@ -246,9 +242,11 @@ static inline CpuMesh make_beveled_cube(float size_m, float bevel_r_m, uint32_t 
                 simd::float3 t_out = faces[f].u - simd::dot(faces[f].u, n_out) * n_out;
                 if (simd::length(t_out) < 1e-4f) t_out = faces[f].v;
                 t_out = simd::normalize(t_out);
+                // Exact 0.45m UV span per cube face (2.0 bricks wide, 6.0 courses tall -> zero mid-brick corner cut!)
+                float uv_span = 0.45f;
                 VertexIn v;
-                v.pos_u     = simd::make_float4(p_out.x, p_out.y, p_out.z, fx * size_m);
-                v.norm_v    = simd::make_float4(n_out.x, n_out.y, n_out.z, fy * size_m);
+                v.pos_u     = simd::make_float4(p_out.x, p_out.y, p_out.z, fx * uv_span);
+                v.norm_v    = simd::make_float4(n_out.x, n_out.y, n_out.z, fy * uv_span);
                 v.tang_sign = simd::make_float4(t_out.x, t_out.y, t_out.z, 1.0f);
                 m.vertices.push_back(v);
             }
@@ -264,17 +262,26 @@ static inline CpuMesh make_beveled_cube(float size_m, float bevel_r_m, uint32_t 
     return m;
 }
 
+static inline CpuMesh build_arena_floor() {
+    auto g = make_grid_plane(2.80f, 2.80f, 4, 4, true);
+    g.model = mat_translate(f3(0.0f, 0.0f, 0.20f));
+    for (auto& v : g.vertices) {
+        simd::float4 wp = simd_mul(g.model, simd::make_float4(v.pos_u.xyz, 1.0f));
+        v.pos_u = simd::make_float4(wp.x, wp.y, wp.z, v.pos_u.w);
+    }
+    return g;
+}
+
 static inline CpuMesh build_arena_scene(int lod_tier) {
-    uint32_t floor_n = (lod_tier == 0) ? 4  : (lod_tier == 1 ? 32 : 128);
-    uint32_t wall_nx = (lod_tier == 0) ? 4  : (lod_tier == 1 ? 48 : 160);
-    uint32_t wall_ny = (lod_tier == 0) ? 4  : (lod_tier == 1 ? 28 : 96);
-    uint32_t sph_u   = (lod_tier == 0) ? 48 : (lod_tier == 1 ? 64 : 160);
-    uint32_t sph_v   = (lod_tier == 0) ? 24 : (lod_tier == 1 ? 32 : 80);
-    uint32_t cube_n  = (lod_tier == 0) ? 12 : (lod_tier == 1 ? 24 : 64);
-    uint32_t plane_n = (lod_tier == 0) ? 4  : (lod_tier == 1 ? 32 : 128);
+    // lod_tier: 0 = Base (A-D), 1 = Silhouette-Grade (F_v2), 2 = High-Res (E)
+    uint32_t wall_nx = (lod_tier == 0) ? 4  : (lod_tier == 1 ? 80 : 160);
+    uint32_t wall_ny = (lod_tier == 0) ? 4  : (lod_tier == 1 ? 48 : 96);
+    uint32_t sph_u   = (lod_tier == 0) ? 48 : (lod_tier == 1 ? 112 : 160);
+    uint32_t sph_v   = (lod_tier == 0) ? 24 : (lod_tier == 1 ? 56 : 80);
+    uint32_t cube_n  = (lod_tier == 0) ? 12 : (lod_tier == 1 ? 40 : 64);
+    uint32_t plane_n = (lod_tier == 0) ? 4  : (lod_tier == 1 ? 72 : 128);
 
     std::vector<CpuMesh> parts;
-    { auto g = make_grid_plane(2.40f, 2.40f, floor_n, floor_n, true); g.model = mat_translate(f3(0.0f, 0.0f, 0.20f)); parts.push_back(std::move(g)); }
     { auto g = make_grid_plane(2.40f, 1.40f, wall_nx, wall_ny, false); g.model = mat_translate(f3(0.0f, 0.70f, -0.75f)); parts.push_back(std::move(g)); }
     { auto g = make_sphere(0.30f, sph_u, sph_v); g.model = mat_translate(f3(-0.64f, 0.30f, -0.05f)); parts.push_back(std::move(g)); }
     { auto g = make_beveled_cube(0.48f, 0.04f, cube_n); g.model = simd_mul(mat_translate(f3(0.58f, 0.24f, -0.02f)), mat_rotate_y(24.0f * (float)M_PI / 180.0f)); parts.push_back(std::move(g)); }
