@@ -8,13 +8,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 static constexpr uint32_t kWidth         = 1920;
 static constexpr uint32_t kHeight        = 1080;
 static constexpr uint32_t kShadowSize    = 2048;
-static constexpr uint32_t kCacheTexSize  = 1024;
-static constexpr uint32_t kCacheMipCount = 10; // 1024..2
+static constexpr uint32_t kCacheTexSize  = 2048;
+static constexpr uint32_t kCacheMipCount = 11; // 2048..2
 static constexpr float    kCacheTileM    = 0.90f;
 static constexpr uint32_t kSeed          = 42u;
 static constexpr float    kBudget120FpsMs = 8.3333f;
@@ -227,6 +228,9 @@ static inline CpuMesh make_beveled_cube(float size_m, float bevel_r_m, uint32_t 
         { { 1, 0, 0}, { 0, 0,-1}, { 0, 1, 0} }, { {-1, 0, 0}, { 0, 0, 1}, { 0, 1, 0} },
         { { 0, 1, 0}, { 1, 0, 0}, { 0, 0,-1} }, { { 0,-1, 0}, { 1, 0, 0}, { 0, 0, 1} },
     };
+    // Continuous perimeter U offsets around the 4 vertical faces (0, 0.45, 0.90, 1.35 m)
+    // so brick courses & wood grain wrap seamlessly around beveled corners (G4 fix!).
+    const float face_u_off[6] = { 0.00f, 0.90f, 0.45f, 1.35f, 0.00f, 0.00f };
     for (int f = 0; f < 6; ++f) {
         uint32_t base_idx = (uint32_t)m.vertices.size();
         for (uint32_t iy = 0; iy <= subdiv; ++iy) {
@@ -242,10 +246,10 @@ static inline CpuMesh make_beveled_cube(float size_m, float bevel_r_m, uint32_t 
                 simd::float3 t_out = faces[f].u - simd::dot(faces[f].u, n_out) * n_out;
                 if (simd::length(t_out) < 1e-4f) t_out = faces[f].v;
                 t_out = simd::normalize(t_out);
-                // Exact 0.45m UV span per cube face (2.0 bricks wide, 6.0 courses tall -> zero mid-brick corner cut!)
+                // Exact 0.45m UV span per cube face (2.0 bricks wide, 6.0 courses tall) with continuous wrap!
                 float uv_span = 0.45f;
                 VertexIn v;
-                v.pos_u     = simd::make_float4(p_out.x, p_out.y, p_out.z, fx * uv_span);
+                v.pos_u     = simd::make_float4(p_out.x, p_out.y, p_out.z, face_u_off[f] + fx * uv_span);
                 v.norm_v    = simd::make_float4(n_out.x, n_out.y, n_out.z, fy * uv_span);
                 v.tang_sign = simd::make_float4(t_out.x, t_out.y, t_out.z, 1.0f);
                 m.vertices.push_back(v);
@@ -304,4 +308,54 @@ static inline CpuMesh build_arena_scene(int lod_tier) {
         for (uint32_t idx : p.indices) combined.indices.push_back(base_v + idx);
     }
     return combined;
+}
+
+struct CameraPreset { std::string name; simd::float3 eye; simd::float3 target; float fov_deg; };
+
+struct PerfStats {
+    double avg_ms = 0, p50_ms = 0, p95_ms = 0, p99_ms = 0, max_ms = 0, min_ms = 0;
+    uint64_t rendered_pixels = 0;
+    double actual_coverage_pct = 0, avg_field_evals_per_px = 0, avg_cache_lookups_per_px = 0, avg_pom_steps_per_px = 0;
+    size_t vram_bytes = 0;
+};
+
+static inline double percentile(std::vector<double> v, double p) {
+    if (v.empty()) return 0.0;
+    std::sort(v.begin(), v.end());
+    double idx = (p / 100.0) * (double)(v.size() - 1);
+    size_t lo = (size_t)std::floor(idx), hi = (size_t)std::ceil(idx);
+    return v[lo] * (1.0 - (idx - (double)lo)) + v[hi] * (idx - (double)lo);
+}
+
+static inline ArenaUniforms makeSkyUniforms(simd::float3 eye, simd::float3 target, float fov_deg, simd::float3 light_dir) {
+    ArenaUniforms u = {};
+    simd::float3 fwd = simd::normalize(target - eye);
+    simd::float3 right = simd::normalize(simd::cross(fwd, f3(0, 1, 0)));
+    simd::float3 up = simd::cross(right, fwd);
+    u.model.columns[0] = simd::make_float4(right.x, up.x, fwd.x, 0.0f);
+    u.model.columns[1] = simd::make_float4(right.y, up.y, fwd.y, 0.0f);
+    u.model.columns[2] = simd::make_float4(right.z, up.z, fwd.z, 0.0f);
+    u.model.columns[3] = simd::make_float4(0, 0, 0, 1);
+    simd::float3 L = simd::normalize(light_dir);
+    u.camera_pos = simd::make_float4(eye.x, eye.y, eye.z, 1.05f);
+    u.light_dir  = simd::make_float4(L.x, L.y, L.z, 4.2f);
+    u.disp_cfg   = simd::make_float4(0.0f, kCacheTileM, (float)kWidth / (float)kHeight, std::tan(fov_deg * 0.5f * (float)M_PI / 180.0f));
+    return u;
+}
+
+static inline ArenaUniforms makeUniforms(simd::float3 eye, simd::float3 target, float fov_deg, simd::float3 light_dir,
+                                         uint32_t mat_id, uint32_t tech_id, bool clay, bool tel, bool use_shadow,
+                                         simd::float4x4 model_mat = mat_identity()) {
+    ArenaUniforms u = {};
+    u.view_proj = simd_mul(mat_perspective(fov_deg, (float)kWidth / (float)kHeight, 0.05f, 25.0f), mat_look_at(eye, target, f3(0, 1, 0)));
+    simd::float3 L = simd::normalize(light_dir);
+    u.light_view_proj = simd_mul(mat_ortho(-1.85f, 1.85f, -1.55f, 1.55f, 0.5f, 10.0f), mat_look_at(L * 4.5f, f3(0.0f, 0.35f, -0.05f), f3(0, 1, 0)));
+    u.model       = model_mat;
+    u.camera_pos  = simd::make_float4(eye.x, eye.y, eye.z, 1.05f);
+    u.light_dir   = simd::make_float4(L.x, L.y, L.z, 4.2f);
+    u.light_color = simd::make_float4(1.0f, 0.95f, 0.87f, 0.68f);
+    u.config      = simd::make_uint4(mat_id, tech_id, clay ? 1u : 0u, kSeed);
+    u.flags       = simd::make_uint4(tel ? 1u : 0u, use_shadow ? 1u : 0u, 0u, 0u);
+    u.disp_cfg    = simd::make_float4((tech_id == 4u || tech_id == 5u) ? 1.0f : 0.0f, kCacheTileM, 0.0f, 0.0f);
+    return u;
 }

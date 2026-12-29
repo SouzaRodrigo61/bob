@@ -1,6 +1,6 @@
 // =============================================================================
-// Aethera Procedural Material Surface Research — Worker F (Iteration 2)
-// Shared Material Arena & GPU-Baked 1024x1024 Multiscale Cache (Slang -> Metal)
+// Aethera Procedural Material Surface Research — Worker F (Iteration 3)
+// Shared Material Arena: Physical Rayleigh/Mie Sky + AgX + 2048px GPU Cache
 //
 // Techniques A..F:
 //   0 = A: Existing production baseline (screen-space bump, fixed cube dropout)
@@ -8,8 +8,8 @@
 //   2 = C: Adaptive Procedural POM (pom_adaptive_binary + Mikkelsen SG)
 //   3 = D: POM with Local Self-Shadowing (pom_self_shadow + Mikkelsen SG)
 //   4 = E: True Geometric Displacement (high-res displaced mesh + SG + shadow map)
-//   5 = F_v2: GPU-Baked 1024x1024 Material Cache (10 mips, 8x Aniso+Trilinear)
-//             + Macro/Meso Silhouette Displacement + Mikkelsen SG + Dynamic Soft Shadow
+//   5 = F_v2: GPU-Baked 2048x2048 Material Cache (11 mips, 8x Aniso+Trilinear)
+//             + Macro Silhouette Displacement + Mikkelsen SG + IGN Soft Shadow
 //             (ZERO live procedural field evaluations per pixel -> <= 8.33 ms @ 1080p!)
 //
 // License: MIT / Apache-2.0. Zero external textures on disk.
@@ -33,32 +33,32 @@ static const uint TECH_D_POM_SHADOW = 3u;
 static const uint TECH_E_GEOM_DISP  = 4u;
 static const uint TECH_F_HYBRID_V2  = 5u;
 
-static const float ARENA_PI    = 3.14159265358979323846f;
-static const float CACHE_TILE_M = 0.90f; // 4x brick pitch_x, 12x brick pitch_y, 6x wood planks
+static const float ARENA_PI     = 3.14159265358979323846f;
+static const float CACHE_TILE_M = 0.90f;
 
 struct ArenaUniforms {
     float4x4 view_proj;
     float4x4 light_view_proj;
     float4x4 model;
     float4   camera_pos;  // xyz = world pos, w = exposure
-    float4   light_dir;   // xyz = normalized dir TOWARD light, w = light intensity
-    float4   light_color; // rgb = linear color, w = ambient intensity
+    float4   light_dir;   // xyz = normalized dir TOWARD sun, w = sun intensity
+    float4   light_color; // rgb = linear sun color, w = sky/ambient intensity
     uint4    config;      // x = material_id, y = technique_id, z = clay_mode, w = seed
     uint4    flags;       // x = enable_telemetry, y = use_shadow_map, z = is_studio_floor, w = pad
-    float4   disp_cfg;    // x = disp_scale, y = cache_tile_m, z = pad, w = pad
+    float4   disp_cfg;    // x = disp_scale, y = cache_tile_m, z = inv_aspect, w = tan_half_fov
 };
 
 struct VertexIn {
-    float4 pos_u;     // xyz = world/obj pos (m), w = metric u (m)
-    float4 norm_v;    // xyz = smoothed normal, w = metric v (m)
-    float4 tang_sign; // xyz = unit tangent, w = handedness (+1 / -1)
+    float4 pos_u;
+    float4 norm_v;
+    float4 tang_sign;
 };
 
 struct DisplacedVertex {
     float4 pos_u;
     float4 norm_v;
     float4 tang_sign;
-    float4 base_pos_h; // xyz = undisplaced pos (m), w = metric height (m)
+    float4 base_pos_h;
 };
 
 struct VSOut {
@@ -70,6 +70,11 @@ struct VSOut {
     float3 world_b    : TEXCOORD4;
     float2 uv_m       : TEXCOORD5;
     float4 light_clip : TEXCOORD6;
+};
+
+struct SkyVSOut {
+    float4 clip_pos : SV_Position;
+    float2 ndc      : TEXCOORD0;
 };
 
 struct BakeParams {
@@ -87,7 +92,7 @@ struct DisplaceParams {
     uint  vertex_count;
     uint  material_id;
     uint  seed;
-    uint  use_cache_tex; // 0 = live procedural (Tech E), 1 = GPU-baked 1024px height tex (Tech F_v2)
+    uint  use_cache_tex;
     float disp_scale;
     float tile_m;
     float h_min;
@@ -95,13 +100,77 @@ struct DisplaceParams {
 };
 
 // -----------------------------------------------------------------------------
+// Bob Canonical Physical Sky (Rayleigh + Mie + Cool Skylight + Warm Ground Bounce)
+// & AgX Filmic Tonemapping (aligned 1:1 with tools/slang/sky_physical.slang & finish_common.slang)
+// -----------------------------------------------------------------------------
+
+float3 arena_sky_tr(float y_up, float k) {
+    float elevation = max(y_up, 0.0f) * 800.0f;
+    float airMass = 1601.0f / (sqrt(elevation * elevation + 1601.0f) + elevation);
+    float3 scatter = float3(0.046f, 0.108f, 0.265f) + 0.023f * 0.45f;
+    return exp(-airMass * (scatter * k + float3(0.03f, 0.035f, 0.002f)));
+}
+
+float3 arena_sky_eval(float3 d, float3 sun_dir) {
+    float y = d.y; // Y-up world space
+    float cg = clamp(dot(d, sun_dir), -1.0f, 1.0f);
+    float day = smoothstep(-0.12f, 0.0f, sun_dir.y);
+    float mie = 0.021f * 0.45f;
+    float hg = max(1.5776f - 1.52f * cg, 1e-4f);
+    float pm = mie * 0.0337f / (hg * sqrt(hg));
+    float3 rayleigh = float3(0.046f, 0.108f, 0.265f);
+    float3 scatter = rayleigh * (0.0597f * (1.0f + cg * cg)) + pm;
+    float3 extinction = rayleigh + mie * 1.1f;
+    float3 tv = arena_sky_tr(y, 1.0f);
+    float yp = saturate(y);
+    float k = 1.0f - yp;
+    float3 duskTr = arena_sky_tr(sun_dir.y, 0.15f);
+    float3 ts = arena_sky_tr(sun_dir.y, k * k * k * k) + 0.2f * duskTr;
+    float3 c = (scatter / extinction) * (1.0f - tv) * ts * (4.0f * 1.15f * day);
+    float3 sunTint = duskTr * duskTr * duskTr;
+
+    if (y >= 0.0f) {
+        float zen = sqrt(yp);
+        float anti = 0.55f + 0.45f * saturate(0.5f - 0.5f * cg);
+        float3 fill = lerp(float3(0.46f, 0.66f, 0.96f), float3(0.24f, 0.48f, 0.96f), zen)
+                    * (day * 0.28f * anti * (0.35f + 0.65f * zen));
+        float cgp = saturate(cg);
+        float p = cgp * cgp; p *= p; p *= p; p *= p; p *= p;
+        float glow = p * 0.32f + (p * p * p) * 0.80f + smoothstep(0.99978f, 0.99993f, cgp) * 2.4f;
+        float3 disk = sunTint * (glow * saturate(y * 25.0f) * 1.15f * day * 0.42f);
+        return c + fill + disk;
+    }
+
+    float3 earth = float3(0.36f, 0.29f, 0.22f);
+    float3 warmBounce = earth * (sunTint * 0.32f + float3(0.08f, 0.11f, 0.17f)) * day;
+    return lerp(c, warmBounce, sqrt(saturate(-y)));
+}
+
+float3 arena_agx(float3 c) {
+    float3 x = float3(dot(c, float3(0.8425f, 0.0784f, 0.0792f)),
+                      dot(c, float3(0.0423f, 0.8785f, 0.0792f)),
+                      dot(c, float3(0.0424f, 0.0784f, 0.8791f)));
+    float3 v = saturate((log(max(x, float3(1e-10f))) * 1.442695f + 12.47393f) / 16.5f);
+    float3 v2 = v * v, v4 = v2 * v2;
+    float3 q = 15.5f * v4 * v2 - 40.14f * v4 * v + 31.96f * v4 - 6.868f * v2 * v
+             + 0.4298f * v2 + 0.1191f * v - 0.00232f;
+    float3 o = saturate(float3(dot(q, float3( 1.1969f, -0.0980f, -0.0990f)),
+                               dot(q, float3(-0.0529f,  1.1519f, -0.0990f)),
+                               dot(q, float3(-0.0530f, -0.0980f,  1.1511f))));
+    o = pow(o, float3(1.16f));
+    float luma = dot(o, float3(0.2126f, 0.7152f, 0.0722f));
+    o = saturate(float3(luma) + (o - float3(luma)) * 1.12f);
+    return o; // Already sRGB display-encoded!
+}
+
+// -----------------------------------------------------------------------------
 // Material Metric Bounds & Unified Evaluators
 // -----------------------------------------------------------------------------
 
 float2 arena_material_bounds(uint material_id) {
-    if (material_id == MAT_GRANITE) return float2(-0.0085f, 0.0055f); // 14.0 mm
-    if (material_id == MAT_WOOD)    return float2(-0.0038f, 0.0018f); //  5.6 mm
-    return float2(-0.0155f, 0.0030f);                                 // 18.5 mm
+    if (material_id == MAT_GRANITE) return float2(-0.0110f, 0.0070f); // 18.0 mm angular rock relief
+    if (material_id == MAT_WOOD)    return float2(-0.0042f, 0.0020f); //  6.2 mm weathered timber
+    return float2(-0.0155f, 0.0030f);                                 // 18.5 mm brick masonry
 }
 
 struct ArenaMatEval {
@@ -130,71 +199,45 @@ ArenaMatEval arena_eval_full(uint material_id, float3 p_m, uint seed) {
         WoodSample s = evalWood(p_m, defaultWoodParams(seed));
         o.height_m = s.height_m; o.grad_3d = s.gradient_xyz_mag.xyz;
         o.albedo = s.albedo_linear.rgb; o.roughness = s.roughness; o.metallic = s.metallic;
-        o.cavity = saturate(s.semantic_masks.z * 0.5f + s.semantic_masks.w);
+        o.cavity = saturate(s.semantic_masks.z * 0.55f + s.semantic_masks.w);
     } else {
         BrickSample s = evalBrick(p_m, defaultBrickParams(seed));
         o.height_m = s.height_m; o.grad_3d = s.gradient_xyz_mag.xyz;
         o.albedo = s.albedo_linear.rgb; o.roughness = s.roughness; o.metallic = s.metallic;
-        o.cavity = saturate(s.semantic_masks.y * 0.75f + s.semantic_masks.w * 0.45f);
+        o.cavity = saturate(s.semantic_masks.y * 0.78f + s.semantic_masks.w * 0.45f);
     }
     return o;
 }
 
-// Seamless periodic evaluation for 2D tileable baking (Granite wraps X & Y, Wood wraps X,
-// Brick is already exact periodic on tile_m = 0.90 m along X & Y).
+// Seamless periodic 2D tileable bake evaluator (Brick exact periodic; Granite & Wood smooth 2D wrap!)
 ArenaMatEval arena_eval_tileable(uint material_id, float2 uv01, float tile_m, uint seed) {
     float2 xy = uv01 * tile_m;
     if (material_id == MAT_BRICK) {
         return arena_eval_full(MAT_BRICK, float3(xy.x, xy.y, 0.0f), seed);
     }
-    if (material_id == MAT_WOOD) {
-        float wx_blend = (uv01.x > 0.84f) ? smoothstep(0.84f, 1.0f, uv01.x) : 0.0f;
-        if (wx_blend <= 1e-4f) return arena_eval_full(MAT_WOOD, float3(xy.x, xy.y, 0.0f), seed);
-        ArenaMatEval m0 = arena_eval_full(MAT_WOOD, float3(xy.x, xy.y, 0.0f), seed);
-        ArenaMatEval m1 = arena_eval_full(MAT_WOOD, float3((uv01.x - 1.0f) * tile_m, xy.y, 0.0f), seed);
-        ArenaMatEval o;
-        o.height_m  = lerp(m0.height_m,  m1.height_m,  wx_blend);
-        o.grad_3d   = lerp(m0.grad_3d,   m1.grad_3d,   wx_blend);
-        o.albedo    = lerp(m0.albedo,    m1.albedo,    wx_blend);
-        o.roughness = lerp(m0.roughness, m1.roughness, wx_blend);
-        o.cavity    = lerp(m0.cavity,    m1.cavity,    wx_blend);
-        o.metallic  = 0.0f;
-        return o;
+    float wx_blend = (uv01.x > 0.84f) ? smoothstep(0.84f, 1.0f, uv01.x) : 0.0f;
+    float wy_blend = (uv01.y > 0.84f) ? smoothstep(0.84f, 1.0f, uv01.y) : 0.0f;
+    if (wx_blend <= 1e-4f && wy_blend <= 1e-4f) {
+        return arena_eval_full(material_id, float3(xy.x, xy.y, 0.0f), seed);
     }
-    // Smooth periodic blend for Granite across [0, tile_m]^2 so 1024x1024 wraps with ZERO seams
-    float bx = smoothstep(0.0f, 0.16f, uv01.x) * (1.0f - smoothstep(0.84f, 1.0f, uv01.x));
-    float by = smoothstep(0.0f, 0.16f, uv01.y) * (1.0f - smoothstep(0.84f, 1.0f, uv01.y));
-    if (bx > 0.999f && by > 0.999f) {
-        return arena_eval_full(MAT_GRANITE, float3(xy.x, xy.y, 0.0f), seed);
-    }
-    float wx = smoothstep(0.84f, 1.0f, uv01.x);
-    float wy = smoothstep(0.84f, 1.0f, uv01.y);
-    float2 uv_w = float2(uv01.x < 0.16f ? uv01.x : (uv01.x - 1.0f), uv01.y < 0.16f ? uv01.y : (uv01.y - 1.0f));
-    float wx_blend = (uv01.x > 0.84f) ? wx : 0.0f;
-    float wy_blend = (uv01.y > 0.84f) ? wy : 0.0f;
+    ArenaMatEval m00 = arena_eval_full(material_id, float3(xy.x, xy.y, 0.0f), seed);
+    ArenaMatEval m10 = (wx_blend > 1e-4f) ? arena_eval_full(material_id, float3((uv01.x - 1.0f) * tile_m, xy.y, 0.0f), seed) : m00;
+    ArenaMatEval m01 = (wy_blend > 1e-4f) ? arena_eval_full(material_id, float3(xy.x, (uv01.y - 1.0f) * tile_m, 0.0f), seed) : m00;
+    ArenaMatEval m11 = (wx_blend > 1e-4f && wy_blend > 1e-4f) ? arena_eval_full(material_id, float3((uv01.x - 1.0f) * tile_m, (uv01.y - 1.0f) * tile_m, 0.0f), seed) : m00;
 
-    ArenaMatEval m00 = arena_eval_full(MAT_GRANITE, float3(xy.x, xy.y, 0.0f), seed);
-    ArenaMatEval m10 = arena_eval_full(MAT_GRANITE, float3((uv01.x - 1.0f) * tile_m, xy.y, 0.0f), seed);
-    ArenaMatEval m01 = arena_eval_full(MAT_GRANITE, float3(xy.x, (uv01.y - 1.0f) * tile_m, 0.0f), seed);
-    ArenaMatEval m11 = arena_eval_full(MAT_GRANITE, float3((uv01.x - 1.0f) * tile_m, (uv01.y - 1.0f) * tile_m, 0.0f), seed);
-
-    ArenaMatEval o;
     float w00 = (1.0f - wx_blend) * (1.0f - wy_blend);
     float w10 = wx_blend * (1.0f - wy_blend);
     float w01 = (1.0f - wx_blend) * wy_blend;
     float w11 = wx_blend * wy_blend;
-    o.height_m  = m00.height_m * w00 + m10.height_m * w10 + m01.height_m * w01 + m11.height_m * w11;
-    o.grad_3d   = m00.grad_3d  * w00 + m10.grad_3d  * w10 + m01.grad_3d  * w01 + m11.grad_3d  * w11;
-    o.albedo    = m00.albedo   * w00 + m10.albedo   * w10 + m01.albedo   * w01 + m11.albedo   * w11;
-    o.roughness = m00.roughness* w00 + m10.roughness* w10 + m01.roughness* w01 + m11.roughness* w11;
-    o.cavity    = m00.cavity   * w00 + m10.cavity   * w10 + m01.cavity   * w01 + m11.cavity   * w11;
+    ArenaMatEval o;
+    o.height_m  = m00.height_m  * w00 + m10.height_m  * w10 + m01.height_m  * w01 + m11.height_m  * w11;
+    o.grad_3d   = m00.grad_3d   * w00 + m10.grad_3d   * w10 + m01.grad_3d   * w01 + m11.grad_3d   * w11;
+    o.albedo    = m00.albedo    * w00 + m10.albedo    * w10 + m01.albedo    * w01 + m11.albedo    * w11;
+    o.roughness = m00.roughness * w00 + m10.roughness * w10 + m01.roughness * w01 + m11.roughness * w11;
+    o.cavity    = m00.cavity    * w00 + m10.cavity    * w10 + m01.cavity    * w01 + m11.cavity    * w11;
     o.metallic  = 0.0f;
     return o;
 }
-
-// -----------------------------------------------------------------------------
-// IHeightField Adapter for Procedural POM (Tech C & D)
-// -----------------------------------------------------------------------------
 
 struct ArenaUvHeightField : IHeightField {
     uint  material_id;
@@ -203,16 +246,13 @@ struct ArenaUvHeightField : IHeightField {
     float inv_span;
 
     float sample_height(float2 uv_m) {
-        float h = arena_eval_height_only(material_id, float3(uv_m.x, uv_m.y, 0.0f), seed);
-        return saturate((h - h_min) * inv_span);
+        return saturate((arena_eval_height_only(material_id, float3(uv_m.x, uv_m.y, 0.0f), seed) - h_min) * inv_span);
     }
-    float sample_height_lod(float2 uv_m, float lod) {
-        return sample_height(uv_m);
-    }
+    float sample_height_lod(float2 uv_m, float lod) { return sample_height(uv_m); }
 };
 
 // -----------------------------------------------------------------------------
-// Physically Based Shading (GGX + Studio IBL + ACES Filmic)
+// Physically Based GGX + Physical Sky IBL (Cool Azure Shadow Fill + Warm Ground Bounce)
 // -----------------------------------------------------------------------------
 
 float D_GGX(float NdotH, float a) {
@@ -232,33 +272,21 @@ float3 F_Schlick(float VdotH, float3 F0) {
     return F0 + (1.0f - F0) * pow(saturate(1.0f - VdotH), 5.0f);
 }
 
-float3 aces_filmic(float3 x) {
-    return saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
-}
-
-float3 linear_to_srgb(float3 c) {
-    float3 lo = c * 12.92f;
-    float3 hi = 1.055f * pow(max(c, float3(1e-6f)), float3(1.0f / 2.4f)) - 0.055f;
-    return select(c <= 0.0031308f, lo, hi);
-}
-
-float3 eval_studio_ibl(float3 N, float3 V, float3 albedo, float roughness, float ambient_intensity, float micro_ao) {
+float3 eval_physical_sky_ibl(float3 N, float3 V, float3 sun_dir, float3 albedo, float roughness, float ambient_intensity, float micro_ao) {
     float3 R = reflect(-V, N);
-    float up_d = saturate(N.y * 0.5f + 0.5f);
-    float3 sky_diff = lerp(float3(0.12f, 0.12f, 0.13f), float3(0.40f, 0.43f, 0.48f), up_d);
-    float rim = saturate(dot(N, normalize(float3(-0.65f, 0.35f, -0.55f))));
-    sky_diff += float3(0.15f, 0.17f, 0.21f) * rim;
-
-    float up_r = saturate(R.y * 0.5f + 0.5f);
-    float3 env_spec = lerp(float3(0.09f, 0.09f, 0.10f), float3(0.55f, 0.58f, 0.64f), up_r);
-    float softbox = smoothstep(0.62f, 0.95f, R.y) * (1.0f - roughness * 0.72f);
-    env_spec += float3(0.50f, 0.51f, 0.54f) * softbox;
+    // Cool azure skylight overhead + warm sunlit earth ground bounce below
+    float up = saturate(N.y * 0.5f + 0.5f);
+    float3 sky_cool    = float3(0.30f, 0.48f, 0.78f);
+    float3 ground_warm = float3(0.32f, 0.25f, 0.18f);
+    float3 env_diff    = lerp(ground_warm, sky_cool, up);
+    // Subtle sun-opposite cool sky rim
+    float3 env_spec    = arena_sky_eval(R, sun_dir) * (1.0f - roughness * 0.72f);
 
     float NdotV = max(dot(N, V), 0.05f);
     float3 F0 = float3(0.04f);
     float3 F = F0 + (max(float3(1.0f - roughness), F0) - F0) * pow(1.0f - NdotV, 5.0f);
     float3 kD = 1.0f - F;
-    return (kD * albedo * sky_diff * micro_ao + F * env_spec * (1.0f - roughness * 0.62f) * micro_ao) * ambient_intensity;
+    return (kD * albedo * env_diff * micro_ao + F * env_spec * micro_ao) * ambient_intensity;
 }
 
 float sample_shadow_pcf(Texture2D<float> shadow_map, SamplerState shadow_samp, float4 light_clip) {
@@ -278,7 +306,7 @@ float sample_shadow_pcf(Texture2D<float> shadow_map, SamplerState shadow_samp, f
 }
 
 // -----------------------------------------------------------------------------
-// Compute Kernel 1: Startup GPU-Bake 1024x1024 Material Cache (ZERO disk textures)
+// Compute Kernel 1: Startup GPU-Bake 2048x2048 Material Cache (ZERO disk textures)
 // -----------------------------------------------------------------------------
 
 [shader("compute")]
@@ -294,9 +322,7 @@ void cs_bake_material_1024(
     float2 uv01 = (float2(tid.xy) + 0.5f) / float(p.tex_size);
     ArenaMatEval m = arena_eval_tileable(p.material_id, uv01, p.tile_m, p.seed);
     float h01 = saturate((m.height_m - p.h_min) * p.inv_span);
-
-    // Precompute ambient horizon micro-AO (8-direction local height difference at ~4mm radius)
-    float ao = 1.0f - saturate(m.cavity * 0.35f + (1.0f - h01) * 0.22f);
+    float ao  = 1.0f - saturate(m.cavity * 0.42f + (1.0f - h01) * 0.25f);
 
     out_albedo_rough[tid.xy] = float4(m.albedo, m.roughness);
     out_sg_cavity[tid.xy]    = float4(m.grad_3d.x, m.grad_3d.y, m.cavity, ao);
@@ -328,12 +354,11 @@ void cs_displace_mesh(
     float h = 0.0f;
     if (p.disp_scale > 1e-6f) {
         if (p.use_cache_tex != 0u) {
-            // Tech F_v2: ultra-fast hardware mip1 filtered height sample for crisp silhouette breaking
+            // Tech F_v2: mip 2 filtered macro silhouette displacement (eliminates sphere concentric ringing!)
             float2 uv01 = uv_m / max(p.tile_m, 1e-4f);
-            float h01 = height_tex.SampleLevel(linear_samp, uv01, 1.0f);
+            float h01 = height_tex.SampleLevel(linear_samp, uv01, 2.0f);
             h = (p.h_min + h01 * p.h_span) * p.disp_scale;
         } else {
-            // Tech E: live procedural metric displacement
             h = arena_eval_height_only(p.material_id, float3(uv_m.x, uv_m.y, 0.0f), p.seed) * p.disp_scale;
         }
     }
@@ -347,6 +372,35 @@ void cs_displace_mesh(
 }
 
 // -----------------------------------------------------------------------------
+// Vertex & Fragment Shaders: Physical Sky Background Pass
+// -----------------------------------------------------------------------------
+
+[shader("vertex")]
+SkyVSOut vs_sky(uint vid : SV_VertexID) {
+    float2 pos = float2((vid == 1u) ? 3.0f : -1.0f, (vid == 2u) ? 3.0f : -1.0f);
+    SkyVSOut o;
+    o.clip_pos = float4(pos, 1.0f, 1.0f); // Far plane z=1.0
+    o.ndc = pos;
+    return o;
+}
+
+[shader("fragment")]
+float4 fs_sky(
+    SkyVSOut inp,
+    ConstantBuffer<ArenaUniforms> u
+) : SV_Target0 {
+    // Reconstruct world ray direction from inverse-camera basis stored in u.model (cam right/up/fwd)
+    float3 cam_r = u.model[0].xyz;
+    float3 cam_u = u.model[1].xyz;
+    float3 cam_f = u.model[2].xyz;
+    float  aspect = u.disp_cfg.z;
+    float  tan_hf = u.disp_cfg.w;
+    float3 rd = normalize(cam_f + cam_r * (inp.ndc.x * aspect * tan_hf) + cam_u * (inp.ndc.y * tan_hf));
+    float3 sky_lin = arena_sky_eval(rd, normalize(u.light_dir.xyz));
+    return float4(arena_agx(sky_lin * u.camera_pos.w), 1.0f);
+}
+
+// -----------------------------------------------------------------------------
 // Vertex Shaders (Shadow Pass & Main Arena Pass)
 // -----------------------------------------------------------------------------
 
@@ -357,8 +411,7 @@ float4 vs_shadow(
     StructuredBuffer<DisplacedVertex> verts
 ) : SV_Position {
     DisplacedVertex v = verts[vid];
-    float4 wp = mul(u.model, float4(v.pos_u.xyz, 1.0f));
-    return mul(u.light_view_proj, wp);
+    return mul(u.light_view_proj, mul(u.model, float4(v.pos_u.xyz, 1.0f)));
 }
 
 [shader("vertex")]
@@ -408,15 +461,15 @@ float4 fs_arena(
     float3 V = normalize(u.camera_pos.xyz - inp.world_pos);
     float3 L = normalize(u.light_dir.xyz);
 
-    // P0 FIX: Dedicated neutral matte studio floor — NEVER samples brick/wood/granite cache!
+    // Isolated neutral sunlit limestone/concrete studio floor (NEVER samples material caches!)
     if (u.flags.z != 0u) {
         float macro_vis = (u.flags.y != 0u) ? sample_shadow_pcf(shadow_map, shadow_samp, inp.light_clip) : 1.0f;
-        float3 floor_alb = float3(0.24f, 0.245f, 0.255f);
-        float  floor_r   = 0.86f;
+        float3 floor_alb = float3(0.24f, 0.23f, 0.21f);
+        float  floor_r   = 0.88f;
         float  NdotL     = saturate(dot(N_geo, L));
         float3 direct    = (floor_alb * (1.0f / ARENA_PI)) * u.light_color.rgb * (u.light_dir.w * NdotL * macro_vis);
-        float3 ambient   = eval_studio_ibl(N_geo, V, floor_alb, floor_r, u.light_color.w, 1.0f);
-        return float4(linear_to_srgb(aces_filmic((direct + ambient) * u.camera_pos.w)), 1.0f);
+        float3 ambient   = eval_physical_sky_ibl(N_geo, V, L, floor_alb, floor_r, u.light_color.w, 1.0f);
+        return float4(arena_agx((direct + ambient) * u.camera_pos.w), 1.0f);
     }
 
     uint mat_id  = u.config.x;
@@ -435,12 +488,11 @@ float4 fs_arena(
     float3 dPdx = ddx(inp.world_pos);
     float3 dPdy = ddy(inp.world_pos);
     float  fp_m = max(length(dPdx), length(dPdy));
-    // Grazing / distance anti-aliasing damping to prevent wood moire at 15 deg
     float  aa_atten = smoothstep(0.04f, 0.28f, max(dot(N_geo, V), 0.0f)) * (1.0f / (1.0f + fp_m * 110.0f));
 
     float3 N_shading = N_geo;
-    float3 albedo    = float3(0.50f, 0.49f, 0.47f);
-    float  roughness = 0.62f;
+    float3 albedo    = float3(0.45f, 0.44f, 0.42f);
+    float  roughness = 0.72f;
     float  micro_ao  = 1.0f;
     float  local_vis = 1.0f;
     uint   field_evals   = 0u;
@@ -460,31 +512,31 @@ float4 fs_arena(
     pom_p.shadow_bias        = 0.015f;
 
     if (tech_id == TECH_F_HYBRID_V2) {
-        // =====================================================================
-        // WINNING ARCHITECTURE: Tech F_v2 (1024x1024 GPU-Baked Cache, 10 mips,
-        // 8x Aniso+Trilinear + Macro Silhouette Disp + Mikkelsen SG + Soft Shadow)
-        // ZERO live procedural field evaluations per pixel!
-        // =====================================================================
-        float2 uv01 = inp.uv_m / tile_m;
+        // Tech F_v2: 2048x2048 GPU-Baked Cache (11 mips, 8x Aniso+Trilinear) + IGN POM + Dynamic Soft Shadow
+        float2 uv01   = inp.uv_m / tile_m;
         float2 duv_dx = ddx(uv01);
         float2 duv_dy = ddy(uv01);
+        float  ign    = frac(52.9829189f * frac(dot(inp.clip_pos.xy, float2(0.06711056f, 0.00583715f))));
 
-        // 1. Hardware-filtered 8-step POM + 2-step binary refinement (zero stair-stepping!)
+        // 1. Hardware-filtered 10-step IGN-jittered POM + 3-step binary refinement (eliminates diagonal bevel striping!)
         float gw = pom_grazing_fade(view_ts.z, 0.24f, 0.06f);
         float2 ratio = view_ts.xy / max(view_ts.z, 0.08f);
         float rlen = length(ratio);
-        if (rlen > 3.5f) ratio *= (3.5f / rlen);
-        float2 span_uv01 = ratio * ((h_span / tile_m) * gw);
+        if (rlen > 3.2f) ratio *= (3.2f / rlen);
+        // Scale parallax slightly (0.65) since macro silhouette displacement is already in vertex positions
+        float2 span_uv01 = ratio * ((h_span * 0.65f / tile_m) * gw);
 
         float2 cur_uv = uv01;
         float  cur_h  = cache_height.SampleGrad(aniso_samp, cur_uv, duv_dx, duv_dy);
         cache_lookups = 1u;
 
         if (gw > 0.01f) {
-            const uint kSteps = 8u;
+            const uint kSteps = 10u;
             float layer_step = 1.0f / float(kSteps);
             float2 delta_uv  = span_uv01 * layer_step;
-            float layer_d = 0.0f;
+            float layer_d = ign * layer_step * 0.5f;
+            cur_uv -= delta_uv * (ign * 0.5f);
+            cur_h   = cache_height.SampleGrad(aniso_samp, cur_uv, duv_dx, duv_dy);
             float surf_d  = 1.0f - cur_h;
             float prev_ld = 0.0f, prev_sd = surf_d;
             float2 prev_uv = cur_uv;
@@ -500,11 +552,10 @@ float4 fs_arena(
                 st += 1u;
             }
             pom_steps = st;
-            // 2-step binary refinement
             float lo_t = prev_ld, hi_t = layer_d, lo_sd = prev_sd, hi_sd = surf_d;
             float2 lo_uv = prev_uv, hi_uv = cur_uv;
             if (st > 0u && layer_d >= surf_d) {
-                for (uint b = 0u; b < 2u; ++b) {
+                for (uint b = 0u; b < 3u; ++b) {
                     float  mt  = 0.5f * (lo_t + hi_t);
                     float2 muv = 0.5f * (lo_uv + hi_uv);
                     float  msd = 1.0f - cache_height.SampleGrad(aniso_samp, muv, duv_dx, duv_dy);
@@ -519,7 +570,7 @@ float4 fs_arena(
             cur_h  = saturate(1.0f - lerp(lo_t, hi_t, w));
         }
 
-        // 2. Dynamic hardware-filtered soft self-shadow march (8 IGN-jittered taps -> zero banding + <=8.33ms P95!)
+        // 2. Dynamic IGN-jittered 8-tap soft self-shadow march
         if (light_ts.z > 0.04f) {
             float rem_h = 1.0f - cur_h - 0.018f;
             if (rem_h > 0.01f) {
@@ -529,7 +580,6 @@ float4 fs_arena(
                 float2 sspan = lratio * ((h_span / tile_m) * rem_h);
                 const uint kS = 8u;
                 float sfrac = 1.0f / float(kS);
-                float ign = frac(52.9829189f * frac(dot(inp.clip_pos.xy, float2(0.06711056f, 0.00583715f))));
                 float mocc = 0.0f;
                 for (uint s = 0u; s < kS; ++s) {
                     float t = (float(s) + 0.35f + 0.65f * ign) * sfrac;
@@ -547,7 +597,7 @@ float4 fs_arena(
             local_vis = 0.0f;
         }
 
-        // 3. Hardware 8x Aniso + Trilinear lookup of Albedo/Roughness + Mikkelsen SG/Cavity
+        // 3. Hardware 8x Aniso + Trilinear lookup of 2048px Albedo/Roughness + Mikkelsen SG/Cavity
         float4 alb_r  = cache_albedo_rough.SampleGrad(aniso_samp, cur_uv, duv_dx, duv_dy);
         float4 sg_cav = cache_sg_cavity.SampleGrad(aniso_samp, cur_uv, duv_dx, duv_dy);
         cache_lookups += 2u;
@@ -562,7 +612,6 @@ float4 fs_arena(
         field_evals = 0u;
     }
     else if (tech_id == TECH_A_BASELINE) {
-        // P0 FIX: Baseline A uses sg_from_height_derivs (signed det) -> zero half-face cube dropout!
         ArenaMatEval m = arena_eval_full(mat_id, float3(inp.uv_m.x, inp.uv_m.y, 0.0f), seed);
         field_evals = 1u;
         float3 naive_sg = sg_from_height_derivs(N_geo, dPdx, dPdy, ddx(m.height_m), ddy(m.height_m));
@@ -578,7 +627,7 @@ float4 fs_arena(
         roughness = sg_kaplanyan_specular_aa(m.roughness, ddx(N_shading), ddy(N_shading), 0.35f, 0.22f);
         roughness = sg_analytic_specular_aa(roughness, sg_world, fp_m, 140.0f, 0.22f);
         albedo    = m.albedo;
-        micro_ao  = 1.0f - m.cavity * 0.28f;
+        micro_ao  = 1.0f - m.cavity * 0.32f;
     }
     else if (tech_id == TECH_C_POM) {
         ArenaUvHeightField hf = { mat_id, seed, hbounds.x, inv_span };
@@ -590,7 +639,7 @@ float4 fs_arena(
         N_shading = sg_resolve_normal(N_geo, V, sg_world, 1.0f);
         roughness = sg_kaplanyan_specular_aa(m.roughness, ddx(N_shading), ddy(N_shading), 0.35f, 0.22f);
         albedo    = m.albedo;
-        micro_ao  = 1.0f - m.cavity * 0.28f;
+        micro_ao  = 1.0f - m.cavity * 0.32f;
     }
     else if (tech_id == TECH_D_POM_SHADOW) {
         ArenaUvHeightField hf = { mat_id, seed, hbounds.x, inv_span };
@@ -603,22 +652,21 @@ float4 fs_arena(
         N_shading = sg_resolve_normal(N_geo, V, sg_world, 1.0f);
         roughness = sg_kaplanyan_specular_aa(m.roughness, ddx(N_shading), ddy(N_shading), 0.35f, 0.22f);
         albedo    = m.albedo;
-        micro_ao  = 1.0f - m.cavity * 0.28f;
+        micro_ao  = 1.0f - m.cavity * 0.32f;
     }
     else {
-        // Tech E: True Geometric Displacement
         ArenaMatEval m = arena_eval_full(mat_id, float3(inp.uv_m.x, inp.uv_m.y, 0.0f), seed);
         field_evals = 7u;
         float3 sg_world = (T_geo * m.grad_3d.x + B_geo * m.grad_3d.y) * aa_atten;
         N_shading = sg_resolve_normal(N_geo, V, sg_world, 1.0f);
         roughness = sg_kaplanyan_specular_aa(m.roughness, ddx(N_shading), ddy(N_shading), 0.35f, 0.22f);
         albedo    = m.albedo;
-        micro_ao  = 1.0f - m.cavity * 0.28f;
+        micro_ao  = 1.0f - m.cavity * 0.32f;
     }
 
     if (is_clay) {
-        albedo    = float3(0.50f, 0.49f, 0.47f);
-        roughness = 0.62f;
+        albedo    = float3(0.45f, 0.44f, 0.42f);
+        roughness = 0.72f;
     }
 
     float macro_vis = (u.flags.y != 0u) ? sample_shadow_pcf(shadow_map, shadow_samp, inp.light_clip) : 1.0f;
@@ -636,9 +684,9 @@ float4 fs_arena(
     float  Vis = V_SmithGGXCorrelated(NdotV, NdotL, a);
     float3 F   = F_Schlick(VdotH, F0);
     float3 direct  = ((1.0f - F) * albedo * (1.0f / ARENA_PI) + D * Vis * F) * u.light_color.rgb * (u.light_dir.w * NdotL * total_vis);
-    float3 ambient = eval_studio_ibl(N_shading, V, albedo, roughness, u.light_color.w, micro_ao);
+    float3 ambient = eval_physical_sky_ibl(N_shading, V, L, albedo, roughness, u.light_color.w, micro_ao);
 
-    float3 color_srgb = linear_to_srgb(aces_filmic((direct + ambient) * u.camera_pos.w));
+    float3 color_srgb = arena_agx((direct + ambient) * u.camera_pos.w);
 
     if (u.flags.x != 0u) {
         InterlockedAdd(telemetry[0], 1u);

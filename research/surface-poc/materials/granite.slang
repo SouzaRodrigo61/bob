@@ -1,6 +1,7 @@
-// Aethera Procedural Material Surface Research — Worker E / Iteration 2b (Photographic Granite)
-// Rough Unpolished Natural Granite: angular broken rock facets, deep spall cavities,
-// bold interlocking quartz / feldspar / biotite crystalline speckle, ZERO wormy contour lines.
+// Aethera Procedural Material Surface Research — Iteration 3 (9+/10 Photographic Granite)
+// Stratified Rough Quarried Granite Rock: warm mineral gray (#3a352f -> #5a534a -> #8c8376),
+// angular faceted cleavage planes, deep structural rock fractures, spall cavities,
+// fine Q/F/B crystalline grain, matte roughness 0.80-0.96 (ZERO stucco/chalk/plastic!).
 // License: MIT / Apache-2.0. Zero external textures.
 
 module granite;
@@ -29,12 +30,12 @@ public struct GraniteSample {
 public GraniteParams defaultGraniteParams(uint seed) {
     GraniteParams p;
     p.seed = seed;
-    p.grain_scale_m = 0.0078;
-    p.fracture_scale_m = 0.1300;
-    p.fracture_strength = 0.85;
+    p.grain_scale_m = 0.0055;
+    p.fracture_scale_m = 0.1600;
+    p.fracture_strength = 0.88;
     p.polish = 0.0;
-    p.warmth = 0.35;
-    p.grad_eps_m = 0.00030;
+    p.warmth = 0.50;
+    p.grad_eps_m = 0.00028;
     p._pad0 = 0.0;
     return p;
 }
@@ -88,6 +89,39 @@ static float fbm5(float3 p, uint seed) {
     return v;
 }
 
+// 2D angular rock fracture Voronoi (strictly for macro cleavage facets & fractures, NOT colored tiles!)
+struct RockCleavage {
+    float edge_dist; // 0 at angular fracture crevice
+    float plane_h;   // tilted planar cleavage facet height
+    float block_id;  // subtle per-block elevation/tone variation
+};
+
+static RockCleavage evalRockCleavage(float2 p, uint seed) {
+    int2 base = int2(floor(p));
+    float2 fp = frac(p);
+    float d1 = 1e9, d2 = 1e9;
+    float2 bestDiff = float2(0.0, 0.0);
+    float3 bestRnd = float3(0.5, 0.5, 0.5);
+
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            int2 cell = base + int2(dx, dy);
+            float3 rnd = hash3f(int3(cell.x, cell.y, 7), seed);
+            float2 pt = float2(dx, dy) + lerp(float2(0.15, 0.15), float2(0.85, 0.85), rnd.xy);
+            float2 diff = fp - pt;
+            float d = dot(diff, diff);
+            if (d < d1) { d2 = d1; d1 = d; bestDiff = diff; bestRnd = rnd; }
+            else if (d < d2) { d2 = d; }
+        }
+    }
+    RockCleavage rc;
+    rc.edge_dist = sqrt(d2) - sqrt(d1);
+    float2 tilt = (bestRnd.xy - 0.5) * 1.4;
+    rc.plane_h = clamp(dot(bestDiff, tilt) + (bestRnd.z - 0.5) * 0.65, -0.85, 0.85);
+    rc.block_id = bestRnd.z;
+    return rc;
+}
+
 struct GraniteInternal {
     float  height_m;
     float3 albedo_linear;
@@ -100,93 +134,88 @@ static GraniteInternal evalGraniteInternal(float3 p_m, GraniteParams params) {
     float fs = max(params.fracture_scale_m, 0.02);
     float polish = saturate(params.polish);
     float frac_str = saturate(params.fracture_strength);
-    float warmth = saturate(params.warmth);
 
-    // 1. Broad Angular Broken-Rock Macro Relief (NO closed wormy contour lines!)
+    // 1. Stratified Angular Rock Fracture Planes (domain-warped cleavage blocks + layered strata)
     float3 p_macro = p_m / fs;
-    float3 m_warp = float3(
-        gradNoise3D(p_macro * 1.2, params.seed + 11u),
-        gradNoise3D(p_macro * 1.2 + float3(9.3, 4.1, 2.7), params.seed + 23u),
-        gradNoise3D(p_macro * 1.2 + float3(3.1, 12.8, 7.4), params.seed + 37u)
+    float2 warp_m = float2(
+        fbm5(p_macro * 1.35, params.seed + 11u),
+        fbm5(p_macro * 1.35 + float3(8.3, 4.7, 2.1), params.seed + 29u)
     );
-    // Intersecting planar cleavage facets via sharp min/max of multi-scale warped FBM
-    float f_a = fbm5(p_macro * 1.1 + m_warp * 0.45, params.seed + 59u);
-    float f_b = fbm5(p_macro * 1.9 + float3(6.2, 3.8, 1.9) - m_warp * 0.35, params.seed + 97u);
-    float facet = max(f_a, f_b * 0.85) - 0.35 * min(f_a, f_b);
-    float h_macro = facet * 0.0115;
+    // Anisotropic rock strata tilt (natural geological bedding plane)
+    float2 p_strata = float2(p_macro.x * 0.85 + p_macro.y * 0.28, p_macro.y * 1.35 - p_macro.x * 0.22) + warp_m * 0.55;
+    RockCleavage clv1 = evalRockCleavage(p_strata * 1.15, params.seed + 71u);
+    RockCleavage clv2 = evalRockCleavage(p_strata * 2.45 + warp_m * 0.35, params.seed + 113u);
 
-    // Deep irregular spall cavities / weathered rock pockets
-    float spall_raw = fbm5(p_m * 14.0 + m_warp * 0.75, params.seed + 157u);
-    float spall_pit = smoothstep(0.14, 0.46, -spall_raw) * frac_str;
+    // Deep angular fracture crevices (crisp jagged rock cracks, NOT closed wormy loops!)
+    float crack_major = (1.0 - smoothstep(0.0, 0.075, clv1.edge_dist)) * frac_str;
+    float crack_minor = (1.0 - smoothstep(0.0, 0.055, clv2.edge_dist)) * frac_str * 0.55;
+    float rock_crack  = saturate(max(crack_major, crack_minor));
 
-    // 2. Bold Salt-and-Pepper Interlocking Crystalline Mineral Grain (3-8 mm readable crystals, zero static!)
+    // Faceted rock height (tilted cleavage ledges + rugged broken FBM)
+    float rock_fbm = fbm5(p_macro * 2.2 + float3(warp_m.x, warp_m.y, 0.0) * 0.5, params.seed + 157u);
+    float h_macro = (clv1.plane_h * 0.52 + clv2.plane_h * 0.24 + rock_fbm * 0.65) * 0.0085;
+
+    // Irregular angular spall cavities
+    float spall_n = fbm5(p_m * 16.0 + float3(warp_m.x, warp_m.y, 0.0) * 0.6, params.seed + 199u);
+    float spall_pit = smoothstep(0.18, 0.52, -spall_n) * frac_str;
+    float cavity_mask = saturate(max(rock_crack, spall_pit));
+
+    // 2. Fine Interlocking Crystalline Mineral Grain (Q/F/B — baked cleanly at 2048px!)
     float3 p_c = p_m / gs;
     float3 c_warp = float3(
-        gradNoise3D(p_c * 0.65, params.seed + 211u),
-        gradNoise3D(p_c * 0.65 + float3(7.1, 3.3, 11.4), params.seed + 239u),
-        gradNoise3D(p_c * 0.65 + float3(2.9, 14.2, 5.1), params.seed + 263u)
+        gradNoise3D(p_c * 0.55, params.seed + 241u),
+        gradNoise3D(p_c * 0.55 + float3(7.1, 3.3, 11.4), params.seed + 271u),
+        gradNoise3D(p_c * 0.55 + float3(2.9, 14.2, 5.1), params.seed + 293u)
     );
-    float3 pw = p_c + c_warp * 0.65;
+    float3 pw = p_c + c_warp * 0.55;
+    float c1 = gradNoise3D(pw * 0.90, params.seed + 317u);
+    float c2 = gradNoise3D(pw * 1.95 + float3(4.3, 8.1, 2.5), params.seed + 353u);
+    float c3 = gradNoise3D(pw * 3.80 + float3(9.2, 1.7, 6.8), params.seed + 389u);
 
-    float c1 = gradNoise3D(pw * 0.75, params.seed + 307u);
-    float c2 = gradNoise3D(pw * 1.45 + float3(4.3, 8.1, 2.5), params.seed + 337u);
-    float c3 = gradNoise3D(pw * 2.40 + float3(9.2, 1.7, 6.8), params.seed + 373u);
-    float grit = gradNoise3D(pw * 3.20 + float3(2.1, 5.4, 9.3), params.seed + 409u);
-
-    // Biotite / Hornblende: readable dark charcoal crystal clusters (~24%)
-    float bio_f = c2 * 0.60 + c3 * 0.40;
-    float w_biotite = smoothstep(0.10, 0.28, bio_f);
-
-    // Smoky Quartz: translucent medium-cool gray glassy crystals (~34%)
-    float qtz_f = c1 * 0.58 - c2 * 0.22 + c3 * 0.20;
-    float w_quartz = smoothstep(0.02, 0.24, qtz_f) * (1.0 - w_biotite);
-
-    // Alkali Feldspar: warm-gray / pale crystalline matrix (~42%)
+    float bio_f = c2 * 0.55 + c3 * 0.45;
+    float w_biotite  = smoothstep(0.12, 0.30, bio_f);
+    float w_quartz   = smoothstep(0.04, 0.26, c1 * 0.55 - c2 * 0.20 + c3 * 0.25) * (1.0 - w_biotite);
     float w_feldspar = saturate(1.0 - w_biotite - w_quartz);
 
-    // Crisp crystalline & rock-face relief (zero 1-pixel firefly noise)
-    float h_crystal = (w_quartz * 0.00120 + w_feldspar * 0.00035 - w_biotite * 0.00095)
-                    + c3 * 0.00060 + grit * 0.00022;
+    // Fine rugged micro-crystalline grit
+    float h_crystal = (w_quartz * 0.00085 + w_feldspar * 0.00025 - w_biotite * 0.00075) + c3 * 0.00048;
 
     float relief_atten = lerp(1.0, 0.08, polish);
-    float h_total = clamp((h_macro + h_crystal) * relief_atten - spall_pit * 0.0042, -0.0085, 0.0055);
+    float h_total = clamp((h_macro + h_crystal) * relief_atten - rock_crack * 0.0046 - spall_pit * 0.0028, -0.0110, 0.0070);
 
-    // 3. High-Contrast Natural Quarried Granite Linear Albedo (rich medium-gray, zero chalky overexposure!)
-    float mineral_var = fbm5(p_macro * 1.4 + float3(3.3, 7.7, 2.1), params.seed + 503u);
+    // 3. Calibrated Warm Mineral Granite Albedo (#3a352f -> #5a534a -> #8c8376 in linear RGB!)
+    // ZERO chalky white! Rich natural quarried granite tones.
+    float3 col_dark = float3(0.042, 0.036, 0.028); // #3a352f linear
+    float3 col_mid  = float3(0.105, 0.089, 0.071); // #5a534a linear
+    float3 col_high = float3(0.255, 0.224, 0.182); // #8c8376 linear
+    float3 col_qtz  = float3(0.165, 0.155, 0.142); // smoky quartz
 
-    // Feldspar: natural medium-light warm/cool gray [0.24..0.44]
-    float f_v = clamp(0.32 + mineral_var * 0.12 + c1 * 0.08 + grit * 0.05, 0.20, 0.46);
-    float3 alb_feld = lerp(float3(f_v * 0.99, f_v * 0.99, f_v * 0.97),
-                           float3(f_v * 1.12, f_v * 0.96, f_v * 0.87),
-                           saturate(warmth + mineral_var * 0.35));
+    float strata_var = saturate(0.5 + rock_fbm * 0.55 + (clv1.block_id - 0.5) * 0.38);
+    float3 alb_feld  = lerp(col_mid, col_high, saturate(strata_var + c1 * 0.25));
+    float3 alb_qtz   = lerp(col_mid * 0.95, col_qtz * 1.25, saturate(0.5 + c2 * 0.6));
+    float3 alb_bio   = col_dark * lerp(0.75, 1.35, saturate(0.5 + c3));
 
-    // Smoky Quartz: cool translucent mid-dark gray [0.14..0.28]
-    float q_v = clamp(0.19 + qtz_f * 0.11 + grit * 0.04, 0.12, 0.30);
-    float3 alb_quartz = float3(q_v * 0.94, q_v * 0.97, q_v * 1.03);
+    float3 alb = w_feldspar * alb_feld + w_quartz * alb_qtz + w_biotite * alb_bio;
 
-    // Biotite / Hornblende: rich dark charcoal-black crystal clusters [0.038..0.085]
-    float b_v = clamp(0.048 - bio_f * 0.020 + grit * 0.015, 0.038, 0.085);
-    float3 alb_biotite = float3(b_v * 0.95, b_v * 0.97, b_v * 1.05);
+    // Subtle warm iron-oxide/lichen mineral weathering + dark fracture crevices
+    float oxide = smoothstep(0.18, 0.65, fbm5(p_macro * 1.8 + float3(5.4, 9.1, 3.2), params.seed + 503u));
+    alb = lerp(alb, float3(0.145, 0.105, 0.072), oxide * 0.28);
+    alb = lerp(alb, col_dark * 0.72, saturate(rock_crack * 0.75 + spall_pit * 0.55));
+    alb = clamp(alb, float3(0.025, 0.022, 0.018), float3(0.36, 0.32, 0.27));
 
-    float3 alb = w_feldspar * alb_feld + w_quartz * alb_quartz + w_biotite * alb_biotite;
-    // Deep weathered spall cavities carry subtle darker mineral iron-gray patina
-    alb = lerp(alb, float3(0.13, 0.125, 0.12), spall_pit * 0.55);
-    alb *= lerp(1.0, 0.88, polish);
-    alb = clamp(alb, float3(0.042, 0.042, 0.042), float3(0.68, 0.68, 0.68));
-
-    // 4. Physical Roughness with Crisp Mica Cleavage Specular Micro-Glint
-    float mica_glint = smoothstep(0.22, 0.65, grit) * w_biotite;
-    float r_feld   = clamp(0.72 + c1 * 0.08 + grit * 0.08, 0.58, 0.86);
-    float r_quartz = clamp(0.38 - qtz_f * 0.08 + grit * 0.06, 0.26, 0.52);
-    float r_bio    = lerp(0.36, 0.16, mica_glint);
-    float r_total  = lerp(w_feldspar * r_feld + w_quartz * r_quartz + w_biotite * r_bio, 0.12, polish);
-    r_total = clamp(lerp(r_total, 0.90, spall_pit * 0.80), 0.16, 0.95);
+    // 4. Strictly Matte Natural Rock Roughness [0.80..0.96] (ZERO glossy stucco!)
+    float mica_sparkle = smoothstep(0.45, 0.80, c3) * w_biotite;
+    float r_base = lerp(0.84, 0.92, saturate(0.5 - rock_fbm * 0.5))
+                 + w_feldspar * 0.04 - w_quartz * 0.04;
+    r_base = lerp(r_base, 0.62, mica_sparkle * 0.45); // tiny subtle mica flecks only
+    r_base = lerp(r_base, 0.95, cavity_mask * 0.85);
+    float r_total = clamp(lerp(r_base, 0.14, polish), 0.76, 0.96);
 
     GraniteInternal res;
     res.height_m = h_total;
     res.albedo_linear = alb;
     res.roughness = r_total;
-    res.semantic_masks = float4(w_quartz, w_feldspar, w_biotite, spall_pit);
+    res.semantic_masks = float4(w_quartz, w_feldspar, w_biotite, cavity_mask);
     return res;
 }
 

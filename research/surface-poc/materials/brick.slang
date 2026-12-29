@@ -150,10 +150,10 @@ static BrickInternal evalBrickInternal(float3 p_m, BrickParams params) {
 
     float h_brick = h_offset + h_tilt + clay_macro + h_clay_pore - chip_bite * edge_bevel * 0.75;
 
-    // 3. Nyquist-Clean Coarse Sandy Lime-Cement Mortar (ZERO crosshatch aliasing!)
-    float trowel_groove = gradNoise3D(float3(p_m.x * 14.0, p_m.y * 52.0, 0.0), params.seed + 641u) * 0.0018;
-    float sand_coarse   = gradNoise3D(p_m * 125.0, params.seed + 691u) * 0.00110;
-    float sand_fine     = gradNoise3D(p_m * 215.0 + float3(4.2, 6.8, 1.5), params.seed + 719u) * 0.00062;
+    // 3. High-Resolution 2048px Coarse Sandy Lime-Cement Mortar (crisp 1-2mm sand grains, zero aliasing!)
+    float trowel_groove = gradNoise3D(float3(p_m.x * 16.0, p_m.y * 58.0, 0.0), params.seed + 641u) * 0.0019;
+    float sand_coarse   = gradNoise3D(p_m * 165.0, params.seed + 691u) * 0.00135;
+    float sand_fine     = gradNoise3D(p_m * 340.0 + float3(4.2, 6.8, 1.5), params.seed + 719u) * 0.00075;
     float h_mortar = -clamp(mortar_depth - trowel_groove - sand_coarse - sand_fine, 0.0090, 0.0150);
 
     float bevel_t  = saturate((-sdf) / bevel_w);
@@ -186,14 +186,14 @@ static BrickInternal evalBrickInternal(float3 p_m, BrickParams params) {
     float efflor = smoothstep(0.38, 0.74, gradNoise3D(p_m * 22.0 + float3(6.1, 2.7, 9.4), params.seed + 809u)) * rndC.z * 0.38;
     brick_col = lerp(brick_col, float3(0.45, 0.43, 0.39), efflor);
 
-    // Coarse sandy mortar with aggregate color specks & crevice grime
-    float sand_grain = gradNoise3D(p_m * 135.0, params.seed + 821u) * 0.090
-                     + gradNoise3D(p_m * 225.0, params.seed + 853u) * 0.065;
-    float3 mortar_alb = float3(0.31, 0.295, 0.265) + float3(sand_grain, sand_grain * 0.96, sand_grain * 0.90);
-    float crevice_grime = saturate(mortar_mask * (1.0 - smoothstep(0.0, 0.0045, max(sdf, 0.0))));
-    mortar_alb *= lerp(1.0, 0.62, crevice_grime * 0.72);
+    // Coarse sandy mortar with crisp 2048px aggregate specks & crevice grime
+    float sand_grain = gradNoise3D(p_m * 185.0, params.seed + 821u) * 0.105
+                     + gradNoise3D(p_m * 360.0, params.seed + 853u) * 0.075;
+    float3 mortar_alb = float3(0.28, 0.265, 0.238) + float3(sand_grain, sand_grain * 0.96, sand_grain * 0.90);
+    float crevice_grime = saturate(mortar_mask * (1.0 - smoothstep(0.0, 0.0048, max(sdf, 0.0))));
+    mortar_alb *= lerp(1.0, 0.56, crevice_grime * 0.78);
 
-    float smear = edge_bevel * smoothstep(0.08, 0.60, gradNoise3D(p_m * 45.0, params.seed + 877u)) * 0.35;
+    float smear = edge_bevel * smoothstep(0.06, 0.58, gradNoise3D(p_m * 48.0, params.seed + 877u)) * 0.42;
     brick_col = lerp(brick_col, mortar_alb, smear);
 
     float3 alb = lerp(mortar_alb, brick_col, brick_mask);

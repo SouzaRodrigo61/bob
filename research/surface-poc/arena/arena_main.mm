@@ -49,23 +49,6 @@ static GpuMesh upload_mesh(id<MTLDevice> dev, const CpuMesh& cpu) {
     return gm;
 }
 
-struct CameraPreset { std::string name; simd::float3 eye; simd::float3 target; float fov_deg; };
-
-struct PerfStats {
-    double avg_ms = 0, p50_ms = 0, p95_ms = 0, p99_ms = 0, max_ms = 0, min_ms = 0;
-    uint64_t rendered_pixels = 0;
-    double actual_coverage_pct = 0, avg_field_evals_per_px = 0, avg_cache_lookups_per_px = 0, avg_pom_steps_per_px = 0;
-    size_t vram_bytes = 0;
-};
-
-static double percentile(std::vector<double> v, double p) {
-    if (v.empty()) return 0.0;
-    std::sort(v.begin(), v.end());
-    double idx = (p / 100.0) * (double)(v.size() - 1);
-    size_t lo = (size_t)std::floor(idx), hi = (size_t)std::ceil(idx);
-    return v[lo] * (1.0 - (idx - (double)lo)) + v[hi] * (idx - (double)lo);
-}
-
 int main(int argc, const char** argv) {
     @autoreleasepool {
         std::string metallib_path = "/tmp/bob-runs/surface-arena/arena.metallib";
@@ -116,12 +99,24 @@ int main(int argc, const char** argv) {
         arenaDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
         arenaDesc.depthAttachmentPixelFormat      = MTLPixelFormatDepth32Float;
         id<MTLRenderPipelineState> psoArena = [device newRenderPipelineStateWithDescriptor:arenaDesc error:&err];
-        if (!psoShadow || !psoArena) { std::cerr << "Render PSO error\n"; return 1; }
+
+        MTLRenderPipelineDescriptor* skyDesc = [MTLRenderPipelineDescriptor new];
+        skyDesc.vertexFunction   = [library newFunctionWithName:@"vs_sky"];
+        skyDesc.fragmentFunction = [library newFunctionWithName:@"fs_sky"];
+        skyDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        skyDesc.depthAttachmentPixelFormat      = MTLPixelFormatDepth32Float;
+        id<MTLRenderPipelineState> psoSky = [device newRenderPipelineStateWithDescriptor:skyDesc error:&err];
+        if (!psoShadow || !psoArena || !psoSky) { std::cerr << "Render PSO error\n"; return 1; }
 
         MTLDepthStencilDescriptor* dsDesc = [MTLDepthStencilDescriptor new];
         dsDesc.depthCompareFunction = MTLCompareFunctionLessEqual;
         dsDesc.depthWriteEnabled = YES;
         id<MTLDepthStencilState> depthState = [device newDepthStencilStateWithDescriptor:dsDesc];
+
+        MTLDepthStencilDescriptor* dsSkyDesc = [MTLDepthStencilDescriptor new];
+        dsSkyDesc.depthCompareFunction = MTLCompareFunctionLessEqual;
+        dsSkyDesc.depthWriteEnabled = NO;
+        id<MTLDepthStencilState> depthStateSky = [device newDepthStencilStateWithDescriptor:dsSkyDesc];
 
         MTLSamplerDescriptor* anisoSD = [MTLSamplerDescriptor new];
         anisoSD.minFilter = MTLSamplerMinMagFilterLinear;
@@ -163,9 +158,9 @@ int main(int argc, const char** argv) {
             upload_mesh(device, make_grid_plane(1.60f, 0.90f, 192, 108, false)),
         };
 
-        // Startup 1x GPU Bake of 1024x1024 Material Caches (10 mips, zero disk textures!)
-        const float h_mins[3]  = { -0.0085f, -0.0038f, -0.0155f };
-        const float h_spans[3] = {  0.0140f,  0.0056f,  0.0185f };
+        // Startup 1x GPU Bake of 2048x2048 Material Caches (11 mips, zero disk textures!)
+        const float h_mins[3]  = { -0.0110f, -0.0042f, -0.0155f };
+        const float h_spans[3] = {  0.0180f,  0.0062f,  0.0185f };
         std::array<MaterialCache1024, 3> caches;
 
         auto makeMipTex = [&](MTLPixelFormat fmt) -> id<MTLTexture> {
@@ -202,7 +197,7 @@ int main(int argc, const char** argv) {
             [cb commit]; [cb waitUntilCompleted];
             caches[mat].bake_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
         }
-        std::cout << "[Arena R2] Baked 3x 1024x1024 Material Caches (10 mips, "
+        std::cout << "[Arena R3] Baked 3x " << kCacheTexSize << "x" << kCacheTexSize << " Material Caches (" << kCacheMipCount << " mips, "
                   << std::fixed << std::setprecision(2) << (caches[0].allocated_bytes / (1024.0 * 1024.0)) << " MB each): "
                   << "Granite=" << caches[0].bake_ms << "ms Wood=" << caches[1].bake_ms << "ms Brick=" << caches[2].bake_ms << "ms\n";
 
@@ -225,7 +220,7 @@ int main(int argc, const char** argv) {
         // Copy neutral floor vertices into dst_verts once (0 displacement)
         { id<MTLCommandBuffer> cb = [queue commandBuffer]; dispatchDisplace(cb, floorMesh, 0u, 0u, 0.0f); [cb commit]; [cb waitUntilCompleted]; }
 
-        auto renderFrame = [&](const GpuMesh& gm, const ArenaUniforms& uni, uint32_t mat_id, bool do_shadow, bool draw_floor) -> double {
+        auto renderFrame = [&](const GpuMesh& gm, const ArenaUniforms& uni, uint32_t mat_id, bool do_shadow, bool draw_floor, const ArenaUniforms* sky_uni = nullptr) -> double {
             if (uni.flags.x != 0u) std::memset(telemetryBuf.contents, 0, sizeof(uint32_t) * 4);
             id<MTLCommandBuffer> cb = [queue commandBuffer];
             if (do_shadow) {
@@ -235,15 +230,15 @@ int main(int argc, const char** argv) {
                 id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:sp];
                 [enc setRenderPipelineState:psoShadow]; [enc setDepthStencilState:depthState];
                 [enc setFrontFacingWinding:MTLWindingCounterClockwise]; [enc setCullMode:MTLCullModeBack];
-                [enc setVertexBytes:&uni length:sizeof(ArenaUniforms) atIndex:11];
-                [enc setVertexBuffer:gm.dst_verts offset:0 atIndex:12];
+                [enc setVertexBytes:&uni length:sizeof(ArenaUniforms) atIndex:12];
+                [enc setVertexBuffer:gm.dst_verts offset:0 atIndex:13];
                 [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:gm.index_count indexType:MTLIndexTypeUInt32 indexBuffer:gm.indices indexBufferOffset:0];
                 [enc endEncoding];
             }
             {
                 MTLRenderPassDescriptor* mp = [MTLRenderPassDescriptor renderPassDescriptor];
                 mp.colorAttachments[0].texture = colorTex; mp.colorAttachments[0].loadAction = MTLLoadActionClear;
-                mp.colorAttachments[0].storeAction = MTLStoreActionStore; mp.colorAttachments[0].clearColor = MTLClearColorMake(0.055, 0.060, 0.072, 1.0);
+                mp.colorAttachments[0].storeAction = MTLStoreActionStore; mp.colorAttachments[0].clearColor = MTLClearColorMake(0.18, 0.28, 0.44, 1.0);
                 mp.depthAttachment.texture = depthTex; mp.depthAttachment.loadAction = MTLLoadActionClear;
                 mp.depthAttachment.storeAction = MTLStoreActionDontCare; mp.depthAttachment.clearDepth = 1.0;
                 id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:mp];
@@ -255,23 +250,32 @@ int main(int argc, const char** argv) {
                 [enc setFragmentSamplerState:anisoSampler atIndex:1];
                 [enc setFragmentTexture:shadowTex atIndex:7];
                 [enc setFragmentSamplerState:shadowSampler atIndex:2];
-                [enc setFragmentBuffer:telemetryBuf offset:0 atIndex:16];
+                [enc setFragmentBuffer:telemetryBuf offset:0 atIndex:17];
 
                 // Draw hero material geometry
-                [enc setVertexBytes:&uni length:sizeof(ArenaUniforms) atIndex:13];
-                [enc setVertexBuffer:gm.dst_verts offset:0 atIndex:14];
-                [enc setFragmentBytes:&uni length:sizeof(ArenaUniforms) atIndex:15];
+                [enc setVertexBytes:&uni length:sizeof(ArenaUniforms) atIndex:14];
+                [enc setVertexBuffer:gm.dst_verts offset:0 atIndex:15];
+                [enc setFragmentBytes:&uni length:sizeof(ArenaUniforms) atIndex:16];
                 [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:gm.index_count indexType:MTLIndexTypeUInt32 indexBuffer:gm.indices indexBufferOffset:0];
 
                 // Draw isolated neutral studio floor (NEVER samples material caches!)
                 if (draw_floor) {
                     ArenaUniforms u_fl = uni;
-                    u_fl.flags.x = 0u; // do not count floor in material telemetry
-                    u_fl.flags.z = 1u; // is_studio_floor = 1
-                    [enc setVertexBytes:&u_fl length:sizeof(ArenaUniforms) atIndex:13];
-                    [enc setVertexBuffer:floorMesh.dst_verts offset:0 atIndex:14];
-                    [enc setFragmentBytes:&u_fl length:sizeof(ArenaUniforms) atIndex:15];
+                    u_fl.flags.x = 0u;
+                    u_fl.flags.z = 1u;
+                    [enc setVertexBytes:&u_fl length:sizeof(ArenaUniforms) atIndex:14];
+                    [enc setVertexBuffer:floorMesh.dst_verts offset:0 atIndex:15];
+                    [enc setFragmentBytes:&u_fl length:sizeof(ArenaUniforms) atIndex:16];
                     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:floorMesh.index_count indexType:MTLIndexTypeUInt32 indexBuffer:floorMesh.indices indexBufferOffset:0];
+                }
+
+                // Draw Physical Rayleigh/Mie Sky background at far plane z=1.0
+                if (sky_uni != nullptr) {
+                    [enc setRenderPipelineState:psoSky];
+                    [enc setDepthStencilState:depthStateSky];
+                    [enc setCullMode:MTLCullModeNone];
+                    [enc setFragmentBytes:sky_uni length:sizeof(ArenaUniforms) atIndex:11];
+                    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                 }
                 [enc endEncoding];
             }
@@ -289,28 +293,11 @@ int main(int argc, const char** argv) {
             return (tech == 4u) ? arr[2] : ((tech == 5u) ? arr[1] : arr[0]);
         };
 
-        auto makeUniforms = [&](simd::float3 eye, simd::float3 target, float fov_deg, simd::float3 light_dir,
-                                uint32_t mat_id, uint32_t tech_id, bool clay, bool tel, bool use_shadow,
-                                simd::float4x4 model_mat = mat_identity()) -> ArenaUniforms {
-            ArenaUniforms u = {};
-            u.view_proj = simd_mul(mat_perspective(fov_deg, (float)kWidth / (float)kHeight, 0.05f, 25.0f), mat_look_at(eye, target, f3(0, 1, 0)));
-            simd::float3 L = simd::normalize(light_dir);
-            u.light_view_proj = simd_mul(mat_ortho(-1.85f, 1.85f, -1.55f, 1.55f, 0.5f, 10.0f), mat_look_at(L * 4.5f, f3(0.0f, 0.35f, -0.05f), f3(0, 1, 0)));
-            u.model       = model_mat;
-            u.camera_pos  = simd::make_float4(eye.x, eye.y, eye.z, 1.15f);
-            u.light_dir   = simd::make_float4(L.x, L.y, L.z, 3.8f);
-            u.light_color = simd::make_float4(1.0f, 0.96f, 0.90f, 0.52f);
-            u.config      = simd::make_uint4(mat_id, tech_id, clay ? 1u : 0u, kSeed);
-            u.flags       = simd::make_uint4(tel ? 1u : 0u, use_shadow ? 1u : 0u, 0u, 0u);
-            u.disp_cfg    = simd::make_float4((tech_id == 4u || tech_id == 5u) ? 1.0f : 0.0f, kCacheTileM, 0.0f, 0.0f);
-            return u;
-        };
-
         const std::array<std::string, 3> matNames  = { "granite", "wood", "brick" };
         const std::array<std::string, 6> techCodes = { "A", "B", "C", "D", "E", "F" };
         const std::array<std::string, 6> techLabels = {
             "A: BASELINE BUMP", "B: MIKKELSEN SG", "C: ADAPTIVE POM",
-            "D: POM + SHADOW", "E: GEOM DISP", "F: HYBRID 1024 CACHE"
+            "D: POM + SHADOW", "E: GEOM DISP", "F: HYBRID 2048 CACHE"
         };
         const std::vector<CameraPreset> cameras = {
             { "frontal",         f3( 0.00f, 0.62f, 1.82f), f3( 0.00f, 0.36f, -0.05f), 42.0f },
@@ -337,14 +324,15 @@ int main(int argc, const char** argv) {
                     const GpuMesh& gm = meshForTech(sceneMeshes, tech);
                     for (size_t ci = 0; ci < cameras.size(); ++ci) {
                         const auto& cam = cameras[ci];
-                        renderFrame(gm, makeUniforms(cam.eye, cam.target, cam.fov_deg, defaultLight, mat, tech, false, false, true), mat, true, true);
+                        auto sky_u = makeSkyUniforms(cam.eye, cam.target, cam.fov_deg, defaultLight);
+                        renderFrame(gm, makeUniforms(cam.eye, cam.target, cam.fov_deg, defaultLight, mat, tech, false, false, true), mat, true, true, &sky_u);
                         auto img = readbackColor();
                         save_rgba_png(out_dir + "/renders/" + matNames[mat] + "_" + techCodes[tech] + "_" + cam.name + "_pbr.png", img.data(), kWidth, kHeight);
                         if (ci == 1) pbr_oblique[tech] = std::move(img);
                         else if (ci == 5) pbr_sil[tech] = std::move(img);
 
                         if (ci == 1 || ci == 3 || ci == 5 || mat == 2) {
-                            renderFrame(gm, makeUniforms(cam.eye, cam.target, cam.fov_deg, defaultLight, mat, tech, true, false, true), mat, true, true);
+                            renderFrame(gm, makeUniforms(cam.eye, cam.target, cam.fov_deg, defaultLight, mat, tech, true, false, true), mat, true, true, &sky_u);
                             auto cimg = readbackColor();
                             save_rgba_png(out_dir + "/renders/" + matNames[mat] + "_" + techCodes[tech] + "_" + cam.name + "_clay.png", cimg.data(), kWidth, kHeight);
                             if (ci == 1) clay_oblique[tech] = std::move(cimg);
@@ -368,7 +356,8 @@ int main(int argc, const char** argv) {
                     float az = (-72.0f + 144.0f * t) * (float)M_PI / 180.0f;
                     float el = (18.0f + 38.0f * std::sin(t * (float)M_PI)) * (float)M_PI / 180.0f;
                     simd::float3 L = f3(std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az));
-                    renderFrame(sceneMeshes[1], makeUniforms(cameras[1].eye, cameras[1].target, cameras[1].fov_deg, L, 2u, 5u, false, false, true), 2u, true, true);
+                    auto sky_u = makeSkyUniforms(cameras[1].eye, cameras[1].target, cameras[1].fov_deg, L);
+                    renderFrame(sceneMeshes[1], makeUniforms(cameras[1].eye, cameras[1].target, cameras[1].fov_deg, L, 2u, 5u, false, false, true), 2u, true, true, &sky_u);
                     auto img = readbackColor();
                     char fn[64]; std::snprintf(fn, sizeof(fn), "/seq_light/frame_%03d.png", f);
                     save_rgba_png(out_dir + fn, img.data(), kWidth, kHeight);
@@ -392,7 +381,8 @@ int main(int argc, const char** argv) {
                     else if (sec < 30.0f) { float u = (sec - 15.0f) / 15.0f; eye = lerp3(f3(1.25f, 0.75f, 1.30f), f3(0.08f, 0.38f, 0.88f), u); tgt = lerp3(f3(0.0f, 0.34f, -0.02f), f3(-0.02f, 0.25f, 0.44f), u); fov = 42.0f - 8.0f * u; }
                     else if (sec < 45.0f) { float u = (sec - 30.0f) / 15.0f; eye = lerp3(f3(1.48f, 0.24f, 0.62f), f3(-1.08f, 0.40f, 0.65f), u); tgt = lerp3(f3(-0.15f, 0.24f, 0.05f), f3(-0.62f, 0.30f, -0.04f), u); fov = 36.0f; }
                     else { float u = (sec - 45.0f) / 15.0f; eye = lerp3(f3(-1.08f, 0.40f, 0.65f), f3(0.65f, 1.35f, 3.05f), u); tgt = f3(0.0f, 0.36f, -0.08f); fov = 36.0f + 9.0f * u; }
-                    cam_times.push_back(renderFrame(sceneMeshes[1], makeUniforms(eye, tgt, fov, defaultLight, 2u, 5u, false, false, true), 2u, true, true));
+                    auto sky_u = makeSkyUniforms(eye, tgt, fov, defaultLight);
+                    cam_times.push_back(renderFrame(sceneMeshes[1], makeUniforms(eye, tgt, fov, defaultLight, 2u, 5u, false, false, true), 2u, true, true, &sky_u));
                     if (f % 5 == 0) {
                         auto img = readbackColor();
                         char fn[64]; std::snprintf(fn, sizeof(fn), "/seq_cam60/frame_%03d.png", f / 5);
