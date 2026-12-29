@@ -98,3 +98,25 @@ public float contact_ao_resolve(float occ_sum, uint n_rays, float strength) {
     float occ = saturate((occ_sum / float(max(n_rays, 1u))) * 2.0f);
     return saturate(1.0f - occ * strength);
 }
+
+// Clamp perturbed shading normal into visible hemisphere (eliminates grazing black acne / shadow terminator).
+// Guarantees dot(N_out, N_geo) >= 0.25 and (when dot(N_geo, wo) > 0) dot(N_out, wo) >= 0.05.
+public float3 clamp_shading_normal(float3 n, float3 ng, float3 wo) {
+    float3 res = n;
+    float dng = dot(res, ng);
+    if (dng < 0.25f) {
+        res = unit(res + ng * (0.28f - dng));
+    }
+    float vng = dot(wo, ng);
+    if (vng > 0.0f) {
+        float nv = dot(res, wo);
+        if (nv < 0.05f) {
+            float t = saturate((0.06f - nv) / max(vng - nv, 1e-4f));
+            res = unit(lerp(res, ng, t));
+            if (dot(res, wo) < 0.05f) {
+                res = unit(res + wo * (0.06f - dot(res, wo)));
+            }
+        }
+    }
+    return res;
+}

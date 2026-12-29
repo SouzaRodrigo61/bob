@@ -121,7 +121,7 @@ bool path_shade(Config c, inout Path path, inout Hit s, inout Rng rng) {
         m.rough = max(m.rough, path.blur);
         m.cc_a = max(m.cc_a, path.blur * path.blur);
     }
-    if (dot(n, s.ng) < 0.0f) n = s.n;
+    n = clamp_shading_normal(n, s.ng, -path.d);
     float eps = epsilon_at(s.p);
     uint cutoff_u8 = (raw.images.w >> 8u) & 255u;
     bool discard_hit = cutoff_u8 > 0u
@@ -139,7 +139,7 @@ bool path_shade(Config c, inout Path path, inout Hit s, inout Rng rng) {
         float phi0 = rng.f() * (2.0f * PI);
         float occ = 0.0f;
         float3 ao_n = unit(lerp(s.ng, n, 0.25f));
-        float3 ao_o = s.p + s.ng * max(eps * 2.0f, 0.004f);
+        float3 ao_o = s.p + s.ng * max(eps * 2.0f, 0.005f);
         for (uint k = 0u; k < CONTACT_AO_RAYS; ++k) {
             float3 ao_d = contact_ao_ray_dir(ao_n, k, phi0);
             if (dot(ao_d, s.ng) <= 0.04f) continue;
