@@ -1,0 +1,457 @@
+{
+  "schema": "aethera.feather_templates.v1",
+  "license": "MIT",
+  "coordinate_frame": {
+    "up": "+Z",
+    "posterior_tail": "+Y",
+    "anterior_head": "-Y",
+    "lateral_right": "+X",
+    "units": "meters",
+    "baseline_reference": "stdlib/fauna_aaa.pipe + stdlib/fauna_plumage_aaa.pipe (adult rooster, age=1.0, sex=rooster)"
+  },
+  "templates": [
+    {
+      "id": 0,
+      "name": "contour",
+      "description": "Penas de contorno do peito, dorso e flanco. Base plumulacea fofa sob vexilo pennaceo fechado e suave para cobertura continua.",
+      "default_rep": "curved_ribbon",
+      "coverage_target": 1.85,
+      "transversal_cup_rad": 0.24,
+      "rachis": {
+        "length_m": 0.048,
+        "calamus_fraction": 0.18,
+        "base_radius_m": 0.00055,
+        "tip_radius_m": 0.00008,
+        "longitudinal_arch_rad": 0.34,
+        "lateral_sweep_rad": 0.03,
+        "stiffness": 0.62,
+        "twist_rad": 0.04
+      },
+      "vane_left": {
+        "max_width_m": 0.0155,
+        "width_power": 0.62,
+        "tip_taper": 0.35,
+        "tip_power": 1.8,
+        "barb_angle_base_rad": 0.72,
+        "barb_angle_tip_rad": 0.42,
+        "barb_density_per_cm": 34.0,
+        "barb_droop_rad": 0.18,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.90
+      },
+      "vane_right": {
+        "max_width_m": 0.0145,
+        "width_power": 0.62,
+        "tip_taper": 0.35,
+        "tip_power": 1.8,
+        "barb_angle_base_rad": 0.70,
+        "barb_angle_tip_rad": 0.40,
+        "barb_density_per_cm": 34.0,
+        "barb_droop_rad": 0.18,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.90
+      },
+      "plumulaceous": {
+        "fraction": 0.36,
+        "loft_thickness_m": 0.0038,
+        "curl_amplitude": 0.28,
+        "air_trap_density": 0.72
+      }
+    },
+    {
+      "id": 1,
+      "name": "coverts",
+      "description": "Coberteiras menores, medias e maiores das asas e base da cauda. Vexilo rigido, borda arredondada e alta sobreposicao em escama ordenada.",
+      "default_rep": "curved_ribbon",
+      "coverage_target": 2.10,
+      "transversal_cup_rad": 0.20,
+      "subvariants": {
+        "lesser": { "length_scale": 0.62, "width_scale": 0.72, "lift_rad": 0.12 },
+        "median": { "length_scale": 0.85, "width_scale": 0.88, "lift_rad": 0.10 },
+        "greater": { "length_scale": 1.15, "width_scale": 1.00, "lift_rad": 0.08 }
+      },
+      "rachis": {
+        "length_m": 0.052,
+        "calamus_fraction": 0.19,
+        "base_radius_m": 0.00072,
+        "tip_radius_m": 0.00010,
+        "longitudinal_arch_rad": 0.28,
+        "lateral_sweep_rad": 0.08,
+        "stiffness": 0.78,
+        "twist_rad": 0.05
+      },
+      "vane_left": {
+        "max_width_m": 0.0110,
+        "width_power": 0.56,
+        "tip_taper": 0.28,
+        "tip_power": 2.0,
+        "barb_angle_base_rad": 0.66,
+        "barb_angle_tip_rad": 0.38,
+        "barb_density_per_cm": 38.0,
+        "barb_droop_rad": 0.15,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.94
+      },
+      "vane_right": {
+        "max_width_m": 0.0140,
+        "width_power": 0.56,
+        "tip_taper": 0.30,
+        "tip_power": 2.0,
+        "barb_angle_base_rad": 0.68,
+        "barb_angle_tip_rad": 0.40,
+        "barb_density_per_cm": 38.0,
+        "barb_droop_rad": 0.15,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.94
+      },
+      "plumulaceous": {
+        "fraction": 0.24,
+        "loft_thickness_m": 0.0026,
+        "curl_amplitude": 0.18,
+        "air_trap_density": 0.55
+      }
+    },
+    {
+      "id": 2,
+      "name": "flight",
+      "description": "Remiges primarias e secundarias. Forte assimetria aerodinamica de borda de ataque (vexilo estreito/rigido), emarginacao distal (notch) e raquis grossa.",
+      "default_rep": "generated_mesh",
+      "coverage_target": 1.65,
+      "transversal_cup_rad": 0.16,
+      "subvariants": {
+        "primary": { "length_scale": 1.00, "leading_asymmetry_ratio": 0.40, "notch_depth": 0.28 },
+        "secondary": { "length_scale": 0.84, "leading_asymmetry_ratio": 0.58, "notch_depth": 0.06 }
+      },
+      "rachis": {
+        "length_m": 0.145,
+        "calamus_fraction": 0.20,
+        "base_radius_m": 0.00180,
+        "tip_radius_m": 0.00022,
+        "longitudinal_arch_rad": 0.22,
+        "lateral_sweep_rad": 0.16,
+        "stiffness": 0.96,
+        "twist_rad": 0.09
+      },
+      "vane_left": {
+        "max_width_m": 0.0072,
+        "width_power": 0.48,
+        "tip_taper": 0.52,
+        "tip_power": 2.4,
+        "barb_angle_base_rad": 0.52,
+        "barb_angle_tip_rad": 0.28,
+        "barb_density_per_cm": 44.0,
+        "barb_droop_rad": 0.10,
+        "notch_start_t": 0.62,
+        "notch_end_t": 0.96,
+        "notch_depth": 0.28,
+        "barbule_zip": 0.99
+      },
+      "vane_right": {
+        "max_width_m": 0.0182,
+        "width_power": 0.50,
+        "tip_taper": 0.44,
+        "tip_power": 2.2,
+        "barb_angle_base_rad": 0.60,
+        "barb_angle_tip_rad": 0.34,
+        "barb_density_per_cm": 42.0,
+        "barb_droop_rad": 0.12,
+        "notch_start_t": 0.72,
+        "notch_end_t": 0.95,
+        "notch_depth": 0.12,
+        "barbule_zip": 0.98
+      },
+      "plumulaceous": {
+        "fraction": 0.10,
+        "loft_thickness_m": 0.0015,
+        "curl_amplitude": 0.08,
+        "air_trap_density": 0.30
+      }
+    },
+    {
+      "id": 3,
+      "name": "tail",
+      "description": "Retrizes estruturais em leque + foices longas e arqueadas do galo (main & lesser sickles) com curvatura sagital acentuada e leve iridescencia.",
+      "default_rep": "generated_mesh",
+      "coverage_target": 1.90,
+      "transversal_cup_rad": 0.22,
+      "subvariants": {
+        "rectrix": { "length_m": 0.20, "longitudinal_arch_rad": 1.83, "width_scale": 1.00 },
+        "lesser_sickle": { "length_m": 0.26, "longitudinal_arch_rad": 2.65, "width_scale": 0.85 },
+        "main_sickle": { "length_m": 0.37, "longitudinal_arch_rad": 3.18, "width_scale": 0.94 }
+      },
+      "rachis": {
+        "length_m": 0.340,
+        "calamus_fraction": 0.12,
+        "base_radius_m": 0.00165,
+        "tip_radius_m": 0.00016,
+        "longitudinal_arch_rad": 2.65,
+        "lateral_sweep_rad": 0.12,
+        "stiffness": 0.86,
+        "twist_rad": 0.14
+      },
+      "vane_left": {
+        "max_width_m": 0.0150,
+        "width_power": 0.54,
+        "tip_taper": 0.72,
+        "tip_power": 2.3,
+        "barb_angle_base_rad": 0.58,
+        "barb_angle_tip_rad": 0.26,
+        "barb_density_per_cm": 36.0,
+        "barb_droop_rad": 0.16,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.95
+      },
+      "vane_right": {
+        "max_width_m": 0.0170,
+        "width_power": 0.54,
+        "tip_taper": 0.72,
+        "tip_power": 2.3,
+        "barb_angle_base_rad": 0.60,
+        "barb_angle_tip_rad": 0.28,
+        "barb_density_per_cm": 36.0,
+        "barb_droop_rad": 0.16,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.95
+      },
+      "plumulaceous": {
+        "fraction": 0.14,
+        "loft_thickness_m": 0.0020,
+        "curl_amplitude": 0.14,
+        "air_trap_density": 0.35
+      }
+    },
+    {
+      "id": 4,
+      "name": "hackles",
+      "description": "Penas lanceoladas longas e finas da gola/pescoco do galo (cape/hackle). Ponta aguca, margem levemente aberta/franjada e caimento radial.",
+      "default_rep": "curved_ribbon",
+      "coverage_target": 2.35,
+      "transversal_cup_rad": 0.18,
+      "rachis": {
+        "length_m": 0.095,
+        "calamus_fraction": 0.13,
+        "base_radius_m": 0.00050,
+        "tip_radius_m": 0.00005,
+        "longitudinal_arch_rad": 0.58,
+        "lateral_sweep_rad": 0.04,
+        "stiffness": 0.52,
+        "twist_rad": 0.06
+      },
+      "vane_left": {
+        "max_width_m": 0.0068,
+        "width_power": 1.18,
+        "tip_taper": 0.88,
+        "tip_power": 1.45,
+        "barb_angle_base_rad": 0.54,
+        "barb_angle_tip_rad": 0.24,
+        "barb_density_per_cm": 30.0,
+        "barb_droop_rad": 0.22,
+        "notch_start_t": 0.55,
+        "notch_end_t": 0.98,
+        "notch_depth": 0.14,
+        "barbule_zip": 0.68
+      },
+      "vane_right": {
+        "max_width_m": 0.0068,
+        "width_power": 1.18,
+        "tip_taper": 0.88,
+        "tip_power": 1.45,
+        "barb_angle_base_rad": 0.54,
+        "barb_angle_tip_rad": 0.24,
+        "barb_density_per_cm": 30.0,
+        "barb_droop_rad": 0.22,
+        "notch_start_t": 0.55,
+        "notch_end_t": 0.98,
+        "notch_depth": 0.14,
+        "barbule_zip": 0.68
+      },
+      "plumulaceous": {
+        "fraction": 0.26,
+        "loft_thickness_m": 0.0024,
+        "curl_amplitude": 0.22,
+        "air_trap_density": 0.60
+      }
+    },
+    {
+      "id": 5,
+      "name": "saddle",
+      "description": "Penas de caimento lateral longo na sela/lombo do galo. Mais longas e flexiveis que hackles, cobrindo o encontro da asa dobrada com a base da cauda.",
+      "default_rep": "curved_ribbon",
+      "coverage_target": 2.25,
+      "transversal_cup_rad": 0.20,
+      "rachis": {
+        "length_m": 0.135,
+        "calamus_fraction": 0.12,
+        "base_radius_m": 0.00058,
+        "tip_radius_m": 0.00006,
+        "longitudinal_arch_rad": 1.05,
+        "lateral_sweep_rad": 0.09,
+        "stiffness": 0.48,
+        "twist_rad": 0.10
+      },
+      "vane_left": {
+        "max_width_m": 0.0082,
+        "width_power": 1.05,
+        "tip_taper": 0.86,
+        "tip_power": 1.50,
+        "barb_angle_base_rad": 0.56,
+        "barb_angle_tip_rad": 0.22,
+        "barb_density_per_cm": 28.0,
+        "barb_droop_rad": 0.26,
+        "notch_start_t": 0.60,
+        "notch_end_t": 0.98,
+        "notch_depth": 0.16,
+        "barbule_zip": 0.62
+      },
+      "vane_right": {
+        "max_width_m": 0.0082,
+        "width_power": 1.05,
+        "tip_taper": 0.86,
+        "tip_power": 1.50,
+        "barb_angle_base_rad": 0.56,
+        "barb_angle_tip_rad": 0.22,
+        "barb_density_per_cm": 28.0,
+        "barb_droop_rad": 0.26,
+        "notch_start_t": 0.60,
+        "notch_end_t": 0.98,
+        "notch_depth": 0.16,
+        "barbule_zip": 0.62
+      },
+      "plumulaceous": {
+        "fraction": 0.28,
+        "loft_thickness_m": 0.0028,
+        "curl_amplitude": 0.26,
+        "air_trap_density": 0.65
+      }
+    },
+    {
+      "id": 6,
+      "name": "semiplumes",
+      "description": "Camada intermediaria fofa sob penas de contorno e em margens de tratos. Possui raquis longa e flexivel, mas barbas majoritariamente plumulaceas sem gancho.",
+      "default_rep": "template_instanced",
+      "coverage_target": 1.75,
+      "transversal_cup_rad": 0.30,
+      "rachis": {
+        "length_m": 0.036,
+        "calamus_fraction": 0.14,
+        "base_radius_m": 0.00028,
+        "tip_radius_m": 0.00003,
+        "longitudinal_arch_rad": 0.48,
+        "lateral_sweep_rad": 0.02,
+        "stiffness": 0.18,
+        "twist_rad": 0.12
+      },
+      "vane_left": {
+        "max_width_m": 0.0135,
+        "width_power": 0.72,
+        "tip_taper": 0.42,
+        "tip_power": 1.30,
+        "barb_angle_base_rad": 0.92,
+        "barb_angle_tip_rad": 0.64,
+        "barb_density_per_cm": 24.0,
+        "barb_droop_rad": 0.42,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.12
+      },
+      "vane_right": {
+        "max_width_m": 0.0135,
+        "width_power": 0.72,
+        "tip_taper": 0.42,
+        "tip_power": 1.30,
+        "barb_angle_base_rad": 0.92,
+        "barb_angle_tip_rad": 0.64,
+        "barb_density_per_cm": 24.0,
+        "barb_droop_rad": 0.42,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.12
+      },
+      "plumulaceous": {
+        "fraction": 0.82,
+        "loft_thickness_m": 0.0075,
+        "curl_amplitude": 0.56,
+        "air_trap_density": 0.90
+      }
+    },
+    {
+      "id": 7,
+      "name": "down",
+      "description": "Penugem isolante sem raquis rigida (ou raquis mais curta que as barbas mais longas). Forma volume difuso proximo a pele e nos apteria protegidos.",
+      "default_rep": "template_instanced",
+      "coverage_target": 1.50,
+      "transversal_cup_rad": 0.45,
+      "rachis": {
+        "length_m": 0.016,
+        "calamus_fraction": 0.22,
+        "base_radius_m": 0.00012,
+        "tip_radius_m": 0.00000,
+        "longitudinal_arch_rad": 0.20,
+        "lateral_sweep_rad": 0.00,
+        "stiffness": 0.02,
+        "twist_rad": 0.20
+      },
+      "vane_left": {
+        "max_width_m": 0.0120,
+        "width_power": 0.50,
+        "tip_taper": 0.15,
+        "tip_power": 1.10,
+        "barb_angle_base_rad": 1.22,
+        "barb_angle_tip_rad": 0.98,
+        "barb_density_per_cm": 20.0,
+        "barb_droop_rad": 0.65,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.00
+      },
+      "vane_right": {
+        "max_width_m": 0.0120,
+        "width_power": 0.50,
+        "tip_taper": 0.15,
+        "tip_power": 1.10,
+        "barb_angle_base_rad": 1.22,
+        "barb_angle_tip_rad": 0.98,
+        "barb_density_per_cm": 20.0,
+        "barb_droop_rad": 0.65,
+        "notch_start_t": 0.0,
+        "notch_end_t": 0.0,
+        "notch_depth": 0.0,
+        "barbule_zip": 0.00
+      },
+      "plumulaceous": {
+        "fraction": 1.00,
+        "loft_thickness_m": 0.0105,
+        "curl_amplitude": 0.85,
+        "air_trap_density": 0.98
+      }
+    }
+  ],
+  "rooster_tract_defaults": [
+    { "tract_id": 0, "name": "down_undercoat", "template": "down", "layer_priority": 0, "base_lift_rad": 0.32, "min_clearance_m": 0.0005, "feather_budget": 1400 },
+    { "tract_id": 1, "name": "semiplume_transition", "template": "semiplumes", "layer_priority": 1, "base_lift_rad": 0.24, "min_clearance_m": 0.0012, "feather_budget": 900 },
+    { "tract_id": 2, "name": "pectoral_ventral_contour", "template": "contour", "layer_priority": 2, "base_lift_rad": 0.11, "min_clearance_m": 0.0018, "feather_budget": 1200 },
+    { "tract_id": 3, "name": "capital_crown_nape", "template": "contour", "layer_priority": 2, "base_lift_rad": 0.08, "min_clearance_m": 0.0010, "feather_budget": 520 },
+    { "tract_id": 4, "name": "femoral_crural_flank", "template": "contour", "layer_priority": 2, "base_lift_rad": 0.14, "min_clearance_m": 0.0018, "feather_budget": 480 },
+    { "tract_id": 5, "name": "alar_remiges_flight", "template": "flight", "layer_priority": 3, "base_lift_rad": 0.07, "min_clearance_m": 0.0022, "feather_budget": 44 },
+    { "tract_id": 6, "name": "alar_coverts_tiers", "template": "coverts", "layer_priority": 4, "base_lift_rad": 0.10, "min_clearance_m": 0.0026, "feather_budget": 140 },
+    { "tract_id": 7, "name": "caudal_rectrices", "template": "tail", "layer_priority": 3, "base_lift_rad": 0.18, "min_clearance_m": 0.0024, "feather_budget": 26 },
+    { "tract_id": 8, "name": "cervical_hackles", "template": "hackles", "layer_priority": 4, "base_lift_rad": 0.12, "min_clearance_m": 0.0028, "feather_budget": 780 },
+    { "tract_id": 9, "name": "dorsal_saddle_drape", "template": "saddle", "layer_priority": 4, "base_lift_rad": 0.11, "min_clearance_m": 0.0030, "feather_budget": 420 },
+    { "tract_id": 10, "name": "caudal_sickles_plume", "template": "tail", "layer_priority": 5, "base_lift_rad": 0.22, "min_clearance_m": 0.0035, "feather_budget": 28 }
+  ]
+}
