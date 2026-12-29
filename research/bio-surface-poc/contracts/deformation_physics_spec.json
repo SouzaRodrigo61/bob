@@ -1,0 +1,343 @@
+{
+  "contract_name": "aethera.bio_surface.deformation_physics",
+  "contract_version": "1.0.0",
+  "depends_on": [
+    "aethera.bio_surface.core@1.0.0"
+  ],
+  "gates": ["G0", "G3"],
+  "status": "draft_spec",
+  "license": "MIT",
+  "clean_room": true,
+  "runtime_dependencies": [],
+  "forbidden_dependencies": [
+    "Houdini runtime",
+    "Unreal Engine runtime",
+    "Blender runtime",
+    "SMPL",
+    "SMPL-X",
+    "GPL/LGPL/AGPL",
+    "non-commercial datasets"
+  ],
+  "execution_architecture": {
+    "model": "two_phase_deterministic_first",
+    "hard_ordering_rule": "Phase 1 must pass all kinematic and binding invariants before Phase 2 secondary dynamics can be enabled on any asset or shot.",
+    "bob_integration_points": {
+      "rig_math": "src/rig.rt (Quat, Motion, Bone, Rig, half-turn joint blending)",
+      "spring_solver": "src/anim.rt (Spring::swing exact analytical damped harmonic oscillator, Tip, Swing)",
+      "plumage_eval": "src/proc_plumage.rt (eval_plumage_3d, eval_down_3d)",
+      "core_contract": "research/bio-surface-poc/contracts/bio_surface_contract.json (SurfaceAnchor 80B, GroomGuideControl 48B, GroomGuidePoint 32B, DeformationBinding 48B, SilhouetteEnvelopeSample 32B)"
+    }
+  },
+  "coordinate_conventions": {
+    "units": "meters",
+    "angles": "radians",
+    "alignment_bytes": 16,
+    "deterministic_seed": "uint32 fixed per asset/shot; independent of thread schedule and frame seek order",
+    "root_id_source": "SurfaceAnchor.root_id (SplitMix64)"
+  },
+  "phase_1_deterministic_kinematics": {
+    "required_before_phase_2": true,
+    "subsystems": {
+      "barycentric_root_binding": {
+        "id": "p1.barycentric_root_binding",
+        "inputs": [
+          "SurfaceAnchor.tri_id",
+          "SurfaceAnchor.bary_u",
+          "SurfaceAnchor.bary_v",
+          "SurfaceAnchor.rest_tbn",
+          "deformed_base_mesh_vertices",
+          "deformed_base_mesh_normals"
+        ],
+        "outputs": [
+          "deformed_root_pos",
+          "deformed_tbn",
+          "handedness_sign",
+          "frame_delta_quat"
+        ],
+        "binding_modes": [
+          "BarycentricRoot",
+          "RigidBoneJoint",
+          "DualQuatSkin",
+          "CageWarp",
+          "HybridRootRigid"
+        ],
+        "algorithm": {
+          "position": "p_def = w0*v0 + w1*v1 + w2*v2 where w0 = 1 - u - v, w1 = u, w2 = v",
+          "normal": "n_def = normalize(w0*n0 + w1*n1 + w2*n2); fallback to face cross(v1-v0, v2-v0) if ||n_def|| < 1e-6",
+          "tangent_basis": "Project rest-mapped triangle edge tangent onto plane orthogonal to n_def via Gram-Schmidt; B_def = handedness * cross(n_def, t_def)",
+          "degenerate_fallback": "If triangle area < 1e-10 m^2, transport previous valid TBN using minimal-arc Quat::between(n_prev, n_def)",
+          "flight_feather_rule": "Primary/secondary remiges and tail rectrices use RigidBoneJoint or HybridRootRigid to avoid rubbery stretch across joints"
+        },
+        "invariants": {
+          "max_root_drift_m": 0.00001,
+          "max_swimming_px_drift": 0.25,
+          "tbn_orthonormality_eps": 0.0001,
+          "handedness_flips_allowed": 0
+        }
+      },
+      "guide_deformation": {
+        "id": "p1.guide_deformation",
+        "inputs": [
+          "GroomGuideControl[]",
+          "GroomGuidePoint[]",
+          "parent_guide_indices",
+          "parent_bary_weights",
+          "rest_orient_quat",
+          "deformed_root_tbn"
+        ],
+        "outputs": [
+          "deformed_guide_points",
+          "deformed_guide_frames_rmf",
+          "interpolated_child_quats"
+        ],
+        "algorithm": {
+          "frame_transport": "Rotation-Minimizing Frame (Bishop / parallel transport) along guide polyline to eliminate Frenet-Serret inflection flips",
+          "hemisphere_canonicalization": "Before any weighted quaternion sum or slerp, enforce dot(q_i, q_ref) >= 0 by negating q_i if negative",
+          "delta_transport": "q_def = q_child_rest_delta * normalize(sum(w_i * q_i_canon)); no raw Euler interpolation",
+          "twist_clamp_rad": 1.0472,
+          "antipodal_guard": "Reject/re-project degenerate zero-norm quaternion sums by falling back to highest-weight parent guide"
+        },
+        "invariants": {
+          "quaternion_flip_count": 0,
+          "singular_twist_events": 0,
+          "max_interframe_twist_jump_rad": 0.35
+        }
+      },
+      "feather_articulation": {
+        "id": "p1.feather_articulation",
+        "wing_chain": ["shoulder", "elbow", "wrist"],
+        "feather_groups": [
+          {
+            "group": "primaries",
+            "bone_anchor": "wrist",
+            "bind_mode": "HybridRootRigid",
+            "span_param_range": [0.55, 1.0],
+            "shingle_order": "inner_over_outer_or_species_profile",
+            "fan_open_spread_deg": [4.0, 12.0],
+            "fan_fold_spread_deg": [0.2, 1.8]
+          },
+          {
+            "group": "secondaries",
+            "bone_anchor": "elbow",
+            "bind_mode": "HybridRootRigid",
+            "span_param_range": [0.2, 0.6],
+            "shingle_order": "proximal_over_distal",
+            "fan_open_spread_deg": [3.0, 8.0],
+            "fan_fold_spread_deg": [0.2, 1.2]
+          },
+          {
+            "group": "tertials_scapulars",
+            "bone_anchor": "shoulder",
+            "bind_mode": "BarycentricRoot",
+            "span_param_range": [0.0, 0.25],
+            "shingle_order": "dorsal_over_ventral",
+            "fan_open_spread_deg": [1.5, 5.0],
+            "fan_fold_spread_deg": [0.1, 1.0]
+          },
+          {
+            "group": "tail_rectrices",
+            "bone_anchor": "tail_pygostyle",
+            "bind_mode": "RigidBoneJoint",
+            "span_param_range": [-1.0, 1.0],
+            "shingle_order": "central_deck_over_lateral",
+            "fan_open_spread_deg": [5.0, 14.0],
+            "fan_fold_spread_deg": [0.2, 1.5]
+          },
+          {
+            "group": "tail_sickles",
+            "bone_anchor": "tail_pygostyle",
+            "bind_mode": "HybridRootRigid",
+            "span_param_range": [-0.35, 0.35],
+            "shingle_order": "median_arc_over_rectrices",
+            "fan_open_spread_deg": [2.0, 6.0],
+            "fan_fold_spread_deg": [0.5, 2.0]
+          }
+        ],
+        "fanning_rules": {
+          "extension_param": "ext in [0, 1] derived continuously from joint angles (shoulder-elbow-wrist)",
+          "transition_blending": "smoothstep interpolation across elbow and wrist hinge zones to prevent split gaps",
+          "overlap_guarantee": "Adjacent vane angular spacing <= vane_angular_width * (1 - min_overlap_ratio)",
+          "min_overlap_ratio": 0.18,
+          "collision_fold_order": "Layer index strictly separates stacked coverts/remiges during wing tuck to avoid z-fighting"
+        },
+        "invariants": {
+          "wing_fan_tear_count": 0,
+          "tail_fan_tear_count": 0,
+          "max_unintended_gap_m": 0.0,
+          "min_overlap_ratio": 0.18
+        }
+      },
+      "skin_collision_projection": {
+        "id": "p1.skin_collision_projection",
+        "tiers": [
+          {
+            "tier": 0,
+            "name": "root_anchor_clamp",
+            "target": "follicle_root_t0",
+            "cost": "O(1)",
+            "rule": "dot(p_root_offset, n_def) >= 0.0"
+          },
+          {
+            "tier": 1,
+            "name": "analytical_proxy_capsules",
+            "target": "body, neck, thigh, wing_bones",
+            "cost": "O(k_capsules)",
+            "rule": "Push sample radially outward to radius + skin_margin_m; mirrors src/anim.rt Tip avoidance"
+          },
+          {
+            "tier": 2,
+            "name": "coarse_deformed_sdf",
+            "target": "torso_and_flex_creases",
+            "cost": "O(1) trilinear lookup",
+            "rule": "If sdf(p) < skin_margin_m, p += grad(sdf) * (skin_margin_m - sdf(p))"
+          },
+          {
+            "tier": 3,
+            "name": "narrow_phase_triangle_projection",
+            "target": "extreme_neck_thigh_axilla_flexion",
+            "cost": "O(log N) local BVH",
+            "rule": "One-sided outward projection against nearest skin triangle normal; preserves rachis arc length via inextensible re-projection"
+          }
+        ],
+        "parameters": {
+          "skin_margin_m": 0.001,
+          "max_projection_iters": 3,
+          "preserve_arc_length": true,
+          "extreme_flexion_zones": [
+            "neck_base_crease",
+            "thigh_hip_crease",
+            "wing_axilla_pit",
+            "tail_pygostyle_base"
+          ]
+        },
+        "invariants": {
+          "root_skin_penetration_count": 0,
+          "max_rachis_penetration_depth_lod0_m": 0.0,
+          "max_rachis_penetration_depth_lod1_m": 0.0005,
+          "max_arc_length_error_ratio": 0.01
+        }
+      }
+    }
+  },
+  "phase_2_secondary_dynamics": {
+    "optional": true,
+    "activation_gate": "phase_1_all_invariants_passed == true",
+    "solver": {
+      "type": "exact_analytical_damped_harmonic_oscillator",
+      "reference": "src/anim.rt Spring::swing",
+      "timestep_mode": "fixed_dt_with_deterministic_replay",
+      "fixed_dt_s": 0.0166667,
+      "substeps_max": 2,
+      "scrub_safe": true,
+      "post_step_invariant_enforcement": "Re-run Phase 1 Tier 0-3 skin collision and angle clamp after every dynamic step"
+    },
+    "subsystems": {
+      "procedural_wind": {
+        "id": "p2.procedural_wind",
+        "field": "divergence_free_curl_turbulence_plus_gust_front",
+        "inputs": [
+          "world_pos",
+          "time_s",
+          "wind_dir",
+          "wind_speed_mps",
+          "turbulence_scale",
+          "SurfaceAnchor.root_id",
+          "rachis_stiffness"
+        ],
+        "stiffness_coupling": {
+          "law": "frequency ~ sqrt(k_rachis), max_deflection_rad ~ drag_force / k_rachis",
+          "profiles": {
+            "primary_flight": { "hz_range": [7.0, 12.0], "damp": 0.65, "max_bend_deg": 8.0 },
+            "secondary_flight": { "hz_range": [5.5, 9.5], "damp": 0.60, "max_bend_deg": 12.0 },
+            "tail_sickle": { "hz_range": [2.2, 4.5], "damp": 0.42, "max_bend_deg": 28.0 },
+            "contour_body": { "hz_range": [4.0, 8.0], "damp": 0.58, "max_bend_deg": 18.0 },
+            "down_hackle": { "hz_range": [3.0, 6.0], "damp": 0.50, "max_bend_deg": 24.0 }
+          }
+        },
+        "vane_drag": "Anisotropic force proportional to dot(v_rel, N_vane) * vane_area",
+        "phase_decorrelation": "Per-feather phase offset hashed from SurfaceAnchor.root_id"
+      },
+      "groom_compression_recovery": {
+        "id": "p2.groom_compression_recovery",
+        "triggers": [
+          "wing_folded_against_flank",
+          "neck_tuck_crease",
+          "thigh_body_contact",
+          "external_contact_proxy"
+        ],
+        "model": "asymmetric_viscoelastic_compression",
+        "attack_damp": 0.85,
+        "release_damp": 0.55,
+        "max_compression_ratio": 0.65,
+        "recovery_time_s": [0.18, 0.45],
+        "anti_pop_rule": "Compression weight is C1-continuous with hysteresis band; zero instant snap on contact exit"
+      },
+      "feather_lifting_and_fluffing": {
+        "id": "p2.feather_lifting_and_fluffing",
+        "control_param": "erection in [0.0, 1.0] per anatomical tract",
+        "use_cases": [
+          "rooster_aggression_display_hackles",
+          "cold_thermoregulation_fluff",
+          "alarm_tail_and_cape_lift",
+          "post_flap_settle_shake"
+        ],
+        "kinematic_application": "Local pitch rotation around base tangent hinge: pitch_delta = erection * max_lift_angle_rad(tract_id) + micro_jitter(root_id)",
+        "tract_limits_deg": {
+          "neck_hackles": 42.0,
+          "saddle_cape": 35.0,
+          "breast_fluff": 28.0,
+          "tail_coverts": 30.0,
+          "wing_remiges": 6.0
+        },
+        "safety_guards": [
+          "Clamp against neighbor layer envelope to prevent self-intersection",
+          "Keep root locked at SurfaceAnchor (zero lift detachment)",
+          "Update SilhouetteEnvelopeSample outer bound proportionally to erection"
+        ]
+      }
+    }
+  },
+  "gate_g3_60s_validation": {
+    "sequence_duration_s": 60.0,
+    "capture_fps_options": [30, 60],
+    "total_frames_at_60fps": 3600,
+    "scenarios": [
+      {
+        "id": "g3.walk_stride",
+        "name": "Caminhada (Walk/Stride)",
+        "duration_s": 15.0,
+        "focus": ["zero_slip_binding", "thigh_crease_collision", "breast_fluff_inertia", "tail_bob_stability"]
+      },
+      {
+        "id": "g3.turn_bank",
+        "name": "Curva (Turn/Bank)",
+        "duration_s": 15.0,
+        "focus": ["neck_counter_stabilization", "lateral_wind_response", "tail_steering_fan", "zero_quaternion_flip"]
+      },
+      {
+        "id": "g3.wing_flap",
+        "name": "Batida de asas (Wing Flap & Fold)",
+        "duration_s": 15.0,
+        "focus": ["shoulder_elbow_wrist_fan", "zero_tear_zero_gap", "wing_flank_compression_recovery", "high_velocity_stability"]
+      },
+      {
+        "id": "g3.camera_orbit",
+        "name": "Orbita de camera 360°",
+        "duration_s": 15.0,
+        "focus": ["no_temporal_popping", "lod_hysteresis", "silhouette_envelope_continuity", "shimmer_free_grazing_angles"]
+      }
+    ],
+    "pass_fail_metrics": {
+      "root_detachment_max_m": { "operator": "<=", "threshold": 0.00001, "severity": "blocker" },
+      "root_swimming_px_drift": { "operator": "<=", "threshold": 0.25, "severity": "blocker" },
+      "quaternion_flip_count": { "operator": "==", "threshold": 0, "severity": "blocker" },
+      "wing_fan_tear_count": { "operator": "==", "threshold": 0, "severity": "blocker" },
+      "wing_fan_unintended_gap_max_m": { "operator": "<=", "threshold": 0.0, "severity": "blocker" },
+      "skin_clipping_root_count": { "operator": "==", "threshold": 0, "severity": "blocker" },
+      "skin_clipping_rachis_max_depth_m": { "operator": "<=", "threshold": 0.0005, "severity": "blocker" },
+      "temporal_popping_events": { "operator": "==", "threshold": 0, "severity": "blocker" },
+      "determinism_hash_mismatch_count": { "operator": "==", "threshold": 0, "severity": "blocker" },
+      "phase2_breaks_phase1_invariants": { "operator": "==", "threshold": 0, "severity": "blocker" }
+    }
+  }
+}
