@@ -160,8 +160,8 @@ def _cw_s(a) = clamp((a - 0.08) / 0.92, 0.0, 1.0) ** 1.15
 # Crown height curve along comb u in [0..1] (u=0 front above beak, u=1 swept-back rear crown heel).
 def _cb_y(a, u, r=0.0, hy=_hd_hy(a, r), hr=_hd_hr(a, r)) = hy - hr * (0.98 + 0.14 * r) + hr * (1.76 + 0.68 * r) * u
 def _cb_zbot(a, u, r=0.0, hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = hz + hr * (0.30 + 0.28 * sin(pi * clamp(u, 0.02, 0.98)) - 0.16 * u)
-# Organic swept-back 6-point single-comb serration (sweeps posteriorly matching ref_rooster_adult.jpg).
-def _cb_serr(u) = 1.0 - ((0.5 - 0.5 * cos(2.0 * pi * (5.5 * u - 0.32))) ** 1.70)
+# Organic rounded 6-point single-comb serration (fuller fleshy lobes matching ref_rooster_adult.jpg).
+def _cb_serr(u) = 1.0 - ((0.5 - 0.5 * cos(2.0 * pi * (5.5 * u - 0.32))) ** 1.35)
 def _cb_env(u) = (sin(pi * clamp(u, 0.008, 0.992)) ** 0.42) * (0.64 + 0.44 * sin(pi * clamp((u - 0.18) / 0.82, 0.0, 1.0)))
 def _cb_h(a, u, r=0.0, s=_cw_s(a)) = (0.025 * s * (1.0 + 0.96 * r)) * _cb_env(u) * ((0.58 - 0.14 * r) + (0.42 + 0.14 * r) * _cb_serr(u))
 def _cb_tx(a, u, ang, r=0.0, s=_cw_s(a)) = (

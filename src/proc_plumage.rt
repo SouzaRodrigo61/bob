@@ -259,7 +259,7 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
         let cos_i = clamp((if is_bar { rl(0.36) } else { rl(0.28) }) + rl(0.52) * (if is_bar { n.x.abs() } else { n.z.abs() }) + rl(0.16) * fc.barbs, rl(0.0), rl(1.0));
         let opd = rl(2.0 * 1.68) * (if is_bar { rl(472.0) } else { rl(522.0) }) * fmax(rl(1.0) - (rl(1.0) - cos_i * cos_i) / rl(2.8224), rl(0.08)).sqrt();
         let (ir, ig, ib) = (rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(635.0) + rl(0.55)).cos(), rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(532.0) + rl(0.05)).cos(), rl(0.5) + rl(0.5) * (rl(6.2831853) * opd / rl(465.0) - rl(0.45)).cos());
-        let sc = if is_bar { vf(0.008, 0.036, 0.064) } else { vf(0.004, 0.038, 0.032) };
+        let sc = if is_bar { vf(0.012, 0.058, 0.105) } else { vf(0.004, 0.036, 0.030) };
         col = m.color.lerp(m.color2, clamp(rl(0.20) + rl(0.50) * fc.height, rl(0.0), rl(1.0))).add(v3(ir, ig, ib).hadamard(sc).mul(rl(0.40) + rl(0.60) * fc.barbs));
         irid_rough = if is_bar { rl(0.52) } else { rl(0.48) };
     }

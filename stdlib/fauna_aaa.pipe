@@ -96,21 +96,21 @@ def _lg_crease(side, ub, du, am, ah, amp=0.0026) = sheet([[
 
 def _lg_tscute(x0, y0, x1, y1, bow, z0, z1, arch, r0, r1, kn, ts, dt, amp=0.0022, L=sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2)) = sheet([[
   (_lg_tpx(x0, y0, x1, y1, bow, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99))
-    + ((y0 - y1) / L) * (_lg_tpr(r0, r1, kn, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99)) + 0.0016 + _lg_sdr(3 if vj == 1 else 0, max(0.0, 1.0 - (ui - 1.0) ** 2), amp)) * sin(radians(76.0 * (ui - 1.0))),
+    + ((y0 - y1) / L) * (_lg_tpr(r0, r1, kn, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99)) + 0.0025 + _lg_sdr(3 if vj == 1 else 0, max(0.0, 1.0 - (ui - 1.0) ** 2), amp)) * sin(radians(78.0 * (ui - 1.0))),
    _lg_tpy(x0, y0, x1, y1, bow, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99))
-    + ((x1 - x0) / L) * (_lg_tpr(r0, r1, kn, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99)) + 0.0016 + _lg_sdr(3 if vj == 1 else 0, max(0.0, 1.0 - (ui - 1.0) ** 2), amp)) * sin(radians(76.0 * (ui - 1.0))),
+    + ((x1 - x0) / L) * (_lg_tpr(r0, r1, kn, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99)) + 0.0025 + _lg_sdr(3 if vj == 1 else 0, max(0.0, 1.0 - (ui - 1.0) ** 2), amp)) * sin(radians(78.0 * (ui - 1.0))),
    _lg_tpz(z0, z1, arch, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99))
-    + (_lg_tpr(r0, r1, kn, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99)) + 0.0016 + _lg_sdr(3 if vj == 1 else 0, max(0.0, 1.0 - (ui - 1.0) ** 2), amp)) * cos(radians(76.0 * (ui - 1.0))))
-  for ui in range(3)] for vj in range(2)], t=0.0014) | smooth(68) | unwrap(55)
+    + (_lg_tpr(r0, r1, kn, clamp(ts + dt * vj + dt * 0.24 * (1.0 - (ui - 1.0) ** 2) * vj, 0.0, 0.99)) + 0.0025 + _lg_sdr(3 if vj == 1 else 0, max(0.0, 1.0 - (ui - 1.0) ** 2), amp)) * cos(radians(78.0 * (ui - 1.0))))
+  for ui in range(3)] for vj in range(2)], t=0.0018) | smooth(68) | unwrap(55)
 
 def _lg_tlip(x0, y0, x1, y1, bow, z0, z1, arch, r0, r1, kn, ts, dt, amp=0.0022, L=sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2)) = sheet([[
   (_lg_tpx(x0, y0, x1, y1, bow, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99))
-    + ((y0 - y1) / L) * (_lg_tpr(r0, r1, kn, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99)) + 0.0017 + amp * (0.84 - 0.22 * vj) * max(0.0, 1.0 - (2.0 * ui - 1.0) ** 2)) * sin(radians(72.0 * (2.0 * ui - 1.0))),
+    + ((y0 - y1) / L) * (_lg_tpr(r0, r1, kn, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99)) + 0.0026 + amp * (0.84 - 0.22 * vj) * max(0.0, 1.0 - (2.0 * ui - 1.0) ** 2)) * sin(radians(74.0 * (2.0 * ui - 1.0))),
    _lg_tpy(x0, y0, x1, y1, bow, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99))
-    + ((x1 - x0) / L) * (_lg_tpr(r0, r1, kn, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99)) + 0.0017 + amp * (0.84 - 0.22 * vj) * max(0.0, 1.0 - (2.0 * ui - 1.0) ** 2)) * sin(radians(72.0 * (2.0 * ui - 1.0))),
+    + ((x1 - x0) / L) * (_lg_tpr(r0, r1, kn, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99)) + 0.0026 + amp * (0.84 - 0.22 * vj) * max(0.0, 1.0 - (2.0 * ui - 1.0) ** 2)) * sin(radians(74.0 * (2.0 * ui - 1.0))),
    _lg_tpz(z0, z1, arch, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99))
-    + (_lg_tpr(r0, r1, kn, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99)) + 0.0017 + amp * (0.84 - 0.22 * vj) * max(0.0, 1.0 - (2.0 * ui - 1.0) ** 2)) * cos(radians(72.0 * (2.0 * ui - 1.0))))
-  for ui in range(2)] for vj in range(2)], t=0.0008) | smooth(68)
+    + (_lg_tpr(r0, r1, kn, clamp(ts + dt * (0.88 + 0.13 * vj) + dt * 0.24 * (1.0 - (2.0 * ui - 1.0) ** 2) * (0.88 + 0.13 * vj), 0.0, 0.99)) + 0.0026 + amp * (0.84 - 0.22 * vj) * max(0.0, 1.0 - (2.0 * ui - 1.0) ** 2)) * cos(radians(74.0 * (2.0 * ui - 1.0))))
+  for ui in range(2)] for vj in range(2)], t=0.0010) | smooth(68)
 
 def _lg_claw(x0, y0, x1, y1, zt, rb, lc, L=sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2)) = (
   tube(
@@ -329,7 +329,7 @@ def _wg_core(a, side, r=0.0) = loft(
               + _wg_thick(a, k / 10.0, r) * (0.45 + 0.45 * cos(radians(360.0 * j / 12)))
               * (1.0 - 0.32 * max(0.0, sin(radians(360.0 * j / 12))))),
       _bd_y(a, _wg_u(a, 16.0 * k / 10.0), r),
-      _wg_zc(a, _wg_u(a, 16.0 * k / 10.0), k / 10.0, r) + _wg_h(a, k / 10.0, r) * 0.88 * sin(radians(360.0 * j / 12))
+      _wg_zc(a, _wg_u(a, 16.0 * k / 10.0), k / 10.0, r) + _wg_h(a, k / 10.0, r) * 0.60 * sin(radians(360.0 * j / 12))
     ) for j in range(12)
   ] for k in range(11)],
   closed=false

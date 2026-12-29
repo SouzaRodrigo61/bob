@@ -231,7 +231,7 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         float opd = 2.0f * 1.68f * film * sqrt(max(1.0f - (1.0f - cos_i * cos_i) / 2.8224f, 0.08f));
         float3 ph = (6.2831853f * opd) / float3(635.0f, 532.0f, 465.0f);
         float3 interf = 0.5f + 0.5f * cos(ph + float3(0.55f, 0.05f, -0.45f));
-        float3 irid = is_bar ? (interf * float3(0.008f, 0.036f, 0.064f)) : (interf * float3(0.004f, 0.038f, 0.032f));
+        float3 irid = is_bar ? (interf * float3(0.012f, 0.058f, 0.105f)) : (interf * float3(0.004f, 0.036f, 0.030f));
         col = lerp(m.color.xyz, m.secondary.xyz, saturate(0.20f + 0.50f * fc.height)) + irid * (0.40f + 0.60f * fc.barbs);
         irid_rough = is_bar ? 0.52f : 0.48f;
     }
