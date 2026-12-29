@@ -91,30 +91,31 @@ MaterialEvalOut evalAlpineSnow(float2 uv01, MaterialEcoTraits eco) {
     float sparkle = saturate(sparkle_raw) * lerp(0.55f, 1.0f, crest_mask);
 
     // -------------------------------------------------------------------------
-    // 4. Metric Height (mm): sweeping alpine snow drifts + crisp snow crystals
+    // 4. Metric Height (mm): soft wind-sculpted snow drifts + delicate 0.15-0.35mm
+    //    powdery crystalline micro-relief (zero harsh stucco/styrofoam spikes)
     // -------------------------------------------------------------------------
-    float grain_amp = lerp(1.20f, 0.88f, crest_mask);
-    float h_mm = (macro_h - 0.5f) * 60.0f
-               + (meso_h  - 0.5f) * 14.0f
-               + ((g1 - 0.5f) * 3.45f
-                + (g2 - 0.5f) * 2.45f
-                + (g3 - 0.5f) * 1.40f) * grain_amp
+    float grain_amp = lerp(1.00f, 0.65f, crest_mask);
+    float h_mm = (macro_h - 0.5f) * 42.0f
+               + (meso_h  - 0.5f) * 8.0f
+               + ((g1 - 0.5f) * 0.34f
+                + (g2 - 0.5f) * 0.22f
+                + (g3 - 0.5f) * 0.14f) * grain_amp
                - 2.0f;
 
     // -------------------------------------------------------------------------
     // 5. Cold Natural Snow Albedo (Linear 0.72 - 0.88, Zero Clipping)
-    //    Cool glacial blue-white SSS in hollows, bright clean snow on crests.
+    //    Delicate glacial blue-white SSS in hollows, bright silky snow crests.
     // -------------------------------------------------------------------------
-    float3 col_hollow = float3(0.720f, 0.794f, 0.880f); // cold glacial blue-white SSS
-    float3 col_mid    = float3(0.785f, 0.830f, 0.878f); // crisp alpine mid-snow
-    float3 col_crest  = float3(0.878f, 0.875f, 0.868f); // sunlit wind-packed crest
+    float3 col_hollow = float3(0.720f, 0.798f, 0.880f); // delicate glacial blue SSS
+    float3 col_mid    = float3(0.792f, 0.834f, 0.878f); // soft alpine mid-snow
+    float3 col_crest  = float3(0.878f, 0.876f, 0.872f); // bright wind-buffed crest
 
     float3 alb = lerp(col_mid, col_crest, crest_mask);
     alb = lerp(alb, col_hollow, hollow_mask * 0.96f);
 
-    // Crisp crystalline snow-grain shimmer (strictly inside 0.72 - 0.88 linear)
-    alb *= lerp(0.940f, 1.055f, micro_grain);
-    alb += float3(0.022f, 0.026f, 0.030f) * sparkle;
+    // Subtle powdery crystalline shimmer (strictly inside 0.72 - 0.88 linear)
+    alb *= lerp(0.975f, 1.028f, micro_grain);
+    alb += float3(0.026f, 0.030f, 0.034f) * sparkle;
 
     // Subtle high-altitude glacial dust in hollows (never muddy)
     float3 glacial_dust = float3(0.725f, 0.745f, 0.775f);
@@ -125,21 +126,21 @@ MaterialEvalOut evalAlpineSnow(float2 uv01, MaterialEcoTraits eco) {
     // 6. Roughness, AO, Cavity, Porosity & Physical Wetting
     // -------------------------------------------------------------------------
     float wear_glaze = saturate(eco.wear) * 0.06f * crest_mask;
-    float base_rough = lerp(0.875f, 0.725f, crest_mask * 0.60f + (1.0f - micro_grain) * 0.40f)
+    float base_rough = lerp(0.875f, 0.735f, crest_mask * 0.60f + (1.0f - micro_grain) * 0.40f)
                      - wear_glaze;
     base_rough = clamp(base_rough, 0.72f, 0.88f);
-    // Micro-sparkle crystals drop roughness locally to ~0.24f on <2% micro-pixels
-    float rough = lerp(base_rough, 0.24f, sparkle);
+    // Fine ice-crystal micro-sparkle drops roughness locally to ~0.20f (<2% px)
+    float rough = lerp(base_rough, 0.20f, sparkle);
 
     MaterialEvalOut o = mk_zero_eval_out();
     o.height_mm = h_mm;
     o.albedo    = alb;
     o.roughness = rough;
     o.metallic  = 0.0f;
-    // Soft SSS-aware AO with sculpted snow-drift shadow depth
+    // Soft luminous SSS-aware AO (delicate cool shadows, never harsh black)
     float ao_base = smoothstep(0.06f, 0.78f, macro_h * 0.72f + meso_h * 0.28f);
-    o.ao        = saturate(lerp(0.11f, 1.0f, ao_base));
-    o.cavity    = saturate(hollow_mask * 0.86f + (1.0f - meso_h) * 0.10f);
+    o.ao        = saturate(lerp(0.48f, 1.0f, ao_base));
+    o.cavity    = saturate(hollow_mask * 0.38f + (1.0f - meso_h) * 0.08f);
     o.porosity  = 0.62f;
 
     if (eco.wetness > 1e-4f) {
