@@ -163,26 +163,26 @@ def mat_avian_hock_feather(m, res=256, seed=23, c_base="#3d200e", c_mid="#854f27
   res=res, seed=seed, rough=0.90, bump=0.64, alpha_cutoff=0.38, double_sided=true
 )
 
-# Avian keratin beak: weathered pale-horn/ivory-taupe with darker dorsal culmen ridge (adult) or delicate pale-pink/ivory (chick).
+# Avian keratin beak: weathered pale-horn/ochre-taupe with darker dorsal culmen ridge (adult) or delicate pale-pink/ivory (chick).
 def mat_avian_beak(m, a=1.0, res=256, seed=41, pom=0.005, bump=0.46) = m | pbr_graph(
   "r0=fbm(10,42,4);r1=ridged(16,64,3);r2=fbm(48,96,3);r3=grad(1,1,0);r4=mix(r0,r1,0.38);r4=mix(r4,r2,0.24);"
   + "r5=mix(r4,r3,0.36);r5=remap(r5,0.12,0.88,0.0,1.0);"
   + ("c0=ramp(r5,#b8766a,#daa08e,#ecc3b4);r6=remap(r4,0.14,0.86,0.50,0.34);" if a < 0.30 else
-     ("c0=ramp(r5,#6c5038,#a88a68,#cbb590);r6=remap(r4,0.14,0.86,0.58,0.40);" if a < 0.70 else
-      "c0=ramp(r5,#4b3622,#967956,#cbb692);r6=remap(r4,0.14,0.86,0.56,0.40);"))
+     ("c0=ramp(r5,#604630,#987c5a,#bca682);r6=remap(r4,0.14,0.86,0.58,0.40);" if a < 0.70 else
+      "c0=ramp(r5,#44311e,#886b4a,#b89f78);r6=remap(r4,0.14,0.86,0.58,0.42);"))
   + "r7=remap(r4,0.12,0.88,0.72,1.0);h=r4;ao=r7;rough=r6;rgb=c0",
-  res=res, seed=seed, rough=0.48, bump=bump, pom=pom
+  res=res, seed=seed, rough=0.50, bump=bump, pom=pom
 )
 
-# Sculpted avian comb & wattle skin: fine granular micro-papillae POM (0.009, moist rough 0.22..0.38) + deep wet blood-red crimson SSS (zero pink Play-Doh).
+# Sculpted avian comb & wattle skin: fine granular micro-papillae POM (0.009, organic rough 0.36..0.52) + deep blood-red crimson SSS (zero plastic silicone).
 def mat_avian_comb_sss(m, a=1.0, res=256, seed=43, pom=0.009, bump=0.84) = m | pbr_graph(
   "r0=fbm(28,28,4);r1=voronoi(140,140,0,0);r2=voronoi(220,220,0,0);r3=voronoi(140,140,1,0);"
   + "r4=mix(r1,r2,0.48);r4=mix(r4,r0,0.22);r5=remap(r3,0.0,0.26,0.38,1.0);"
   + "r6=remap(r4,0.10,0.88,0.0,1.0);r7=remap(r4,0.08,0.86,0.38,1.0);r7=mul(r7,r5);"
-  + ("c0=ramp(r6,#b87064,#d49284,#e4b0a2);" if a < 0.30 else "c0=ramp(r6,#320305,#6e080c,#a41014);")
-  + "r8=remap(r4,0.12,0.88,0.38,0.22);h=r6;ao=r7;rough=r8;rgb=c0",
-  res=res, seed=seed, rough=0.28, bump=bump, pom=pom
-) | mat(subsurface=0.22, sss_color=(0.64, 0.05, 0.04))
+  + ("c0=ramp(r6,#b87064,#d49284,#e4b0a2);" if a < 0.30 else "c0=ramp(r6,#300305,#68080b,#9e1114);")
+  + "r8=remap(r4,0.12,0.88,0.54,0.38);h=r6;ao=r7;rough=r8;rgb=c0",
+  res=res, seed=seed, rough=0.44, bump=bump, pom=pom
+) | mat(subsurface=0.14, sss_color=(0.56, 0.04, 0.03))
 
 # Avian eyelid & orbital rim skin: rich moist crimson-red (adult) or delicate pale-cream-taupe (chick).
 def mat_avian_eyelid(m, a=1.0, res=128, seed=45) = m | pbr_graph(
@@ -309,11 +309,11 @@ def mat_avian_body_base(m, a=1.0, r=0.0, res=256, seed=101, zone="hen_body", pom
                ((0.32, 0.12, 0.035) if zone == "hen_tail" else
                 ((0.44, 0.17, 0.048) if zone == "hen_wing" else
                  ((0.56, 0.30, 0.10) if a < 0.70 else (0.40, 0.15, 0.042)))))))),
-    scale=(56.0 if (zone == "rooster_breast" or zone == "hen_body") else 60.0),
-    bump=0.95,
+    scale=(74.0 if (zone == "rooster_breast" or zone == "hen_body") else 74.0),
+    bump=1.05,
     snow=(1.0 if zone == "rooster_breast" else (2.0 if zone == "hen_body" else 0.0)),
-    roughness=(0.44 if zone == "rooster_tail" else (0.64 if (zone == "rooster_neck" or zone == "rooster_breast") else 0.74)),
-    sheen=(0.24 if zone == "rooster_tail" else 0.18),
+    roughness=(0.44 if zone == "rooster_tail" else (0.62 if (zone == "rooster_neck" or zone == "rooster_breast") else 0.72)),
+    sheen=(0.24 if zone == "rooster_tail" else 0.22),
     metallic=(0.18 if zone == "rooster_tail" else 0.0),
     subsurface=(0.10 if zone == "rooster_neck" else 0.04),
     sss_color=((0.55, 0.16, 0.04) if zone == "rooster_neck" else (0.35, 0.08, 0.04))

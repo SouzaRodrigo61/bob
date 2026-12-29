@@ -12,12 +12,12 @@ def _hd_hy(a, r=0.0) = (-0.024 - 0.082 * a) * (1.0 + 0.10 * r) + 0.010 * r - (0.
 def _hd_hz(a, r=0.0) = _hd_hz0(a, r) + (0.024 + 0.068 * a) + 0.024 * r + (0.026 + 0.106 * a) * (1.0 + 0.24 * r) + (0.007 + 0.004 * a) * (1.0 + 0.08 * r)
 def _hd_hr(a, r=0.0) = (0.021 + 0.002 * a) * (1.0 + 0.10 * r)
 
-# ---- 1. Paired Eyes (Glossy Wet Cornea + Oriented Iris + Sculpted Fleshy Eyelid Ring) ----
-def _hd_eye_x(a, side, r=0.0) = side * (0.0140 + 0.0006 * a) * (1.0 + 0.09 * r)
-def _hd_eye_y(a, r=0.0) = _hd_hy(a, r) - _hd_hr(a, r) * (0.44 + 0.08 * a)
-def _hd_eye_z(a, r=0.0) = _hd_hz(a, r) + _hd_hr(a, r) * (0.04 + 0.11 * a)
-def _hd_eye_r(a, r=0.0) = (0.0046 + 0.0005 * a) * (1.0 + 0.06 * r)
-def _hd_eye_yaw(side) = side * 72.0
+# ---- 1. Paired Eyes (Glossy Wet Cornea + Oriented Iris + Sculpted Fleshy Eyelid Ring Recessed in Orbit) ----
+def _hd_eye_x(a, side, r=0.0) = side * (0.0114 + 0.0005 * a) * (1.0 + 0.08 * r)
+def _hd_eye_y(a, r=0.0) = _hd_hy(a, r) - _hd_hr(a, r) * (0.42 + 0.08 * a)
+def _hd_eye_z(a, r=0.0) = _hd_hz(a, r) + _hd_hr(a, r) * (0.05 + 0.10 * a)
+def _hd_eye_r(a, r=0.0) = (0.0044 + 0.0004 * a) * (1.0 + 0.06 * r)
+def _hd_eye_yaw(side) = side * 74.0
 
 # Single eyeball with pbr_tex("iris") aimed cleanly outward-forward along eye gaze axis.
 def _hd_eyeball(a, side, r=0.0, seed=1, er=_hd_eye_r(a, r),
@@ -30,18 +30,18 @@ def _hd_eyeball(a, side, r=0.0, seed=1, er=_hd_eye_r(a, r),
   | move(_hd_eye_x(a, side, r), _hd_eye_y(a, r), _hd_eye_z(a, r))
 )
 
-# Sculpted fleshy eyelid ring hugging the eyeball cleanly all 360 deg (0 gap, thin discreet rim on chick).
+# Flush, delicate anatomical eyelid rim seated cleanly inside the cranial orbit (0 tubular bulge!).
 def _hd_lid_ring(a, side, r=0.0, er=_hd_eye_r(a, r),
-  rm=(_hd_eye_r(a, r) * (0.97 + 0.04 * a)),
-  rt=(0.00042 + 0.00123 * a) * (1.0 + 0.18 * r)) = (
+  rm=(_hd_eye_r(a, r) * (0.94 + 0.02 * a)),
+  rt=(0.00032 + 0.00058 * a) * (1.0 + 0.10 * r)) = (
   loft(
     [[
       (
-        (rm + rt * (1.28 if cos(radians(360.0 * j / 8)) > 0.0 else 0.78) * cos(radians(360.0 * j / 8)))
-          * cos(radians(360.0 * k / 16)) * (1.06 + 0.08 * a),
-        -er * (0.34 - 0.02 * a) + rt * (1.05 if sin(radians(360.0 * j / 8)) > 0.0 else 1.80) * sin(radians(360.0 * j / 8)),
-        (rm + rt * (1.24 if cos(radians(360.0 * j / 8)) > 0.0 else 0.78) * cos(radians(360.0 * j / 8)))
-          * sin(radians(360.0 * k / 16)) * (0.98 + 0.02 * a)
+        (rm + rt * (1.06 if cos(radians(360.0 * j / 8)) > 0.0 else 0.72) * cos(radians(360.0 * j / 8)))
+          * cos(radians(360.0 * k / 16)) * (1.06 + 0.06 * a),
+        -er * (0.20 - 0.02 * a) + rt * (0.85 if sin(radians(360.0 * j / 8)) > 0.0 else 1.05) * sin(radians(360.0 * j / 8)),
+        (rm + rt * (1.02 if cos(radians(360.0 * j / 8)) > 0.0 else 0.72) * cos(radians(360.0 * j / 8)))
+          * sin(radians(360.0 * k / 16)) * (0.96 + 0.02 * a)
       ) for j in range(8)
     ] for k in range(16)],
     closed=true
@@ -73,49 +73,49 @@ def _bk_y0(a, r=0.0) = _hd_hy(a, r) - _hd_hr(a, r) * (0.86 + 0.14 * a)
 def _bk_z0(a, r=0.0) = _hd_hz(a, r) - _hd_hr(a, r) * (0.14 + 0.04 * a)
 def _bk_len(a, r=0.0) = (0.0124 + 0.0132 * a) * (1.0 + 0.12 * r)
 
-# Upper mandible (arched culmen overhanging lower mandible, sleek triangular-arch cross-section).
+# Upper mandible (arched culmen rooted seamlessly inside face, sleek rounded-arch cross-section, 0 diamond cut!).
 def _bk_upper(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r)) = loft(
   [[
     (
-      ((0.0046 + 0.0036 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 10.0) ** 0.72) + 0.00048)
+      ((0.0042 + 0.0031 * a) * (1.0 + 0.10 * r) * ((1.0 - k / 10.0) ** 0.76) * (0.86 + 0.14 * min(k / 2.0, 1.0)) + 0.00045)
         * cos(radians(360.0 * j / 14))
-        * (0.84 if sin(radians(360.0 * j / 14)) > 0.35 else 1.0),
-      y0 - L * (k / 10.0),
-      z0 + (0.0012 + 0.0015 * a) * (1.0 + 0.10 * r) * (1.0 - k / 10.0)
+        * (0.88 if sin(radians(360.0 * j / 14)) > 0.35 else 1.0),
+      y0 + 0.0045 - (L + 0.0045) * (k / 10.0),
+      z0 + (0.0014 + 0.0016 * a) * (1.0 + 0.10 * r) * (1.0 - k / 10.0)
         - (0.0024 + 0.0080 * a) * (1.0 + 0.16 * r) * ((k / 10.0) ** 1.85)
-        + ((0.0038 + 0.0046 * a) * (1.0 + 0.14 * r) * ((1.0 - k / 10.0) ** 0.70) + 0.00038)
-          * (sin(radians(360.0 * j / 14)) if sin(radians(360.0 * j / 14)) >= 0.0 else 0.18 * sin(radians(360.0 * j / 14)))
+        + ((0.0036 + 0.0042 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 10.0) ** 0.72) + 0.00035)
+          * (sin(radians(360.0 * j / 14)) if sin(radians(360.0 * j / 14)) >= 0.0 else 0.14 * sin(radians(360.0 * j / 14)))
     ) for j in range(14)
   ] for k in range(11)],
   closed=false
 )
 
-# Lower mandible tucked tightly beneath upper mandible with crisp narrow tomia seam.
-def _bk_lower(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r) * 0.80) = loft(
+# Lower mandible tucked strictly inside/beneath upper mandible (0 pale corner z-fighting artifact!).
+def _bk_lower(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r) * 0.78) = loft(
   [[
     (
-      ((0.0039 + 0.0030 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 9.0) ** 0.74) + 0.00038) * cos(radians(360.0 * j / 12)),
-      y0 + 0.0010 - L * (k / 9.0),
-      z0 - (0.0002 + 0.0005 * a) - (0.0016 + 0.0048 * a) * (1.0 + 0.14 * r) * ((k / 9.0) ** 1.75)
-        + ((0.0024 + 0.0029 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 9.0) ** 0.72) + 0.00030)
-          * (0.16 * sin(radians(360.0 * j / 12)) if sin(radians(360.0 * j / 12)) >= 0.0 else sin(radians(360.0 * j / 12)))
+      ((0.0033 + 0.0024 * a) * (1.0 + 0.10 * r) * ((1.0 - k / 9.0) ** 0.78) + 0.00034) * cos(radians(360.0 * j / 12)),
+      y0 + 0.0035 - (L + 0.0025) * (k / 9.0),
+      z0 - (0.0004 + 0.0006 * a) - (0.0016 + 0.0048 * a) * (1.0 + 0.14 * r) * ((k / 9.0) ** 1.75)
+        + ((0.0022 + 0.0026 * a) * (1.0 + 0.10 * r) * ((1.0 - k / 9.0) ** 0.74) + 0.00028)
+          * (0.14 * sin(radians(360.0 * j / 12)) if sin(radians(360.0 * j / 12)) >= 0.0 else sin(radians(360.0 * j / 12)))
     ) for j in range(12)
   ] for k in range(10)],
   closed=false
 )
 
-# Streamlined basal cere / nostril ridge hugging upper culmen slope (subtle, seamless).
+# Streamlined basal cere / nostril bridge seamlessly blending upper culmen root into cranial face.
 def _bk_cere(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r)) = join([
-  sphere(1.0, segs=10, rings=6)
-    | scale(0.0022 + 0.0014 * a, 0.0030 + 0.0032 * a, 0.0009 + 0.0007 * a)
-    | rot(rx=-26, ry=0, rz=0)
-    | move(0.0, y0 - L * 0.14, z0 + 0.0017 + 0.0015 * a),
+  sphere(1.0, segs=12, rings=7)
+    | scale(0.0024 + 0.0014 * a, 0.0034 + 0.0030 * a, 0.0010 + 0.0007 * a)
+    | rot(rx=-30, ry=0, rz=0)
+    | move(0.0, y0 + 0.0012 - L * 0.08, z0 + 0.0012 + 0.0010 * a),
   sphere(1.0, segs=8, rings=5)
-    | scale(0.0009 + 0.0006 * a, 0.0019 + 0.0017 * a, 0.0008 + 0.0006 * a)
-    | move(0.0020 + 0.0015 * a, y0 - L * 0.24, z0 + 0.0015 + 0.0016 * a),
+    | scale(0.0007 + 0.0004 * a, 0.0016 + 0.0014 * a, 0.0006 + 0.0004 * a)
+    | move(0.0018 + 0.0012 * a, y0 - L * 0.22, z0 + 0.0013 + 0.0012 * a),
   sphere(1.0, segs=8, rings=5)
-    | scale(0.0009 + 0.0006 * a, 0.0019 + 0.0017 * a, 0.0008 + 0.0006 * a)
-    | move(-(0.0020 + 0.0015 * a), y0 - L * 0.24, z0 + 0.0015 + 0.0016 * a),
+    | scale(0.0007 + 0.0004 * a, 0.0016 + 0.0014 * a, 0.0006 + 0.0004 * a)
+    | move(-(0.0018 + 0.0012 * a), y0 - L * 0.22, z0 + 0.0013 + 0.0012 * a),
 ])
 
 # Public macro: avian_beak(age=1.0, sex="hen", seed=1) -> single watertight keratin beak mesh.
@@ -156,7 +156,7 @@ def _cw_s(a) = clamp((a - 0.08) / 0.92, 0.0, 1.0) ** 1.15
 
 # Crown height curve along comb u in [0..1] (u=0 front above beak, u=1 rear crown heel).
 def _cb_y(a, u, r=0.0, hy=_hd_hy(a, r), hr=_hd_hr(a, r)) = hy - hr * (1.00 + 0.14 * r) + hr * (1.72 + 0.56 * r) * u
-def _cb_zbot(a, u, r=0.0, hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = hz + hr * (0.34 + 0.26 * sin(pi * clamp(u, 0.02, 0.98)) - 0.14 * u)
+def _cb_zbot(a, u, r=0.0, hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = hz + hr * (0.26 + 0.24 * sin(pi * clamp(u, 0.02, 0.98)) - 0.14 * u)
 # Organic rounded 6-point single-comb serration (deeper taller points on rooster matching ref_rooster_adult.jpg).
 def _cb_serr(u) = 1.0 - ((0.5 - 0.5 * cos(2.0 * pi * (5.5 * u - 0.34))) ** 1.65)
 def _cb_env(u) = (sin(pi * clamp(u, 0.008, 0.992)) ** 0.44) * (0.68 + 0.40 * sin(pi * clamp((u - 0.14) / 0.86, 0.0, 1.0)))
@@ -184,7 +184,7 @@ def _cb_blade(a, r=0.0, s=_cw_s(a)) = loft(
 def _cb_wattle(a, side, r=0.0, s=_cw_s(a), hy=_hd_hy(a, r), hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = loft(
   [[
     (
-      side * ((0.0048 + 0.0052 * (k / 10.0) * (1.0 - 0.18 * (k / 10.0))) * (1.0 + 0.25 * r))
+      side * ((0.0038 + 0.0044 * (k / 10.0) * (1.0 - 0.18 * (k / 10.0))) * (1.0 + 0.22 * r))
         + (0.0024 * s * (1.0 + 0.35 * r) * (sin(pi * clamp(k / 10.0, 0.02, 0.98)) ** 0.55) + 0.0004 * s) * cos(radians(360.0 * j / 12)),
       hy - hr * 0.78 + 0.0050 * s * (1.0 + 0.35 * r) * (k / 10.0)
         + (0.0084 * s * (1.0 + 0.45 * r) * (sin(pi * clamp(k / 10.0, 0.02, 0.98)) ** 0.58) * (0.72 + 0.45 * (k / 10.0)) + 0.0005 * s) * sin(radians(360.0 * j / 12)),
