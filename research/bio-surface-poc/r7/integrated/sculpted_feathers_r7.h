@@ -197,9 +197,9 @@ inline void populateSolidFeatherLocksR7(IntegratedSceneR7& sc, RngR7& rng) {
         Vec3 flow = projectFlow(rawFlow, n, {0, 0, -1});
         float lenS = lerpf(0.44f, 1.04f, smoothstep(0.0f, 0.85f, t)) * rng.range(0.86f, 1.14f);
         float widS = lerpf(0.66f, 1.14f, t) * rng.range(0.88f, 1.12f);
-        // Naturalist earthy burnt-copper -> antique gold hackles (Aethera North Star, ZERO toy yellow!)
-        float jv = rng.range(-0.03f, 0.03f);
-        Vec3 col = lerp3({0.36f, 0.095f, 0.014f}, {0.60f, 0.25f, 0.028f}, smoothstep(0.08f, 0.75f, t)) + Vec3{jv, jv * 0.4f, 0.0f};
+        // Deep earthy burnt-copper -> antique bronze-gold hackles (NO pale straw-yellow shoulder block!)
+        float jv = rng.range(-0.025f, 0.025f);
+        Vec3 col = lerp3({0.26f, 0.064f, 0.010f}, {0.42f, 0.148f, 0.018f}, smoothstep(0.10f, 0.78f, t)) + Vec3{jv, jv * 0.4f, 0.0f};
         emitLock(sc, 0, p, flow, n, n, lerpf(0.07f, 0.12f, t), rng.range(-0.06f, 0.06f),
                  lenS, widS, lerpf(-0.0010f, -0.0032f, t), col, lerpf(0.95f, 1.0f, 1.0f - t * 0.15f), 0.0f, 520.0f, -0.04f);
     }
@@ -216,8 +216,8 @@ inline void populateSolidFeatherLocksR7(IntegratedSceneR7& sc, RngR7& rng) {
         float sideMag = std::abs(std::cos(ang));
         float sx = (p.x >= 0.0f) ? 1.0f : -1.0f;
         Vec3 flow = projectFlow({-sx * 0.16f * sideMag, lerpf(0.68f, 0.34f, sideMag), lerpf(-0.72f, -0.92f, sideMag)}, n, {0, 1, -1});
-        float jv = rng.range(-0.025f, 0.025f);
-        Vec3 col = lerp3({0.28f, 0.064f, 0.012f}, {0.46f, 0.135f, 0.018f}, t) + Vec3{jv, jv * 0.3f, 0.0f};
+        float jv = rng.range(-0.02f, 0.02f);
+        Vec3 col = lerp3({0.22f, 0.048f, 0.009f}, {0.36f, 0.105f, 0.014f}, t) + Vec3{jv, jv * 0.3f, 0.0f};
         emitLock(sc, 1, p, flow, n, n, 0.075f, rng.range(-0.05f, 0.05f),
                  lerpf(0.68f, 0.96f, t) * rng.range(0.88f, 1.12f), rng.range(0.82f, 1.08f),
                  -0.0028f, col, 0.94f, 0.0f, 520.0f, +0.06f);
@@ -256,19 +256,20 @@ inline void populateSolidFeatherLocksR7(IntegratedSceneR7& sc, RngR7& rng) {
         }
     }
 
-    // 4. SOFT BREAST & THIGH SCULPTED FEATHERS (~210 dark obsidian-petrol locks with subtle bronze upper-chest rim!)
-    const int nBreast = 185;
+    // 4. FULL BREAST, STERNUM & THIGH SCULPTED FEATHERS (360 solid locks covering 100% of upper & lower breast!)
+    const int nBreast = 360;
     for (int i = 0; i < nBreast; ++i) {
         float t = (float(i) + rng.range(0.1f, 0.9f)) / float(nBreast);
-        float y = lerpf(-0.105f, 0.065f, t);
-        float ang = lerpf(-0.92f * kPi, -0.08f * kPi, std::fmod(float(i) * 0.6180339f, 1.0f));
-        Vec3 n; Vec3 p = snapToSdfSurface({std::cos(ang) * 0.095f, y, 0.255f + std::sin(ang) * 0.095f}, n);
-        if (p.z > 0.335f) continue;
-        Vec3 flow = projectFlow({0.0f, 0.62f, -0.78f}, n, {0, 1, -1});
-        float upB = smoothstep(0.24f, 0.33f, p.z) * smoothstep(0.0f, -0.08f, p.y);
-        Vec3 col = lerp3({0.010f, 0.012f, 0.015f}, {0.032f, 0.020f, 0.014f}, upB * 0.7f);
-        emitLock(sc, 3, p, flow, n, n, 0.07f, rng.range(-0.06f, 0.06f),
-                 rng.range(0.85f, 1.15f), rng.range(0.95f, 1.24f), -0.0028f, col, 0.92f, 0.14f, 495.0f, 0.0f);
+        float z = lerpf(0.335f, 0.165f, t);
+        float ang = lerpf(-0.96f * kPi, 0.10f * kPi, std::fmod(float(i) * 0.6180339f + rng.range(-0.05f, 0.05f) + 1.0f, 1.0f));
+        float cy = lerpf(-0.062f, 0.025f, t);
+        Vec3 n; Vec3 p = snapToSdfSurface({std::cos(ang) * 0.098f, cy + std::sin(ang) * 0.102f, z}, n);
+        if (p.z > 0.338f || p.z < 0.155f) continue;
+        Vec3 flow = projectFlow({0.0f, lerpf(0.38f, 0.78f, t), lerpf(-0.92f, -0.62f, t)}, n, {0, 0, -1});
+        float upB = smoothstep(0.24f, 0.33f, p.z) * smoothstep(0.01f, -0.09f, p.y);
+        Vec3 col = lerp3({0.010f, 0.012f, 0.015f}, {0.036f, 0.021f, 0.013f}, upB * 0.75f);
+        emitLock(sc, 3, p, flow, n, n, 0.065f, rng.range(-0.06f, 0.06f),
+                 rng.range(0.84f, 1.12f), rng.range(0.96f, 1.24f), -0.0024f, col, 0.92f, 0.12f, 495.0f, 0.0f);
     }
     for (int side : {-1, 1}) {
         float sx = float(side);
@@ -289,6 +290,18 @@ inline void populateSolidFeatherLocksR7(IntegratedSceneR7& sc, RngR7& rng) {
     // 5. COMPACT HIGH-ARCHED SOLID TAIL (22 broad smooth overlapping velvet emerald-teal sickles & rectrices!)
     for (int side : {-1, 1}) {
         float sx = float(side);
+        // 5 lush tail-base coverts per side for fuller, cohesive tail root silhouette!
+        for (int k = 0; k < 5; ++k) {
+            float u = float(k) / 4.0f;
+            float pr = lerpf(46.0f, 8.0f, u) * kPi / 180.0f;
+            float yr = sx * lerpf(4.0f, 15.0f, u) * kPi / 180.0f;
+            Vec3 root = {sx * lerpf(0.006f, 0.026f, u), lerpf(0.128f, 0.118f, u), lerpf(0.296f, 0.262f, u)};
+            Vec3 flow = normalize({std::sin(yr) * std::cos(pr), std::cos(yr) * std::cos(pr), std::sin(pr)});
+            Vec3 nrm  = normalize({sx * 0.78f, -0.20f, lerpf(0.58f, 0.32f, u)});
+            emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, sx * 0.06f,
+                     lerpf(0.52f, 0.42f, u), lerpf(1.38f, 1.48f, u), -0.002f,
+                     {0.009f, 0.024f, 0.024f}, 0.92f, 0.48f, 504.0f, lerpf(0.55f, 0.35f, u), side < 0);
+        }
         // 8 broad main rectrices (4/side)
         for (int k = 0; k < 4; ++k) {
             float u = float(k) / 3.0f;
@@ -298,7 +311,7 @@ inline void populateSolidFeatherLocksR7(IntegratedSceneR7& sc, RngR7& rng) {
             Vec3 flow = normalize({std::sin(yr) * std::cos(pr), std::cos(yr) * std::cos(pr), std::sin(pr)});
             Vec3 nrm  = normalize({sx * 0.72f, -0.25f, lerpf(0.64f, 0.42f, u)});
             emitLock(sc, 4, root, flow, nrm, nrm, 0.02f, sx * lerpf(0.08f, 0.02f, u),
-                     lerpf(0.76f, 0.58f, u), lerpf(1.18f, 1.28f, u), -0.002f,
+                     lerpf(0.76f, 0.58f, u), lerpf(1.36f, 1.48f, u), -0.002f,
                      {0.009f, 0.026f, 0.026f}, 0.95f, 0.58f, 506.0f, lerpf(0.88f, 0.55f, u), side < 0);
         }
         // 10 broad lesser sickles (5/side)

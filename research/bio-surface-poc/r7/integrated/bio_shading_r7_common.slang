@@ -323,21 +323,21 @@ void evalCleanBodyPlumageR7(
     float fineGrit = 0.92f + 0.16f * noise2(float2(wp.y * 180.0f + wp.x * 140.0f, wp.z * 210.0f));
     outN = safeNormalize(geomN + B * ((microBarb - 1.0f) * 0.28f) + T * ((fineGrit - 1.0f) * 0.18f), geomN);
     outAO = (0.86f + 0.14f * smoothstep(0.10f, 0.36f, wp.z)) * (0.92f + 0.08f * microBarb);
-    outIrid = 0.08f;
-    outRough = 0.58f;
+    outIrid = 0.04f;
+    outRough = 0.78f; // Matte downy under-plumage (NEVER shiny black plastic!)
 
     float mod = macroVar * microBarb * fineGrit;
     if (partId > 1.5f) {
-        outAlb = float3(0.011f, 0.012f, 0.014f) * mod;
-        outRough = 0.66f;
+        outAlb = float3(0.010f, 0.011f, 0.013f) * mod;
+        outRough = 0.80f;
     } else if (partId > 0.5f) {
         float isBar = smoothstep(0.00f, 0.04f, wp.y) * (1.0f - smoothstep(0.07f, 0.11f, wp.y)) * smoothstep(0.28f, 0.24f, wp.z);
         float isBay = smoothstep(0.04f, 0.09f, wp.y) * smoothstep(0.25f, 0.21f, wp.z);
-        float3 col = lerp(float3(0.18f, 0.036f, 0.010f), float3(0.26f, 0.100f, 0.026f), isBay * 0.85f);
-        col = lerp(col, float3(0.010f, 0.036f, 0.058f), isBar * 0.85f);
+        float3 col = lerp(float3(0.16f, 0.032f, 0.009f), float3(0.24f, 0.092f, 0.024f), isBay * 0.85f);
+        col = lerp(col, float3(0.010f, 0.034f, 0.054f), isBar * 0.85f);
         outAlb = col * mod;
-        outIrid = lerp(0.08f, 0.65f, isBar);
-        outRough = lerp(0.56f, 0.46f, isBar);
+        outIrid = lerp(0.06f, 0.60f, isBar);
+        outRough = lerp(0.72f, 0.52f, isBar);
     } else {
         float collarWave = 0.014f * sin(atan2(wp.x, -wp.y) * 11.0f);
         float isNeck   = smoothstep(0.312f + collarWave, 0.375f + collarWave, wp.z) * smoothstep(0.04f, -0.04f, wp.y);
@@ -345,12 +345,10 @@ void evalCleanBodyPlumageR7(
         float isSaddle = smoothstep(0.250f, 0.305f, wp.z) * smoothstep(0.04f, 0.10f, wp.y);
         float isFace   = smoothstep(-0.096f, -0.114f, wp.y) * smoothstep(0.425f, 0.448f, wp.z);
 
-        // Deep earthy obsidian-charcoal breast with subtle warm bronze upper-chest feathering
-        float3 breastC = lerp(float3(0.008f, 0.010f, 0.012f), float3(0.022f, 0.017f, 0.014f), smoothstep(0.23f, 0.33f, wp.z) * 0.60f);
-        // Naturalist earthy burnt-copper -> antique gold neck (NEVER bright toy yellow!)
-        float3 neckC   = lerp(float3(0.32f, 0.088f, 0.012f), float3(0.56f, 0.24f, 0.028f), smoothstep(0.31f, 0.43f, wp.z));
-        float3 backC   = float3(0.18f, 0.038f, 0.010f);
-        float3 saddleC = lerp(float3(0.26f, 0.060f, 0.011f), float3(0.42f, 0.125f, 0.018f), smoothstep(0.04f, 0.13f, wp.y));
+        float3 breastC = lerp(float3(0.008f, 0.009f, 0.011f), float3(0.018f, 0.014f, 0.012f), smoothstep(0.23f, 0.33f, wp.z) * 0.55f);
+        float3 neckC   = lerp(float3(0.24f, 0.062f, 0.010f), float3(0.40f, 0.145f, 0.018f), smoothstep(0.31f, 0.43f, wp.z));
+        float3 backC   = float3(0.16f, 0.034f, 0.009f);
+        float3 saddleC = lerp(float3(0.22f, 0.048f, 0.009f), float3(0.34f, 0.098f, 0.014f), smoothstep(0.04f, 0.13f, wp.y));
         float3 faceC   = float3(0.20f, 0.010f, 0.009f);
 
         float3 col = breastC;
@@ -359,8 +357,8 @@ void evalCleanBodyPlumageR7(
         col = lerp(col, neckC,   isNeck);
         col = lerp(col, faceC,   isFace * 0.92f);
         outAlb = col * mod;
-        outIrid = lerp(0.12f, 0.04f, saturate(isNeck + isSaddle + isFace));
-        outRough = lerp(0.58f, 0.46f, isNeck);
+        outIrid = lerp(0.06f, 0.02f, saturate(isNeck + isSaddle + isFace));
+        outRough = lerp(0.78f, 0.62f, isNeck);
     }
 }
 

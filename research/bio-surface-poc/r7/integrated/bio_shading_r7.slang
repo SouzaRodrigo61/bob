@@ -133,71 +133,79 @@ float4 fs_mesh_r7(MeshVSOut inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0
     float3 f0 = float3(0.026f), sssColor = float3(0.92f, 0.032f, 0.012f);
     float sssStr = 0.0f, thinTrans = 0.0f, oilWeight = 0.0f;
 
-    if (matId == 0) {
-        // Clean Semi-Stylized Anatomical PBR Body Plumage (ZERO herringbone, ZERO seams!)
-        evalCleanBodyPlumageR7(inp.worldPos, geomN, T, B, inp.meta.z, albedo, N, rough, ao, bodyIrid);
-        ao *= saturate(inp.color_ao.a);
-    } else if (matId == 1 || matId == 9 || matId == 10) {
-        // Living Vascular Skin (Comb, Wattle, Pale Earlobe, Face) + Clamped Ruby Backlit SSS!
-        float2 qUV = skinQuadUV(uv, 0);
-        float4 albS = gSkinAlb.Sample(gAnisoSampler, qUV), nrmS = gSkinNormH.Sample(gAnisoSampler, qUV), rmaS = gSkinRMA.Sample(gAnisoSampler, qUV);
-        float3 tNrm = safeNormalize(nrmS.xyz * 2.0f - 1.0f, float3(0, 0, 1));
-        float bumpW = (matId == 9) ? 0.25f : 0.72f;
-        N = safeNormalize(T * (tNrm.x * bumpW) + B * (tNrm.y * bumpW) + geomN * tNrm.z, geomN);
+    // PER-PIXEL SMOOTH 3D MATERIAL BLENDING on the unified SDF Rooster (ZERO voxel/polygon staircase!)
+    if (matId != 4 && matId != 8) {
+        float3 wp = inp.worldPos;
+        float3 ps = float3(abs(wp.x), wp.y, wp.z);
 
-        bool isFaceSkin = (inp.meta.z > 1.5f && inp.meta.z < 2.5f);
-        bool isEarlobe  = (matId == 10 || (inp.meta.z > 2.5f && inp.meta.z < 3.5f));
-        float3 texAlb = srgbToLinear(albS.rgb);
-        if (isEarlobe) {
-            albedo = lerp(float3(0.54f, 0.34f, 0.32f), texAlb * float3(1.05f, 0.82f, 0.80f), 0.25f);
-            rough = 0.38f; oilWeight = 0.42f; sssStr = 0.50f; thinTrans = 0.25f;
-        } else {
-            float3 bloodCrimson = isFaceSkin ? float3(0.20f, 0.011f, 0.009f) : float3(0.24f, 0.008f, 0.008f);
-            albedo = lerp(texAlb * float3(0.50f, 0.16f, 0.12f), bloodCrimson, isFaceSkin ? 0.70f : 0.65f);
-            rough  = (matId == 9) ? 0.08f : clamp(rmaS.r * 0.88f + (isFaceSkin ? 0.06f : 0.0f), 0.26f, 0.42f);
-            oilWeight = (matId == 9) ? 0.88f : (isFaceSkin ? 0.38f : 0.62f);
-            sssStr = (matId == 9) ? 0.30f : 0.78f;
-            thinTrans = saturate(inp.uv_mat_ext.w * 0.95f + (isFaceSkin ? 0.04f : 0.12f));
+        // 1. Base continuous plumage undercoat (pure 3D region classification -> ZERO earlobe/partId bleed!)
+        float bodyPart = (wp.z < 0.225f) ? 2.0f : ((ps.x > 0.068f && wp.y > -0.04f && wp.z > 0.21f && wp.z < 0.31f) ? 1.0f : 0.0f);
+        evalCleanBodyPlumageR7(wp, geomN, T, B, bodyPart, albedo, N, rough, ao, bodyIrid);
+        ao *= saturate(inp.color_ao.a);
+
+        // 2. Smooth 3D masks for vascular skin (comb/wattles/face), pale earlobe, beak/nostril, and legs
+        float combM   = smoothstep(0.463f, 0.471f, wp.z) * smoothstep(-0.052f, -0.066f, wp.y);
+        float wattleM = smoothstep(-0.106f, -0.118f, wp.y) * smoothstep(0.382f, 0.396f, wp.z) * smoothstep(0.454f, 0.440f, wp.z) * smoothstep(0.028f, 0.020f, ps.x);
+        float faceM   = smoothstep(-0.098f, -0.112f, wp.y) * smoothstep(0.428f, 0.440f, wp.z) * smoothstep(0.474f, 0.462f, wp.z) * smoothstep(0.028f, 0.020f, ps.x);
+        float earD    = length((ps - float3(0.0225f, -0.105f, 0.438f)) / float3(0.0085f, 0.0090f, 0.0115f));
+        float earM    = 1.0f - smoothstep(0.68f, 1.15f, earD); // Silky smooth pale-pink oval earlobe, ZERO dark border!
+        float skinM   = saturate(max(max(combM, wattleM), max(faceM, earM)));
+        float beakM   = smoothstep(-0.129f, -0.138f, wp.y) * smoothstep(0.424f, 0.434f, wp.z) * smoothstep(0.462f, 0.452f, wp.z);
+        float narisD  = length((ps - float3(0.0068f, -0.146f, 0.451f)) / float3(0.0032f, 0.0046f, 0.0028f));
+        float narisM  = (1.0f - smoothstep(0.55f, 1.10f, narisD)) * beakM;
+        float legM    = smoothstep(0.127f, 0.115f, wp.z);
+
+        // Apply vascular skin & pale earlobe smoothly per-pixel
+        if (skinM > 0.01f) {
+            float2 qUV = skinQuadUV(uv, 0);
+            float4 albS = gSkinAlb.Sample(gAnisoSampler, qUV), nrmS = gSkinNormH.Sample(gAnisoSampler, qUV), rmaS = gSkinRMA.Sample(gAnisoSampler, qUV);
+            float3 tN = safeNormalize(nrmS.xyz * 2.0f - 1.0f, float3(0, 0, 1));
+            float3 skinN = safeNormalize(T * (tN.x * 0.72f) + B * (tN.y * 0.72f) + geomN * tN.z, geomN);
+            float3 crimson = lerp(srgbToLinear(albS.rgb) * float3(0.50f, 0.16f, 0.12f), float3(0.22f, 0.009f, 0.008f), 0.68f);
+            float3 earCol  = float3(0.46f, 0.28f, 0.26f);
+            float3 sAlb    = lerp(crimson, earCol, earM);
+            float  sThin   = saturate(smoothstep(0.472f, 0.514f, wp.z) * combM + smoothstep(0.436f, 0.394f, wp.z) * wattleM * 0.80f + earM * 0.22f);
+            albedo    = lerp(albedo, sAlb, skinM);
+            N         = safeNormalize(lerp(N, skinN, skinM), geomN);
+            rough     = lerp(rough, clamp(rmaS.r * 0.88f, 0.26f, 0.42f), skinM);
+            oilWeight = lerp(oilWeight, lerp(0.58f, 0.36f, earM), skinM);
+            sssStr    = lerp(sssStr, 0.78f, skinM);
+            thinTrans = lerp(thinTrans, sThin, skinM);
+            f0        = lerp(f0, float3(0.036f), skinM);
+            sssColor  = (envId == 3) ? float3(0.72f, 0.028f, 0.010f) : float3(0.46f, 0.014f, 0.008f);
         }
-        ao *= lerp(0.76f, 1.0f, rmaS.g);
-        f0  = float3(0.036f);
-        sssColor = (envId == 3) ? float3(0.72f, 0.028f, 0.010f) : float3(0.46f, 0.014f, 0.008f);
-    } else if (matId == 2) {
-        // Keratin Beak + Nostrils + Cere (IOR 1.54 -> F0 = 0.045)
-        float2 qUV = skinQuadUV(uv, 3);
-        float4 albS = gSkinAlb.Sample(gAnisoSampler, qUV), nrmS = gSkinNormH.Sample(gAnisoSampler, qUV), rmaS = gSkinRMA.Sample(gAnisoSampler, qUV);
-        float3 tNrm = safeNormalize(nrmS.xyz * 2.0f - 1.0f, float3(0, 0, 1));
-        N = safeNormalize(T * (tNrm.x * 0.65f) + B * (tNrm.y * 0.65f) + geomN * tNrm.z, geomN);
-        albedo = srgbToLinear(inp.color_ao.rgb) * lerp(float3(0.75f), srgbToLinear(albS.rgb) * 1.50f, 0.45f);
-        float cereB = inp.uv_mat_ext.w;
-        if (cereB > 0.01f) {
-            albedo = lerp(albedo, float3(0.42f, 0.032f, 0.024f), cereB * 0.78f);
-            sssStr = cereB * 0.50f;
+        // Apply keratin beak & carved nostril smoothly per-pixel (ZERO jagged cere edge!)
+        if (beakM > 0.01f) {
+            float2 qUV = skinQuadUV(uv, 3);
+            float4 albS = gSkinAlb.Sample(gAnisoSampler, qUV), rmaS = gSkinRMA.Sample(gAnisoSampler, qUV);
+            float tipT = smoothstep(-0.135f, -0.172f, wp.y);
+            float3 bAlb = lerp(float3(0.24f, 0.17f, 0.09f), float3(0.40f, 0.30f, 0.16f), tipT) * lerp(0.85f, 1.25f, srgbToLinear(albS.rgb).r);
+            bAlb = lerp(bAlb, float3(0.015f, 0.012f, 0.011f), narisM);
+            albedo    = lerp(albedo, bAlb, beakM);
+            rough     = lerp(rough, lerp(clamp(rmaS.r, 0.28f, 0.46f), 0.75f, narisM), beakM);
+            sssStr    = lerp(sssStr, 0.08f, beakM);
+            thinTrans = lerp(thinTrans, 0.06f, beakM);
+            f0        = lerp(f0, float3(0.045f), beakM);
         }
-        float nos = smoothstep(0.15f, 0.72f, inp.meta.x);
-        albedo = lerp(albedo, float3(0.012f, 0.009f, 0.009f), nos);
-        rough  = lerp(clamp(rmaS.r, 0.24f, 0.46f), 0.75f, nos);
-        ao    *= lerp(0.75f, 1.0f, rmaS.g);
-        f0     = float3(0.045f);
-        thinTrans = 0.12f * (1.0f - nos);
-    } else if (matId == 3) {
-        // Scaled Tarsus & Articulated Toes (Scutella Front <-> Reticulate Lateral/Rear)
-        float scuteMask = saturate(inp.uv_mat_ext.w);
-        float isToe = step(13.5f, inp.meta.z);
-        float2 uvS = (isToe > 0.5f) ? float2(uv.x * 0.65f + 0.25f, uv.y * 0.85f) : float2(uv.x * 1.65f + 0.50f, uv.y * 0.85f);
-        float2 q1 = skinQuadUV(uvS, 1), q2 = skinQuadUV(float2(uv.x * 1.80f, uv.y * 1.15f), 2);
-        float4 alb1 = gSkinAlb.Sample(gAnisoSampler, q1), nrm1 = gSkinNormH.Sample(gAnisoSampler, q1), rma1 = gSkinRMA.Sample(gAnisoSampler, q1);
-        float4 alb2 = gSkinAlb.Sample(gAnisoSampler, q2), nrm2 = gSkinNormH.Sample(gAnisoSampler, q2), rma2 = gSkinRMA.Sample(gAnisoSampler, q2);
-        float3 tNrm = safeNormalize(lerp(nrm2.xyz * 2.0f - 1.0f, nrm1.xyz * 2.0f - 1.0f, scuteMask), float3(0, 0, 1));
-        N = safeNormalize(T * tNrm.x + B * tNrm.y + geomN * tNrm.z, geomN);
-        albedo = lerp(srgbToLinear(alb2.rgb), srgbToLinear(alb1.rgb), scuteMask) * 0.76f; // Dusty medieval ochre legs
-        float dust = smoothstep(0.042f, 0.002f, inp.worldPos.z) * ((envId == 0) ? 0.14f : 0.36f);
-        albedo = lerp(albedo, float3(0.16f, 0.12f, 0.08f), dust);
-        rough  = lerp(rma2.r, rma1.r, scuteMask) + dust * 0.15f;
-        ao    *= lerp(0.75f, 1.0f, lerp(rma2.g, rma1.g, scuteMask));
-        sssStr = lerp(rma2.b, rma1.b, scuteMask) * 0.55f;
-        sssColor = float3(0.88f, 0.45f, 0.12f);
-        f0     = float3(0.042f);
+        // Apply scaled legs, spurs & claws smoothly per-pixel
+        if (legM > 0.01f) {
+            float scuteMask = smoothstep(-0.10f, -0.65f, geomN.y);
+            float isToe = step(wp.z, 0.024f);
+            float2 uvS = (isToe > 0.5f) ? float2(uv.x * 0.65f + 0.25f, uv.y * 0.85f) : float2(uv.x * 1.65f + 0.50f, uv.y * 0.85f);
+            float2 q1 = skinQuadUV(uvS, 1), q2 = skinQuadUV(float2(uv.x * 1.80f, uv.y * 1.15f), 2);
+            float4 alb1 = gSkinAlb.Sample(gAnisoSampler, q1), nrm1 = gSkinNormH.Sample(gAnisoSampler, q1), rma1 = gSkinRMA.Sample(gAnisoSampler, q1);
+            float4 alb2 = gSkinAlb.Sample(gAnisoSampler, q2), nrm2 = gSkinNormH.Sample(gAnisoSampler, q2), rma2 = gSkinRMA.Sample(gAnisoSampler, q2);
+            float3 tN = safeNormalize(lerp(nrm2.xyz * 2.0f - 1.0f, nrm1.xyz * 2.0f - 1.0f, scuteMask), float3(0, 0, 1));
+            float3 legN = safeNormalize(T * tN.x + B * tN.y + geomN * tN.z, geomN);
+            float3 lAlb = lerp(srgbToLinear(alb2.rgb), srgbToLinear(alb1.rgb), scuteMask) * 0.74f;
+            float dust = smoothstep(0.042f, 0.002f, wp.z) * ((envId == 0) ? 0.14f : 0.36f);
+            lAlb = lerp(lAlb, float3(0.16f, 0.12f, 0.08f), dust);
+            if (matId == 7) lAlb = float3(0.18f, 0.14f, 0.09f); // claws & spurs
+            albedo = lerp(albedo, lAlb, legM);
+            N      = safeNormalize(lerp(N, legN, legM), geomN);
+            rough  = lerp(rough, lerp(rma2.r, rma1.r, scuteMask) + dust * 0.15f, legM);
+            f0     = lerp(f0, float3(0.042f), legM);
+        }
     } else if (matId == 4) {
         // Concave Fibrous Iris + Pupil
         float3 kDir = safeNormalize(gU.keyDir_int.xyz, float3(-0.6f, -0.5f, 0.6f));
