@@ -103,10 +103,10 @@ static GrassFrameUniforms make_frame_uniforms(simd::float3 eye, simd::float3 tar
     GrassFrameUniforms g = {};
     g.view_proj        = VP;
     g.light_view_proj  = simd_mul(LP, LV);
-    g.camera_pos_exp   = simd::make_float4(eye.x, eye.y, eye.z, 1.30f);
+    g.camera_pos_exp   = simd::make_float4(eye.x, eye.y, eye.z, 1.34f);
     g.camera_fwd_time  = simd::make_float4(f.x, f.y, f.z, wind_t);
-    g.light_dir_sun    = simd::make_float4(sun_d.x, sun_d.y, sun_d.z, 7.2f);
-    g.light_col_amb    = simd::make_float4(1.00f, 0.72f, 0.38f, 0.46f);
+    g.light_dir_sun    = simd::make_float4(sun_d.x, sun_d.y, sun_d.z, 7.8f);
+    g.light_col_amb    = simd::make_float4(1.00f, 0.70f, 0.36f, 0.44f);
     g.clip_origin_span = simd::make_float4(clip_orig.x, clip_orig.y, clip_span, 1.0f / clip_span);
     g.near_origin_span = simd::make_float4(near_orig.x, near_orig.y, near_span, 1.0f / near_span);
     float grid_span    = 15.0f;
@@ -115,7 +115,7 @@ static GrassFrameUniforms make_frame_uniforms(simd::float3 eye, simd::float3 tar
     g.sky_right_aspect = simd::make_float4(r.x, r.y, r.z, aspect);
     g.sky_up_tanfov    = simd::make_float4(u.x, u.y, u.z, std::tan(fov_deg * 0.5f * 3.1415926535f / 180.0f));
     g.grid_cfg         = simd::make_uint4(kGridW, kGridH, kMaxPerTier, seed);
-    g.wind_fog_cfg     = simd::make_float4(0.85f, 0.52f, 0.20f, 0.028f); // Low crisp golden-hour haze
+    g.wind_fog_cfg     = simd::make_float4(0.85f, 0.52f, 0.20f, 0.024f); // Crisp warm horizon haze
     g.frustum_planes[0] = norm_plane(r3 + r0);
     g.frustum_planes[1] = norm_plane(r3 - r0);
     g.frustum_planes[2] = norm_plane(r3 + r1);
@@ -338,7 +338,7 @@ int main(int argc, const char** argv) {
     };
 
     GrassFrameUniforms u_oblique = make_frame_uniforms(
-        simd::make_float3(0.95f, 1.18f, 3.25f), simd::make_float3(-0.22f, -0.34f, -3.10f), 42.0f, 1.25f, seed, clipOrig, clipSpan, nearOrig, nearSpan);
+        simd::make_float3(1.02f, 1.32f, 3.25f), simd::make_float3(-0.24f, -0.68f, -2.85f), 42.0f, 1.25f, seed, clipOrig, clipSpan, nearOrig, nearSpan);
     run_shadow(u_oblique, false);
     run_ground(u_oblique);
     save_shot("pass_a_layer1.png");

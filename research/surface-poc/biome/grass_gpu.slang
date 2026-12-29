@@ -78,7 +78,7 @@ static float gg_sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, flo
 
 static void gg_eval_bezier_vertex(
     GrassBladeInstance b, uint vid, uint tier_id, GrassFrameUniforms u,
-    out float3 out_wp, out float3 out_n, out float out_side, out float out_t
+    out float3 out_wp, out float3 out_n, out float out_side, out float out_t, out float out_cov
 ) {
     uint total_v = (tier_id == 0u) ? 11u : ((tier_id == 1u) ? 5u : 3u);
     uint segs = (total_v - 1u) / 2u;
@@ -105,7 +105,15 @@ static void gg_eval_bezier_vertex(
     float omt = 1.0f - t;
     float3 pos_loc = (omt * omt * omt) * p0 + (3.0f * omt * omt * t) * p1 + (3.0f * omt * t * t) * p2 + (t * t * t) * p3;
     float3 tang = normalize((3.0f * omt * omt) * (p1 - p0) + (6.0f * omt * t) * (p2 - p1) + (3.0f * t * t) * (p3 - p2));
-    out_wp = root + pos_loc + side_v * (side * w0 * pow(saturate(1.0f - t), 1.35f));
+
+    // Screen-space minimum width floor (kills sub-pixel firefly aliasing at 0ms cost!)
+    float3 center_wp = root + pos_loc;
+    float dist_cam = length(u.camera_pos_exp.xyz - center_wp);
+    float tapered_w = w0 * pow(saturate(1.0f - t), 1.35f);
+    float px_floor = is_tip ? 0.0f : (dist_cam * (u.sky_up_tanfov.w * (2.0f / 1080.0f)) * 1.15f);
+    float eff_w = max(tapered_w, px_floor);
+    out_cov = is_tip ? 0.35f : saturate(tapered_w / max(eff_w, 1e-6f));
+    out_wp = center_wp + side_v * (side * eff_w);
 
     float3 blade_n = normalize(cross(side_v, tang));
     if (dot(blade_n, normalize(u.camera_pos_exp.xyz - out_wp)) < 0.0f) blade_n = -blade_n;
@@ -187,13 +195,14 @@ public struct GrassVSOut {
     public float4 clip_pos : SV_Position;
     public float3 world_pos : TEXCOORD0, normal_w : TEXCOORD1, root_albedo : TEXCOORD2;
     public float4 blade_uv_td : TEXCOORD3, light_clip : TEXCOORD4;
+    public float  coverage : TEXCOORD5;
 };
 
 [shader("vertex")]
 public float4 vs_grass_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID, ConstantBuffer<GrassFrameUniforms> u,
                               StructuredBuffer<GrassBladeInstance> instances, uniform uint tier_id) : SV_Position {
-    float3 wp, wn; float s, t;
-    gg_eval_bezier_vertex(instances[tier_id * u.grid_cfg.z + iid], vid, tier_id, u, wp, wn, s, t);
+    float3 wp, wn; float s, t, cov;
+    gg_eval_bezier_vertex(instances[tier_id * u.grid_cfg.z + iid], vid, tier_id, u, wp, wn, s, t, cov);
     return mul(u.light_view_proj, float4(wp, 1.0f));
 }
 
@@ -201,10 +210,10 @@ public float4 vs_grass_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID, 
 public GrassVSOut vs_grass_blade(uint vid : SV_VertexID, uint iid : SV_InstanceID, ConstantBuffer<GrassFrameUniforms> u,
                                  StructuredBuffer<GrassBladeInstance> instances, uniform uint tier_id) {
     GrassBladeInstance b = instances[tier_id * u.grid_cfg.z + iid];
-    float3 wp, wn; float s, t;
-    gg_eval_bezier_vertex(b, vid, tier_id, u, wp, wn, s, t);
+    float3 wp, wn; float s, t, cov;
+    gg_eval_bezier_vertex(b, vid, tier_id, u, wp, wn, s, t, cov);
     GrassVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, wn, b.root_alb_width.rgb,
-                     float4(s, t, b.yaw_tilt_tint_dry.z, b.yaw_tilt_tint_dry.w), mul(u.light_view_proj, float4(wp, 1.0f)) };
+                     float4(s, t, b.yaw_tilt_tint_dry.z, b.yaw_tilt_tint_dry.w), mul(u.light_view_proj, float4(wp, 1.0f)), cov };
     return o;
 }
 
@@ -212,29 +221,33 @@ public GrassVSOut vs_grass_blade(uint vid : SV_VertexID, uint iid : SV_InstanceI
 public float4 fs_grass_blade(GrassVSOut inp, ConstantBuffer<GrassFrameUniforms> u,
                              Texture2D<float> shd_tex, SamplerState shd_samp) : SV_Target0 {
     float u_lat = inp.blade_uv_td.x, v = saturate(inp.blade_uv_td.y), tint = inp.blade_uv_td.z, dry = inp.blade_uv_td.w;
-    float3 base_g = lerp(float3(0.015f, 0.042f, 0.008f), float3(0.030f, 0.060f, 0.012f), tint);
-    float3 tip_g  = lerp(float3(0.058f, 0.118f, 0.016f), float3(0.125f, 0.158f, 0.026f), tint);
+    float cov = saturate(inp.coverage);
+    float3 base_g = lerp(float3(0.015f, 0.040f, 0.009f), float3(0.028f, 0.056f, 0.013f), tint);
+    float3 tip_g  = lerp(float3(0.055f, 0.110f, 0.016f), float3(0.118f, 0.148f, 0.026f), tint);
     float3 blade_alb = lerp(lerp(base_g, tip_g, smoothstep(0.10f, 0.86f, v)), float3(0.175f, 0.132f, 0.040f), smoothstep(0.65f, 1.0f, v) * dry * 0.58f);
     blade_alb *= lerp(0.84f, 1.08f, smoothstep(0.0f, 0.75f, abs(u_lat)));
     float3 albedo = lerp(inp.root_albedo, blade_alb, smoothstep(0.0f, 0.34f, v));
 
     float3 N = normalize(inp.normal_w), V = normalize(u.camera_pos_exp.xyz - inp.world_pos);
     float3 L = normalize(u.light_dir_sun.xyz), H = normalize(V + L);
-    float rough = lerp(0.66f, 0.40f, v), NdotL = saturate(dot(N, L) * 0.78f + 0.22f), NdotV = max(dot(N, V), 0.06f);
-    float shd = lerp(0.45f, 1.0f, gg_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0014f));
+    // Energy-conserving sub-pixel AA: raise roughness & damp tip specular/SSS by coverage to kill fireflies!
+    float rough = lerp(0.66f, 0.44f, v) + (1.0f - cov) * 0.28f;
+    float NdotL = saturate(dot(N, L) * 0.78f + 0.22f), NdotV = max(dot(N, V), 0.06f);
+    float shd = lerp(0.42f, 1.0f, gg_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0014f));
     float dapple = eval_biome_sun_fast(inp.world_pos.xz, u.grid_cfg.w);
-    float3 spec = float3(lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), half(rough), half3(0.032h)));
-    float sss_mask = smoothstep(0.20f, 0.94f, v) * (0.24f + 0.76f * pow(saturate(dot(V, -(L + N * 0.26f))), 3.4f));
-    float3 sss_col = lerp(float3(0.20f, 0.29f, 0.032f), float3(0.36f, 0.28f, 0.048f), dry) * (0.92f * sss_mask);
+    float tip_spec_damp = cov * cov * (1.0f - smoothstep(0.62f, 1.0f, v) * 0.72f);
+    float3 spec = float3(lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), half(min(rough, 0.96f)), half3(0.030h))) * tip_spec_damp;
+    float sss_mask = smoothstep(0.20f, 0.92f, v) * (0.22f + 0.78f * pow(saturate(dot(V, -(L + N * 0.26f))), 3.4f)) * lerp(0.45f, 1.0f, cov);
+    float3 sss_col = lerp(float3(0.18f, 0.26f, 0.030f), float3(0.32f, 0.25f, 0.044f), dry) * (0.85f * sss_mask);
 
-    float root_ao = lerp(0.34f, 1.0f, smoothstep(0.0f, 0.54f, v));
-    float3 direct = (albedo * (NdotL / GG_PI) + spec * saturate(dot(N, L)) * 0.55f + sss_col) * (u.light_col_amb.rgb * (u.light_dir_sun.w * dapple * shd)) * root_ao;
-    float3 env_d = lerp(float3(0.11f, 0.11f, 0.08f), float3(0.22f, 0.34f, 0.52f), saturate(N.y * 0.5f + 0.5f));
+    float root_ao = lerp(0.32f, 1.0f, smoothstep(0.0f, 0.54f, v));
+    float3 direct = (albedo * (NdotL / GG_PI) + spec * saturate(dot(N, L)) * 0.48f + sss_col) * (u.light_col_amb.rgb * (u.light_dir_sun.w * dapple * shd)) * root_ao;
+    float3 env_d = lerp(float3(0.10f, 0.12f, 0.15f), float3(0.22f, 0.36f, 0.58f), saturate(N.y * 0.5f + 0.5f));
     half3 rad = half3(direct + albedo * env_d * (u.light_col_amb.w * root_ao));
     float dist = length(u.camera_pos_exp.xyz - inp.world_pos);
-    half fog_t = half(1.0f - exp(-max(dist - 6.5f, 0.0f) * u.wind_fog_cfg.w));
-    half3 fog_col = lerp(half3(0.16h, 0.18h, 0.22h), half3(0.86h, 0.58h, 0.28h), pow(saturate(dot(half3(-V), half3(L))), 2.6h));
-    return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.14f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
+    half fog_t = half(1.0f - exp(-max(dist - 7.5f, 0.0f) * u.wind_fog_cfg.w));
+    half3 fog_col = lerp(half3(0.16h, 0.20h, 0.26h), half3(0.92h, 0.60h, 0.28h), pow(saturate(dot(half3(-V), half3(L))), 2.6h));
+    return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.13f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
 }
 
 public struct GroundVSOut {
@@ -306,16 +319,16 @@ public float4 fs_ground(
     float moss_w = saturate((float(alb.g) - float(alb.r) * 1.12f) * 12.0f) * smoothstep(0.72f, 0.88f, float(rgh));
     half3 sheen = half3(moss_charlie_sheen_fuzz(float(NdotV), 0.86f, float3(0.14f, 0.20f, 0.06f)) * moss_w * float(dapple * vis));
 
-    half3 env_d = lerp(half3(0.12h, 0.11h, 0.09h), half3(0.24h, 0.36h, 0.56h), saturate(N.y * 0.5h + 0.5h));
+    half3 env_d = lerp(half3(0.10h, 0.12h, 0.16h), half3(0.22h, 0.38h, 0.62h), saturate(N.y * 0.5h + 0.5h));
     half3 env_s = lod_sky_eval_h(reflect(-V, N), L) * (1.0h - rgh * 0.78h);
     half omv = saturate(1.0h - NdotV); half omv2 = omv * omv;
     half3 F_ibl = F0 + (max(half3(1.0h - rgh), F0) - F0) * (omv2 * omv2 * omv);
     half3 rad = direct + sheen + ((1.0h - F_ibl) * alb * env_d + F_ibl * env_s) * half(u.light_col_amb.w);
 
     float dist = length(u.camera_pos_exp.xyz - inp.world_pos);
-    half fog_t = half(1.0f - exp(-max(dist - 6.5f, 0.0f) * u.wind_fog_cfg.w));
-    half3 fog_col = lerp(half3(0.16h, 0.18h, 0.22h), half3(0.86h, 0.58h, 0.28h), pow(saturate(dot(-V, L)), 2.6h));
-    return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.14f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
+    half fog_t = half(1.0f - exp(-max(dist - 7.5f, 0.0f) * u.wind_fog_cfg.w));
+    half3 fog_col = lerp(half3(0.16h, 0.20h, 0.26h), half3(0.92h, 0.60h, 0.28h), pow(saturate(dot(-V, L)), 2.6h));
+    return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.13f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
 }
 
 public struct SkyVSOut { public float4 clip_pos : SV_Position; public float2 ndc : TEXCOORD0; };
