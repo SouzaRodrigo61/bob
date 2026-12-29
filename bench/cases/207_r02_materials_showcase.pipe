@@ -75,29 +75,28 @@ def _meadow_h(x, y) = (
   - (0.092 * exp(-((x - _cr_x) ** 2 + (y - _cr_y) ** 2) / 0.28))
 )
 
-# 4x4 grid of 1.8m x 1.8m valley tiles, each unwrapped individually BEFORE join -> crisp grass splatter texel density!
+# 8x8 grid of 0.72m x 0.72m valley tiles (each unwrapped individually BEFORE join with smooth(24) so 2D splatter grass blades are razor-sharp 1:1!)
 def _meadow_tile(ix, iy) = (
   sheet(
     [
       [
-        (-3.6 + (ix + ui / 10.0) * 1.8, -3.2 + (iy + vj / 10.0) * 1.8,
-         max(0.010, _meadow_h(-3.6 + (ix + ui / 10.0) * 1.8, -3.2 + (iy + vj / 10.0) * 1.8)))
-        for ui in range(11)
+        (-2.88 + (ix + ui / 5.0) * 0.72, -2.88 + (iy + vj / 5.0) * 0.72,
+         max(0.010, _meadow_h(-2.88 + (ix + ui / 5.0) * 0.72, -2.88 + (iy + vj / 5.0) * 0.72)))
+        for ui in range(6)
       ]
-      for vj in range(11)
+      for vj in range(6)
     ],
     t=0.024
-  ) | smooth(50) | unwrap(45)
+  ) | smooth(24) | unwrap(45)
 )
 
 meadow_terrain = join([
   _meadow_tile(ix, iy)
-  for ix in range(4)
-  for iy in range(4)
-]) | align_z0(0) | r02_olive_meadow(res=512, seed=202, pom=0.004, bump=0.48)
+  for ix in range(8)
+  for iy in range(8)
+]) | align_z0(0) | r02_olive_meadow(res=512, seed=202, pom=0.010, bump=0.58)
 
-# ---- 2. R02 Winding Dirt Road — SINGLE CONTINUOUS WATERTIGHT MESH (ZERO black seam lines!) ----
-# Scale Y before unwrap(45) so width > length -> U maps cleanly across road width (2 ruts run ALONG entire road!), then scale Y back!
+# ---- 2. R02 Winding Dirt Road — 4x SQUARE-ASPECT 1:1 UV TILES (1x width x 4x length, smooth(22) = ZERO black seam lines!) ----
 def _road_cx(v) = -0.16 + 0.24 * sin((v - 0.35) * 3.14159 * 1.15)
 def _road_profile(u) = (
   0.024
@@ -106,20 +105,24 @@ def _road_profile(u) = (
   - 0.022 * max(0.0, (abs(u * 2.0 - 1.0) - 0.80) / 0.20)
 )
 
-dirt_road_bed = sheet(
-  [
+def _road_seg(seg) = (
+  sheet(
     [
-      (
-        _road_cx(vj / 36.0) + (ui / 18.0 - 0.5) * 0.92,
-        -2.20 + 3.45 * (vj / 36.0),
-        max(0.026, _meadow_h(_road_cx(vj / 36.0) + (ui / 18.0 - 0.5) * 0.92, -2.20 + 3.45 * (vj / 36.0)) + _road_profile(ui / 18.0))
-      )
-      for ui in range(19)
-    ]
-    for vj in range(37)
-  ],
-  t=0.018
-) | smooth(45) | scale(1.0, 0.24, 1.0) | unwrap(45) | scale(1.0, 1.0 / 0.24, 1.0) | r02_dirt_road(res=512, seed=201, pom=0.008, bump=0.62)
+      [
+        (
+          _road_cx((seg + vj / 9.0) / 4.0) + (ui / 16.0 - 0.5) * 0.92,
+          -2.20 + (seg + vj / 9.0) * 0.86,
+          max(0.026, _meadow_h(_road_cx((seg + vj / 9.0) / 4.0) + (ui / 16.0 - 0.5) * 0.92, -2.20 + (seg + vj / 9.0) * 0.86) + _road_profile(ui / 16.0))
+        )
+        for ui in range(17)
+      ]
+      for vj in range(10)
+    ],
+    t=0.018
+  ) | smooth(22) | unwrap(45)
+)
+
+dirt_road_bed = join([_road_seg(s) for s in range(4)]) | r02_dirt_road(res=512, seed=201, pom=0.016, bump=0.72)
 
 # Scattered angular pebbles along the dirt road shoulders & center crown
 road_pebbles = join([
@@ -160,22 +163,29 @@ def _crater_z(dx, dy) = (
   + 0.010 * sin(dx * 14.0 + dy * 11.0)
 )
 
-dry_crater_basin = join([
-  # Continuous sculpted terraced rocky crater basin & rim (zero ring of cheese blocks!)
+def _crater_quad(qx, qy) = (
   sheet(
     [
       [
         (
-          _cr_x + (ui / 20.0 - 0.5) * 1.16,
-          _cr_y + (vj / 20.0 - 0.5) * 1.04,
-          _crater_z((ui / 20.0 - 0.5) * 1.16, (vj / 20.0 - 0.5) * 1.04)
+          _cr_x + (-0.58 + (qx + ui / 10.0) * 0.58),
+          _cr_y + (-0.52 + (qy + vj / 10.0) * 0.52),
+          _crater_z(-0.58 + (qx + ui / 10.0) * 0.58, -0.52 + (qy + vj / 10.0) * 0.52)
         )
-        for ui in range(21)
+        for ui in range(11)
       ]
-      for vj in range(21)
+      for vj in range(11)
     ],
     t=0.026
-  ) | smooth(24) | unwrap(45),
+  ) | smooth(20) | unwrap(45)
+)
+
+dry_crater_basin = join([
+  # 2x2 tiled sculpted terraced rocky crater basin & rim (4x sharper rim/ramp UV density, zero melted border!)
+  _crater_quad(0, 0),
+  _crater_quad(1, 0),
+  _crater_quad(0, 1),
+  _crater_quad(1, 1),
   # Irregular low stratified bedrock ledges jutting out of the inner crater wall
   _granite_slab(0.32, 0.18, 0.11, 12, -6, 18, 501, _cr_x - 0.34, _cr_y + 0.18, 0.06),
   _granite_slab(0.34, 0.18, 0.12, -10, -8, 62, 502, _cr_x + 0.04, _cr_y + 0.34, 0.07),
@@ -223,7 +233,7 @@ alpine_snow_crag = join([
   _alpine_buttress(1.50, 0.90, 1.18, -4, 5, 14, 610, -1.15, 2.35, 0.02),
   _alpine_buttress(1.60, 0.95, 1.32, 4, -6, -18, 611, 0.20, 2.45, 0.02),
   _alpine_buttress(1.50, 0.90, 1.14, -5, 4, 24, 612, 1.55, 2.30, 0.02),
-]) | align_z0(0) | r02_alpine_snow_rock(res=512, seed=205, pom=0.014, bump=0.74)
+]) | align_z0(0) | r02_alpine_snow_rock(res=512, seed=205, pom=0.015, bump=0.76)
 
 # ---- 6. Real 3D Desaturated Olive-Straw Grass Tufts (road crown, shoulders & meadow) ----
 grass_meadow_l = grass_patch(w=1.65, d=1.55, blades=2600, h=0.072, width=0.0048, bend=0.54, clump=0.64,
