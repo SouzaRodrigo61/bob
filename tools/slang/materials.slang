@@ -455,7 +455,7 @@ public Mat eval_material(RawMat m, float3 pw, inout float3 n, float3 d, float fp
     o_mat.bt = brush == 1u ? float3(local.x, local.y, 0.0f) :
                (brush == 2u ? float3(-local.y, local.x, 0.0f) : float3(0.0f));
     if (ds && cutoff_u8 > 0u && m.fx.w > 0.0f) {
-        o_mat.sheen = -max(o_mat.sheen, clamp(m.fx.w * 0.65f, 0.14f, 0.30f));
+        o_mat.sheen = -max(o_mat.sheen, clamp(m.fx.w * 0.45f, 0.08f, 0.22f));
         if (brush == 0u && laid) o_mat.bt = sheet.v;
     }
     o_mat.lam = false;

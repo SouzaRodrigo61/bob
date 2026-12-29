@@ -117,9 +117,9 @@ public float3 eval_opaque(Mat m, float3 n, float3 wo, float3 wi) {
         float3 ts = unit(tf + n * 0.12f);
         float th = dot(ts, h);
         float sin_th = sqrt(max(1.0f - th * th, 0.0f));
-        float kk = (-m.sheen) * pow(sin_th, 14.0f) * (0.35f + 0.65f * bsdf_pow5(1.0f - nv)) * (1.0f - m.metallic);
-        kd *= 1.0f - min(kk * 0.35f, 0.35f);
-        sheen_term = lerp(m.base, float3(1.0f), 0.32f) * kk;
+        float kk = (-m.sheen) * pow(sin_th, 20.0f) * (0.28f + 0.72f * bsdf_pow5(1.0f - nv)) * (1.0f - m.metallic);
+        kd *= 1.0f - min(kk * 0.30f, 0.30f);
+        sheen_term = (m.base * 1.45f + m.base * m.base * 0.35f) * kk;
     } else if (m.sheen > 0.0f) {
         float fuzz = 0.45f * m.sheen * (1.0f - nh * nh) / (nl + nv - nl * nv);
         sheen_term = lerp(m.base, float3(1.0f), 0.1f) * fuzz;
