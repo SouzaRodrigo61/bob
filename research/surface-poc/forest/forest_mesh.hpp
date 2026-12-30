@@ -1,7 +1,9 @@
-// Bob Dense Closed-Canopy Forest PoC — Procedural 3D Tree & Shrub Mesh Library
-// 4 Archetypes x 3 LODs: Hero Oak (organic sculpted buttress roots + gnarled crown),
-// Secondary Oak, True Conifer/Pine (single straight central leader + dense tiered whorls),
-// Understory Sapling/Shrub. 3D curved/domed leaf sprig cards (no flat paper cutouts).
+// Bob Dense Closed-Canopy Forest PoC — Procedural 3D Tree & Fern Mesh Library (R2)
+// 1. Organic Buttress Roots: continuous mesh deformation of lower trunk rings (ZERO bolted-on cones!)
+//    with 5-7 asymmetric sinuous flutes plunging below y=0 + recomputed smooth surface normals.
+// 2. Deep Inner Canopy AO (0.18..1.0) on 3D curved oak/pine leaf sprig cards.
+// 3. True Conifer/Pine: single straight central leader + dense tiered whorls (ZERO Y-bifurcation).
+// 4. Organic Understory Fern Rosettes: 14-16 parabolic arching fronds per clump (ZERO 3-stick shrubs!).
 // License: MIT / Apache-2.0. Zero external meshes.
 #pragma once
 
@@ -24,7 +26,22 @@ static inline void ortho_basis(simd::float3 dir, simd::float3& out_r, simd::floa
     out_f = simd::cross(dir, out_r);
 }
 
-// Emits a tapered tube with organic lower-trunk buttress root fluting & continuous seamless bark UVs
+// Continuous asymmetric buttress root flare radius multiplier for lower trunk rings (y in [-0.40..+1.8m])
+static inline float eval_buttress_flute(float y_h, float ang, float amp, int n_lobes, float phase, float& out_lobe01) {
+    out_lobe01 = 0.5f;
+    if (amp <= 1e-4f || y_h > 2.2f) return 0.0f;
+    float env = std::exp(-std::max(y_h + 0.14f, 0.0f) * 1.92f);
+    // Sinuous helical twist + organic asymmetry across the 5-7 lobes (no two lobes identical!)
+    float twist = 0.45f * std::sin(y_h * 1.35f + phase) + 0.26f * std::cos(ang * 2.0f - phase * 0.7f);
+    float asym  = 0.74f + 0.26f * std::sin(ang * 2.0f + phase * 1.3f) + 0.18f * std::cos(ang * 3.0f - phase * 0.9f);
+    float primary = 0.5f + 0.5f * std::cos((float)n_lobes * ang + phase + twist);
+    float ridge = std::pow(primary, 2.2f);
+    float sub   = 0.5f + 0.5f * std::cos((float)(n_lobes + 2) * ang - phase * 1.1f);
+    out_lobe01 = std::clamp(ridge * asym, 0.0f, 1.0f);
+    return env * amp * (0.42f + 0.58f * (ridge * asym * 0.86f + sub * sub * 0.14f));
+}
+
+// Emits a continuous tapered tube with fused buttress root deformation, recomputed smooth normals & seamless UVs
 static inline void emit_branch_tube(
     MeshBuffer& dst, const std::vector<simd::float3>& pts, const std::vector<float>& radii,
     int radial_segs, float v_start, float bark_tile_m, float tree_h,
@@ -52,71 +69,62 @@ static inline void emit_branch_tube(
         prev_r = r_ax;
 
         float r0 = radii[i], y_h = pts[i].y;
-        // Smooth organic buttress flare widening exponentially toward the soil
-        float flare_env = (root_flute_amp > 0.0f) ? std::exp(-std::max(y_h + 0.12f, 0.0f) / 0.72f) : 0.0f;
         float v_coord = (v_start + arc_len) / bark_tile_m;
-        // Root lock: strictly 0.0 below y = 0.65m so trunk base + buttress roots stay grounded
         float sway = (y_h <= 0.65f) ? 0.0f : std::pow(std::clamp((y_h - 0.65f) / std::max(tree_h - 0.65f, 1.0f), 0.0f, 1.0f), 1.55f);
-        float ao_ring = std::clamp(ao_base + 0.36f * std::clamp(y_h / 2.2f, 0.0f, 1.0f), 0.24f, 1.0f);
+        float ao_ring = std::clamp(ao_base + 0.38f * std::clamp(y_h / 2.2f, 0.0f, 1.0f), 0.25f, 1.0f);
+        // Strong Contact AO (0.25..1.0) in the bottom 0.50m where buttress roots enter the soil
+        float root_ao = (y_h < 0.55f) ? (0.25f + 0.75f * std::clamp((y_h + 0.08f) / 0.63f, 0.0f, 1.0f)) : 1.0f;
 
         for (int s = 0; s <= radial_segs; ++s) {
             float u01 = (float)s / (float)radial_segs;
             float ang = u01 * 6.2831853f;
-            float flute = 0.0f;
-            if (flare_env > 0.002f) {
-                float lobe = 0.5f + 0.5f * std::cos((float)root_flute_count * ang + flute_phase + y_h * 0.55f);
-                float lobe2 = 0.5f + 0.5f * std::cos((float)(root_flute_count + 2) * ang - flute_phase * 0.8f);
-                flute = flare_env * root_flute_amp * (0.28f + 0.54f * lobe * lobe + 0.18f * lobe2);
-            }
+            float lobe01 = 0.5f;
+            float flute = eval_buttress_flute(y_h, ang, root_flute_amp, root_flute_count, flute_phase, lobe01);
             float rad = r0 * (1.0f + flute);
             simd::float3 rad_dir = r_ax * std::cos(ang) + f_ax * std::sin(ang);
             simd::float3 p = pts[i] + rad_dir * rad;
             simd::float3 t_vec = simd::normalize(-r_ax * std::sin(ang) + f_ax * std::cos(ang));
-            float root_ao = (y_h < 0.7f) ? (0.44f + 0.56f * std::clamp((y_h + 0.1f) / 0.8f, 0.0f, 1.0f)) : 1.0f;
-            float flute_ao = 1.0f - 0.28f * flare_env * (1.0f - std::min(flute / std::max(root_flute_amp, 0.01f), 1.0f));
+            // Deep crevice AO in valleys between buttress lobes
+            float env_low = (root_flute_amp > 0.0f) ? std::exp(-std::max(y_h + 0.14f, 0.0f) * 2.15f) : 0.0f;
+            float flute_ao = 1.0f - 0.42f * env_low * (1.0f - lobe01);
             ForestVertex fv;
             fv.pos_u   = simd::make_float4(p.x, p.y, p.z, u01 * u_scale);
             fv.norm_v  = simd::make_float4(rad_dir.x, rad_dir.y, rad_dir.z, v_coord);
-            fv.tang_ao = simd::make_float4(t_vec.x, t_vec.y, t_vec.z, ao_ring * root_ao * flute_ao);
+            fv.tang_ao = simd::make_float4(t_vec.x, t_vec.y, t_vec.z, std::clamp(ao_ring * root_ao * flute_ao, 0.20f, 1.0f));
             fv.color0  = simd::make_float4(sway, sway * flutter_w, 0.0f, 0.0f);
             dst.verts.push_back(fv);
         }
     }
-    for (size_t i = 0; i + 1 < pts.size(); ++i) {
+
+    // Recompute true smooth geometric normals across deformed buttress rings
+    const size_t n_rings = pts.size();
+    for (size_t i = 0; i < n_rings; ++i) {
+        size_t i0 = (i > 0) ? (i - 1) : i, i1 = (i + 1 < n_rings) ? (i + 1) : i;
+        for (int s = 0; s <= radial_segs; ++s) {
+            int sm = (s == 0) ? (radial_segs - 1) : (s - 1);
+            int sp = (s == radial_segs) ? 1 : (s + 1);
+            auto posAt = [&](size_t ri, int si) {
+                simd::float4 q = dst.verts[base_v + (uint32_t)(ri * ring_v + si)].pos_u;
+                return simd::make_float3(q.x, q.y, q.z);
+            };
+            simd::float3 d_u = posAt(i, sp) - posAt(i, sm);
+            simd::float3 d_v = posAt(i1, s) - posAt(i0, s);
+            simd::float3 n = simd::cross(d_v, d_u);
+            float nl = simd::length(n);
+            if (nl > 1e-5f) {
+                n /= nl;
+                ForestVertex& fv = dst.verts[base_v + (uint32_t)(i * ring_v + s)];
+                fv.norm_v.x = n.x; fv.norm_v.y = n.y; fv.norm_v.z = n.z;
+            }
+        }
+    }
+
+    for (size_t i = 0; i + 1 < n_rings; ++i) {
         uint32_t r0 = base_v + (uint32_t)(i * ring_v), r1 = base_v + (uint32_t)((i + 1) * ring_v);
         for (int s = 0; s < radial_segs; ++s) {
             dst.indices.push_back(r0 + s); dst.indices.push_back(r1 + s); dst.indices.push_back(r1 + s + 1);
             dst.indices.push_back(r0 + s); dst.indices.push_back(r1 + s + 1); dst.indices.push_back(r0 + s + 1);
         }
-    }
-}
-
-// Emits low-hugging, organically curved buttress roots emerging smoothly from trunk flare into soil
-static inline void emit_buttress_roots(
-    MeshBuffer& dst, float trunk_r, int root_count, float flute_phase, int radial_segs, ForestRng& rng
-) {
-    for (int k = 0; k < root_count; ++k) {
-        float base_ang = (6.2831853f * (float)k - flute_phase) / (float)root_count + rng.range(-0.18f, 0.18f);
-        float reach = trunk_r * rng.range(2.6f, 3.9f);
-        float start_y = trunk_r * rng.range(0.85f, 1.25f); // Low organic flare, never high spider-legs!
-        simd::float3 dir = simd::make_float3(std::cos(base_ang), 0.0f, std::sin(base_ang));
-        simd::float3 perp = simd::make_float3(-dir.z, 0.0f, dir.x);
-        float s_curve = rng.range(-0.55f, 0.55f);
-
-        std::vector<simd::float3> pts;
-        std::vector<float> rads;
-        const int segs = 8;
-        for (int s = 0; s <= segs; ++s) {
-            float t = (float)s / (float)segs;
-            float r_out = trunk_r * 0.22f + reach * std::pow(t, 0.88f);
-            // Steep exponential drop out of trunk flare, then hugs soil contour and buries below -0.34m
-            float y = start_y * std::pow(1.0f - t, 3.1f) + 0.08f * std::sin(t * 4.2f) * (1.0f - t) - 0.36f * t * t;
-            float lat = s_curve * reach * 0.26f * std::sin(t * 3.8f);
-            pts.push_back(dir * r_out + perp * lat + simd::make_float3(0.0f, y, 0.0f));
-            float rad = trunk_r * (0.56f * std::pow(1.0f - 0.72f * t, 1.10f));
-            rads.push_back(std::max(rad, 0.065f));
-        }
-        emit_branch_tube(dst, pts, rads, radial_segs, 0.0f, 1.85f, 12.0f, 0.0f, 0, 0.0f, 0.42f, 0.0f);
     }
 }
 
@@ -137,15 +145,15 @@ static inline void emit_curved_leaf_card(
     const float xs[3] = { -0.5f, 0.0f, 0.5f }, ys[3] = { 0.0f, 0.5f, 1.0f };
     for (int iy = 0; iy < 3; ++iy) {
         float ty = ys[iy];
-        float arch = arch_h * std::sin(ty * 3.1415926f) - arch_h * 0.48f * ty * ty;
+        float arch = arch_h * std::sin(ty * 3.1415926f) - arch_h * 0.55f * ty * ty;
         for (int ix = 0; ix < 3; ++ix) {
             float tx = xs[ix], cup = -cup_h * (tx * tx * 4.0f);
-            simd::float3 p = center + f * ((ty - 0.15f) * length) + r * (tx * width) + u * (arch + cup);
-            simd::float3 n = simd::normalize(u + r * (tx * 0.55f) - f * ((ty - 0.45f) * 0.45f));
+            simd::float3 p = center + f * ((ty - 0.12f) * length) + r * (tx * width) + u * (arch + cup);
+            simd::float3 n = simd::normalize(u + r * (tx * 0.55f) - f * ((ty - 0.45f) * 0.50f));
             ForestVertex fv;
             fv.pos_u   = simd::make_float4(p.x, p.y, p.z, u0 + (u1 - u0) * (tx + 0.5f));
             fv.norm_v  = simd::make_float4(n.x, n.y, n.z, v0 + (v1 - v0) * ty);
-            fv.tang_ao = simd::make_float4(r.x, r.y, r.z, std::clamp(ao * (0.85f + 0.20f * ty), 0.16f, 1.0f));
+            fv.tang_ao = simd::make_float4(r.x, r.y, r.z, std::clamp(ao * (0.82f + 0.22f * ty), 0.16f, 1.0f));
             fv.color0  = simd::make_float4(sway_w, flutter_w * (0.45f + 0.55f * ty), cluster_id01, (float)atlas_quad);
             dst.verts.push_back(fv);
         }
@@ -165,8 +173,10 @@ static inline void emit_leaf_cluster(
     simd::float3 out_dir = pos - crown_ctr;
     float dist = simd::length(out_dir);
     simd::float3 radial = (dist > 0.1f) ? (out_dir / dist) : simd::make_float3(0, 1, 0);
+    // Deep Inner Canopy AO: 0.18 at crown core -> 1.0 at sunlit outer shell + upper crown bias
     float shell01 = std::clamp(dist / std::max(crown_r, 0.8f), 0.0f, 1.0f);
-    float ao = 0.22f + 0.78f * std::pow(shell01, 0.80f);
+    float top_bias = std::clamp((pos.y - crown_ctr.y) / std::max(crown_r, 1.0f) * 0.5f + 0.5f, 0.0f, 1.0f);
+    float ao = std::clamp(0.18f + 0.82f * std::pow(shell01, 1.05f) * (0.55f + 0.45f * top_bias), 0.18f, 1.0f);
     float sway = (pos.y <= 0.65f) ? 0.0f : std::pow(std::clamp((pos.y - 0.65f) / std::max(tree_h - 0.65f, 1.0f), 0.0f, 1.0f), 1.45f);
     float cid = rng.next_f();
     for (int k = 0; k < cards_per_cluster; ++k) {
@@ -181,7 +191,7 @@ static inline void emit_leaf_cluster(
     }
 }
 
-// Archetype 0 & 1: Gnarled Mature Oak with organic buttress roots & spreading layered crown
+// Archetype 0 & 1: Gnarled Mature Oak with FUSED continuous buttress roots & spreading layered crown
 static inline void build_oak_archetype(ForestMeshLibrary& lib, int arch, int lod, uint32_t seed) {
     ForestRng rng(seed + arch * 977u + lod * 17u);
     const int b = arch * kNumLods + lod;
@@ -197,22 +207,28 @@ static inline void build_oak_archetype(ForestMeshLibrary& lib, int arch, int lod
 
     if (lod == 2) {
         std::vector<simd::float3> tp = { simd::make_float3(0, -0.45f, 0), simd::make_float3(0.1f, fork_y, 0.05f), simd::make_float3(0, tree_h * 0.68f, 0) };
-        emit_branch_tube(lib.trunk, tp, { trunk_r * 1.30f, trunk_r * 0.58f, trunk_r * 0.14f }, 5, 0.0f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.55f, 0.0f);
+        emit_branch_tube(lib.trunk, tp, { trunk_r * 1.35f, trunk_r * 0.58f, trunk_r * 0.14f }, 5, 0.0f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.52f, 0.0f);
         for (int p = 0; p < 5; ++p) {
             float ang = p * 1.2566f + 0.3f;
             emit_curved_leaf_card(lib.canopy, crown_ctr + simd::make_float3(0, -1.6f + p * 0.45f, 0),
                                   simd::make_float3(std::cos(ang), 0.15f, std::sin(ang)), simd::make_float3(0, 1, 0),
-                                  crown_r * 1.85f, crown_r * 1.70f, 1.1f, 0.75f, 0.72f, 0.65f, 0.5f, rng.next_f(), p & 1);
+                                  crown_r * 1.85f, crown_r * 1.70f, 1.1f, 0.75f, 0.65f, 0.65f, 0.5f, rng.next_f(), p & 1);
         }
     } else {
+        // Dense lower rings (y from -0.40m to +1.8m) for silky-smooth continuous buttress root flare!
         std::vector<simd::float3> tpts; std::vector<float> trads;
-        for (int i = 0; i <= 10; ++i) {
-            float t = (float)i / 10.0f, y = -0.45f + (fork_y + 0.45f) * t;
+        const int n_rings = (lod == 0) ? 18 : 10;
+        for (int i = 0; i <= n_rings; ++i) {
+            float u = (float)i / (float)n_rings;
+            // Non-uniform spacing: extra vertical resolution in the root flare zone [-0.40..+1.8m]
+            float t = std::pow(u, 1.35f);
+            float y = -0.40f + (fork_y + 0.40f) * t;
             tpts.push_back(simd::make_float3(0.20f * std::sin(t * 3.1f + arch * 1.4f), y, 0.16f * std::cos(t * 2.6f + arch * 0.9f) - 0.16f * (1.0f - t)));
-            trads.push_back(trunk_r * (1.16f - 0.36f * t));
+            trads.push_back(trunk_r * (1.08f - 0.30f * t));
         }
-        emit_branch_tube(lib.trunk, tpts, trads, (lod == 0) ? 18 : 8, 0.0f, 1.85f, tree_h, (lod == 0) ? 0.68f : 0.35f, 6, flute_ph, 0.50f, 0.08f);
-        if (lod == 0) emit_buttress_roots(lib.trunk, trunk_r, 6, flute_ph, 8, rng);
+        // Continuous 6-lobe (Hero) / 5-lobe (Secondary) buttress root flare — ZERO bolted-on cones!
+        emit_branch_tube(lib.trunk, tpts, trads, (lod == 0) ? 28 : 10, 0.0f, 1.85f, tree_h,
+                         (lod == 0) ? 1.58f : 0.82f, (arch == 0) ? 6 : 5, flute_ph, 0.48f, 0.08f);
 
         const int n_boughs = (arch == 0) ? 5 : 4;
         simd::float3 fork_pt = tpts.back();
@@ -226,7 +242,7 @@ static inline void build_oak_archetype(ForestMeshLibrary& lib, int arch, int lod
                 bpts.push_back(fork_pt + bdir * (len * t) + simd::make_float3(std::sin(t * 4.0f + i) * 0.22f, 0.52f * std::sin(t * 3.14f), std::cos(t * 3.5f + i) * 0.22f));
                 brads.push_back(trunk_r * (0.50f * (1.0f - 0.68f * t)));
             }
-            emit_branch_tube(lib.trunk, bpts, brads, (lod == 0) ? 8 : 5, 3.2f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.60f, 0.35f);
+            emit_branch_tube(lib.trunk, bpts, brads, (lod == 0) ? 8 : 5, 3.2f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.58f, 0.35f);
 
             int n_sec = (lod == 0) ? 4 : 2;
             for (int j = 0; j < n_sec; ++j) {
@@ -234,7 +250,7 @@ static inline void build_oak_archetype(ForestMeshLibrary& lib, int arch, int lod
                 float saz = az + rng.range(-1.05f, 1.05f), selev = rng.range(0.08f, 0.68f), slen = rng.range(2.0f, 3.3f);
                 simd::float3 sdir = simd::normalize(simd::make_float3(std::cos(saz) * std::cos(selev), std::sin(selev), std::sin(saz) * std::cos(selev)));
                 std::vector<simd::float3> spts = { bpts[idx], bpts[idx] + sdir * (slen * 0.55f) + simd::make_float3(0, 0.18f, 0), bpts[idx] + sdir * slen };
-                emit_branch_tube(lib.trunk, spts, { brads[idx] * 0.70f, brads[idx] * 0.42f, 0.032f }, (lod == 0) ? 5 : 4, 6.0f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.68f, 0.60f);
+                emit_branch_tube(lib.trunk, spts, { brads[idx] * 0.70f, brads[idx] * 0.42f, 0.032f }, (lod == 0) ? 5 : 4, 6.0f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.64f, 0.60f);
                 float csz = (lod == 0) ? 1.75f : 2.45f;
                 int cpc = (lod == 0) ? 4 : 2;
                 emit_leaf_cluster(lib.canopy, spts[1], crown_ctr, crown_r, tree_h, csz, cpc, 0, rng);
@@ -268,32 +284,27 @@ static inline void build_pine_archetype(ForestMeshLibrary& lib, int lod, uint32_
 
     if (lod == 2) {
         std::vector<simd::float3> tp = { simd::make_float3(0, -0.45f, 0), simd::make_float3(0, tree_h * 0.40f, 0), simd::make_float3(0, tree_h * 0.70f, 0) };
-        emit_branch_tube(lib.trunk, tp, { trunk_r * 1.15f, trunk_r * 0.42f, 0.04f }, 5, 0.0f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.55f, 0.0f);
-        // Full continuous conical evergreen skirt (8 overlapping drooping bough tiers + spire, ZERO bare poles!)
+        emit_branch_tube(lib.trunk, tp, { trunk_r * 1.15f, trunk_r * 0.42f, 0.04f }, 5, 0.0f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.52f, 0.0f);
         for (int tier = 0; tier < 8; ++tier) {
-            float tt = (float)tier / 7.0f;
-            float y = tree_h * (0.20f + 0.78f * tt);
-            float w = 5.2f * (1.0f - 0.76f * tt) + 0.85f;
+            float tt = (float)tier / 7.0f, y = tree_h * (0.20f + 0.78f * tt), w = 5.2f * (1.0f - 0.76f * tt) + 0.85f;
             for (int p = 0; p < 4; ++p) {
                 float ang = p * 1.5708f + tier * 0.65f;
                 emit_curved_leaf_card(lib.canopy, simd::make_float3(0, y, 0), simd::make_float3(std::cos(ang), -0.52f, std::sin(ang)),
-                                      simd::make_float3(0, 1, 0), w, w * 1.05f, 0.55f, 0.42f, 0.45f + 0.48f * tt, 0.55f, 0.4f, rng.next_f(), 2);
+                                      simd::make_float3(0, 1, 0), w, w * 1.05f, 0.55f, 0.42f, 0.38f + 0.55f * tt, 0.55f, 0.4f, rng.next_f(), 2);
             }
         }
     } else {
         std::vector<simd::float3> tpts; std::vector<float> trads;
-        for (int i = 0; i <= 12; ++i) {
-            float t = (float)i / 12.0f, y = -0.45f + (tree_h + 0.45f) * t;
+        for (int i = 0; i <= 16; ++i) {
+            float u = (float)i / 16.0f, t = std::pow(u, 1.25f), y = -0.40f + (tree_h + 0.40f) * t;
             tpts.push_back(simd::make_float3(0.05f * std::sin(t * 2.4f), y, 0.04f * std::cos(t * 2.1f)));
             trads.push_back(std::max(trunk_r * std::pow(1.0f - t, 0.88f), 0.022f));
         }
-        emit_branch_tube(lib.trunk, tpts, trads, (lod == 0) ? 10 : 6, 0.0f, 1.85f, tree_h, (lod == 0) ? 0.32f : 0.16f, 5, 0.5f, 0.54f, 0.10f);
-        if (lod == 0) emit_buttress_roots(lib.trunk, trunk_r, 5, 0.5f, 6, rng);
+        emit_branch_tube(lib.trunk, tpts, trads, (lod == 0) ? 18 : 8, 0.0f, 1.85f, tree_h, (lod == 0) ? 0.68f : 0.32f, 5, 0.5f, 0.50f, 0.10f);
 
         const int n_tiers = (lod == 0) ? 13 : 10;
         for (int ti = 0; ti < n_tiers; ++ti) {
-            float tt = (float)ti / (float)(n_tiers - 1);
-            float y = tree_h * (0.20f + 0.78f * tt);
+            float tt = (float)ti / (float)(n_tiers - 1), y = tree_h * (0.20f + 0.78f * tt);
             float tier_len = (3.6f * (1.0f - 0.82f * tt) + 0.45f) * rng.range(0.92f, 1.10f);
             int n_br = (lod == 0) ? (6 - (int)(tt * 2.0f)) : 5;
             float base_az = ti * 1.18f;
@@ -304,8 +315,7 @@ static inline void build_pine_archetype(ForestMeshLibrary& lib, int lod, uint32_
                 simd::float3 p0 = simd::make_float3(0.0f, y, 0.0f);
                 simd::float3 p1 = p0 + rdir * (tier_len * 0.52f) + simd::make_float3(0.0f, droop * tier_len * 0.35f, 0.0f);
                 simd::float3 p2 = p0 + rdir * tier_len + simd::make_float3(0.0f, droop * tier_len * 0.40f + 0.12f, 0.0f);
-                emit_branch_tube(lib.trunk, { p0, p1, p2 }, { 0.072f * (1.0f - 0.5f * tt), 0.040f, 0.016f }, (lod == 0) ? 5 : 4, y, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.65f, 0.45f);
-
+                emit_branch_tube(lib.trunk, { p0, p1, p2 }, { 0.072f * (1.0f - 0.5f * tt), 0.040f, 0.016f }, (lod == 0) ? 5 : 4, y, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.62f, 0.45f);
                 float csz = ((lod == 0) ? 1.65f : 2.15f) * (1.0f - 0.42f * tt);
                 emit_leaf_cluster(lib.canopy, p1, crown_ctr, 3.6f, tree_h, csz, (lod == 0) ? 3 : 2, 2, rng);
                 emit_leaf_cluster(lib.canopy, p2, crown_ctr, 3.6f, tree_h, csz * 1.12f, (lod == 0) ? 3 : 2, 2, rng);
@@ -320,7 +330,7 @@ static inline void build_pine_archetype(ForestMeshLibrary& lib, int lod, uint32_
     lib.canopy.slices[b].vert_count = (uint32_t)lib.canopy.verts.size() - lib.canopy.slices[b].vert_offset;
 }
 
-// Archetype 3: Understory Sapling / Woodland Shrub
+// Archetype 3: Organic Woodland Fern Rosette (14-16 parabolic arching fronds, ZERO 3-stick shrubs!)
 static inline void build_understory_archetype(ForestMeshLibrary& lib, int lod, uint32_t seed) {
     ForestRng rng(seed + 8111u + lod * 43u);
     const int b = 3 * kNumLods + lod;
@@ -329,16 +339,19 @@ static inline void build_understory_archetype(ForestMeshLibrary& lib, int lod, u
     lib.canopy.slices[b].idx_offset = (uint32_t)lib.canopy.indices.size();
     lib.canopy.slices[b].vert_offset = (uint32_t)lib.canopy.verts.size();
 
-    const float tree_h = 1.65f;
-    const simd::float3 crown_ctr = simd::make_float3(0.0f, 0.65f, 0.0f);
-    int n_stems = (lod == 0) ? 7 : ((lod == 1) ? 4 : 2);
-    for (int i = 0; i < n_stems; ++i) {
-        float az = (6.283185f * (float)i / (float)n_stems) + rng.range(-0.28f, 0.28f), spread = rng.range(0.75f, 1.35f), sh = rng.range(0.75f, 1.45f);
-        simd::float3 d = simd::make_float3(std::cos(az), 0.0f, std::sin(az));
-        std::vector<simd::float3> pts = { simd::make_float3(0, -0.18f, 0), d * (spread * 0.55f) + simd::make_float3(0, sh * 0.72f, 0), d * spread + simd::make_float3(0, sh * 0.85f, 0) };
-        emit_branch_tube(lib.trunk, pts, { 0.028f, 0.016f, 0.008f }, (lod == 0) ? 4 : 3, 0.0f, 1.85f, tree_h, 0.0f, 0, 0.0f, 0.44f, 0.5f);
-        emit_leaf_cluster(lib.canopy, pts[1], crown_ctr, 1.35f, tree_h, (lod == 0) ? 0.78f : 1.02f, (lod == 0) ? 3 : 2, 3, rng);
-        emit_leaf_cluster(lib.canopy, pts[2], crown_ctr, 1.35f, tree_h, (lod == 0) ? 0.82f : 1.08f, (lod == 0) ? 2 : 1, 3, rng);
+    const int n_fronds = (lod == 0) ? 16 : ((lod == 1) ? 9 : 4);
+    for (int i = 0; i < n_fronds; ++i) {
+        bool inner = (i < n_fronds / 3);
+        float az = (6.283185f * (float)i / (float)n_fronds) + rng.range(-0.22f, 0.22f);
+        float elev = inner ? rng.range(0.55f, 0.85f) : rng.range(0.18f, 0.48f);
+        float len = inner ? rng.range(0.65f, 0.95f) : rng.range(0.95f, 1.48f);
+        float wid = len * rng.range(0.36f, 0.48f);
+        simd::float3 fwd = simd::normalize(simd::make_float3(std::cos(az) * std::cos(elev), std::sin(elev), std::sin(az) * std::cos(elev)));
+        simd::float3 base_p = simd::make_float3(std::cos(az) * 0.05f, -0.04f, std::sin(az) * 0.05f);
+        // Strong Contact AO at rosette center (0.28..0.85) + graceful parabolic arch & droop
+        float ao = inner ? rng.range(0.28f, 0.52f) : rng.range(0.55f, 0.90f);
+        emit_curved_leaf_card(lib.canopy, base_p, fwd, simd::make_float3(0, 1, 0), wid, len,
+                              len * 0.36f, wid * 0.14f, ao, 0.18f, 0.55f, rng.next_f(), 3);
     }
     lib.trunk.slices[b].idx_count   = (uint32_t)lib.trunk.indices.size() - lib.trunk.slices[b].idx_offset;
     lib.trunk.slices[b].vert_count  = (uint32_t)lib.trunk.verts.size() - lib.trunk.slices[b].vert_offset;

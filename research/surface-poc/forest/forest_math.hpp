@@ -23,7 +23,7 @@ static constexpr float    kForestSpanM    = 112.0f;
 static constexpr uint32_t kNumArchetypes  = 4; // 0=HeroOak, 1=SpreadOak, 2=TruePine, 3=Understory
 static constexpr uint32_t kNumLods        = 3; // 0=LOD0, 1=LOD1, 2=LOD2/Impostor
 static constexpr uint32_t kNumBuckets     = kNumArchetypes * kNumLods;
-static constexpr uint32_t kMaxTrees       = 320;
+static constexpr uint32_t kMaxTrees       = 420;
 
 // Shared undulating forest floor heightfield (identical to forest_render.slang)
 static inline float forest_terrain_y(float x, float z) {
@@ -243,56 +243,69 @@ static inline std::vector<TreeInstance> generate_forest_instances(uint32_t seed)
         TreeInstance t = {};
         t.pos_scale        = simd::make_float4(x, y, z, sc);
         t.yaw_lean_seed_sp = simd::make_float4(yaw, lean, rng.next_f(), (float)sp);
-        float h_shift = rng.range(-0.08f, 0.10f);
-        float v_shift = (sp == 3u) ? rng.range(0.68f, 0.88f) : rng.range(0.84f, 1.12f);
-        if (sp == 2u) t.tint_lod = simd::make_float4(v_shift * 0.78f, v_shift * 0.96f, v_shift * 0.84f, 1.0f);
+        float h_shift = rng.range(-0.10f, 0.12f);
+        float v_shift = (sp == 3u) ? rng.range(0.72f, 1.05f) : rng.range(0.80f, 1.14f);
+        // Cool darker blue-green conifer tint vs natural olive-oak variation
+        if (sp == 2u) t.tint_lod = simd::make_float4(v_shift * 0.68f, v_shift * 0.92f, v_shift * 1.08f, 1.0f);
         else          t.tint_lod = simd::make_float4(v_shift * (1.0f + h_shift), v_shift, v_shift * (1.0f - h_shift * 0.7f), 1.0f);
-        float base_h = (sp == 2) ? 16.0f : ((sp == 3) ? 2.4f : 12.6f);
+        float base_h = (sp == 2) ? 16.0f : ((sp == 3) ? 1.5f : 12.6f);
         float base_r = (sp == 2) ? 4.4f  : ((sp == 3) ? 1.6f : 5.8f);
         t.meta = simd::make_float4(base_h * sc, base_r * sc, 0.0f, 0.0f);
         out.push_back(t);
     };
 
-    // Hero foreground composition (framing sunlit mossy glade + closeup subject + closed horizon)
+    // Hero foreground composition (framing sunlit mossy glade + closeup subject + dense closed horizon)
     add_tree(-2.45f, -5.35f, 0u, 1.08f, 0.42f, 0.025f);  // Hero Oak #0 (closeup + interior left)
     add_tree( 3.85f, -8.80f, 1u, 1.08f, 2.15f, -0.02f);  // Hero Oak #1 (interior right)
     add_tree(-5.00f, -13.5f, 2u, 1.06f, 0.85f, 0.01f);   // True Conifer Pine left-mid
     add_tree( 5.20f, -15.4f, 2u, 1.12f, 1.90f, -0.01f);  // True Conifer Pine right-mid
-    add_tree(-6.20f,  1.80f, 0u, 1.12f, 1.20f, 0.02f);   // Overhead canopy shadow caster left (widened for sunlit glade!)
+    add_tree(-6.20f,  1.80f, 0u, 1.12f, 1.20f, 0.02f);   // Overhead canopy shadow caster left
     add_tree( 6.40f,  0.80f, 1u, 1.10f, 3.80f, -0.02f);  // Overhead canopy shadow caster right
-    // Glade-closing deep background trees (eliminates bare horizon gap!)
-    add_tree(-0.85f, -21.5f, 0u, 1.15f, 1.70f, 0.02f);
-    add_tree( 1.95f, -25.0f, 2u, 1.18f, 0.40f, -0.01f);
-    add_tree(-2.80f, -27.5f, 1u, 1.14f, 3.10f, 0.02f);
-    add_tree( 0.40f, -31.0f, 0u, 1.20f, 2.40f, -0.015f);
-    // Framing understory fern/woodland mounds along glade shoulders
-    add_tree(-4.30f, -3.50f, 3u, 0.95f, 0.6f, 0.02f);
-    add_tree( 4.35f, -5.60f, 3u, 0.95f, 2.3f, -0.02f);
-    add_tree(-4.20f, -8.80f, 3u, 1.05f, 4.1f, 0.02f);
-    add_tree( 4.45f, -11.8f, 3u, 1.00f, 1.2f, -0.02f);
-    add_tree(-2.15f, -15.5f, 3u, 0.95f, 3.4f, 0.02f);
-    add_tree( 2.25f, -18.5f, 3u, 1.05f, 1.9f, -0.02f);
+    // Dense multi-layered background forest wall closing the horizon completely (ZERO bare gap!)
+    const float wall[][4] = {
+        {-0.9f,-20.5f,0,1.15f}, { 2.1f,-22.5f,2,1.18f}, {-3.4f,-24.5f,1,1.14f}, { 0.4f,-26.0f,0,1.20f},
+        {-6.8f,-21.5f,2,1.15f}, { 6.5f,-22.0f,0,1.16f}, {-1.8f,-29.5f,2,1.22f}, { 3.2f,-30.5f,1,1.18f},
+        {-5.2f,-32.0f,0,1.20f}, { 0.8f,-34.5f,2,1.24f}, {-8.5f,-28.0f,1,1.18f}, { 8.4f,-27.5f,2,1.20f},
+        {-11.5f,-20.0f,0,1.14f},{ 11.2f,-19.5f,2,1.16f},{-13.0f,-26.5f,2,1.20f},{ 12.8f,-25.5f,0,1.18f}
+    };
+    for (auto& w : wall) add_tree(w[0], w[1], (uint32_t)w[2], w[3], rng.range(0.0f, 6.28f), rng.range(-0.03f, 0.03f));
 
-    // Dense closed-canopy forest patch (~100m x 100m)
+    // Lush fern rosettes organically clustered around hero trunk bases, buttress roots & glade shoulders
+    const float ferns[][3] = {
+        {-3.55f,-4.85f,0.92f}, {-1.65f,-6.25f,0.78f}, {-3.40f,-6.45f,1.05f}, {-4.20f,-3.20f,1.10f},
+        { 2.85f,-7.95f,0.85f}, { 4.65f,-7.60f,1.08f}, { 3.50f,-5.10f,0.95f}, { 4.55f,-4.10f,1.12f},
+        {-2.10f,-10.2f,0.96f}, {-4.15f,-9.40f,1.15f}, { 2.55f,-11.4f,0.90f}, { 4.60f,-12.0f,1.18f},
+        {-1.40f,-14.2f,1.02f}, { 1.80f,-15.5f,1.05f}, {-3.60f,-16.0f,1.15f}, { 3.70f,-16.8f,1.10f},
+        {-0.40f,-18.0f,1.08f}, {-2.60f,-19.2f,1.12f}, { 2.20f,-19.5f,1.15f}, {-5.40f,-11.8f,1.20f},
+        { 5.60f,-9.80f,1.12f}, {-5.60f,-6.80f,1.08f}, { 5.80f,-6.20f,1.05f}, {-1.20f,-3.80f,0.68f}
+    };
+    for (auto& fn : ferns) add_tree(fn[0], fn[1], 3u, fn[2], rng.range(0.0f, 6.28f), rng.range(-0.04f, 0.04f));
+
+    // Dense closed-canopy forest patch (~100m x 100m) + organic understory fern clumps near trunks
     const int gx_n = 16, gz_n = 16;
     const float cell = 6.1f;
-    for (int iz = 0; iz < gz_n && out.size() < 276; ++iz) {
-        for (int ix = 0; ix < gx_n && out.size() < 276; ++ix) {
+    for (int iz = 0; iz < gz_n && out.size() < 340; ++iz) {
+        for (int ix = 0; ix < gx_n && out.size() < 340; ++ix) {
             float x = -48.5f + ((float)ix + rng.range(0.14f, 0.86f)) * cell;
             float z = -58.0f + ((float)iz + rng.range(0.14f, 0.86f)) * cell;
             float glade_x = x - 1.2f * std::sin(z * 0.08f);
-            if (z > -18.5f && z < 6.0f && std::abs(glade_x) < 3.6f) continue;
+            if (z > -18.0f && z < 6.0f && std::abs(glade_x) < 3.5f) continue;
             if (z > -5.5f && z < 5.0f && std::abs(x) < 4.5f) continue;
             bool too_close = false;
-            for (size_t k = 0; k < std::min<size_t>(out.size(), 16); ++k) {
+            for (size_t k = 0; k < std::min<size_t>(out.size(), 22); ++k) {
                 float dx = x - out[k].pos_scale.x, dz = z - out[k].pos_scale.z;
-                if (dx * dx + dz * dz < 9.5f) { too_close = true; break; }
+                if (dx * dx + dz * dz < 8.5f) { too_close = true; break; }
             }
             if (too_close) continue;
             float r = rng.next_f();
-            uint32_t sp = (r < 0.36f) ? 0u : ((r < 0.62f) ? 1u : ((r < 0.84f) ? 2u : 3u));
-            float sc = (sp == 3u) ? rng.range(0.78f, 1.18f) : rng.range(0.84f, 1.24f);
+            uint32_t sp = (r < 0.36f) ? 0u : ((r < 0.62f) ? 1u : ((r < 0.86f) ? 2u : 3u));
+            float sc = (sp == 3u) ? rng.range(0.85f, 1.35f) : rng.range(0.84f, 1.26f);
             add_tree(x, z, sp, sc, rng.range(0.0f, 6.283185f), rng.range(-0.045f, 0.045f));
+            // Scatter a companion woodland fern rosette beside nearby canopy trunks
+            if (sp != 3u && z > -28.0f && z < 4.0f && std::abs(x) < 22.0f && out.size() < 340 && rng.next_f() < 0.55f) {
+                float fa = rng.range(0.0f, 6.283f), fd = rng.range(1.1f, 2.2f);
+                add_tree(x + std::cos(fa) * fd, z + std::sin(fa) * fd, 3u, rng.range(0.80f, 1.28f), rng.range(0.0f, 6.28f), 0.02f);
+            }
         }
     }
     return out;

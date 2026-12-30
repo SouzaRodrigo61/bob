@@ -61,10 +61,10 @@ static float3x3 make_tree_rot(float yaw, float lean) {
     return float3x3(cy * cl, -cy * sl, sy, sl, cl, 0.0f, -sy * cl, sy * sl, cy);
 }
 
-static float sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, float4 lclip, float bias, float2 sv_xy) {
+static float sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, float4 lclip, float bias, float2 sv_xy, float oob_vis) {
     float3 p = lclip.xyz / max(lclip.w, 1e-5f);
     float2 uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);
-    if (uv.x < 0.008f || uv.x > 0.992f || uv.y < 0.008f || uv.y > 0.992f || p.z <= 0.0f || p.z >= 1.0f) return 1.0f;
+    if (uv.x < 0.008f || uv.x > 0.992f || uv.y < 0.008f || uv.y > 0.992f || p.z <= 0.0f || p.z >= 1.0f) return oob_vis;
     static const float2 kDisk[12] = {
         float2(-0.62f, -0.35f), float2( 0.55f, -0.42f), float2(-0.18f,  0.68f), float2( 0.38f,  0.54f),
         float2(-0.88f,  0.22f), float2( 0.86f,  0.14f), float2(-0.42f, -0.82f), float2( 0.15f, -0.88f),
@@ -98,18 +98,18 @@ static float3 agx_tonemap(float3 col, float exposure) {
     return saturate(lerp(float3(lum), x, 1.16f));
 }
 
-// Subtle warm-cool aerial perspective + golden woodland sun-shaft glow
+// Cohesive height-aware exponential woodland mist (cool blue-green forest depth -> warm golden sun glow)
 static float3 apply_forest_atmosphere(float3 col, float3 wp, float3 eye, float3 sun_dir, float fog_d) {
     float3 v = wp - eye;
     float dist = length(v);
     float3 vd = v / max(dist, 1e-4f);
-    float d_eff = max(dist - 4.0f, 0.0f);
-    float height_fade = exp(-max(wp.y - 0.8f, 0.0f) * 0.055f);
-    float fog = 1.0f - exp(-d_eff * fog_d * (0.62f + 0.58f * height_fade));
-    float sun_amt = pow(saturate(dot(vd, sun_dir)), 3.5f);
-    float3 cool_mist = float3(0.070f, 0.115f, 0.145f);
-    float3 warm_glow = float3(0.72f, 0.48f, 0.20f);
-    return lerp(col, lerp(cool_mist, warm_glow, sun_amt * 0.85f), saturate(fog * 0.80f));
+    float d_eff = max(dist - 8.0f, 0.0f);
+    float height_fade = exp(-max(wp.y - 0.5f, 0.0f) * 0.085f);
+    float fog = 1.0f - exp(-d_eff * fog_d * (0.55f + 0.85f * height_fade));
+    float sun_amt = pow(saturate(dot(vd, sun_dir)), 4.0f);
+    float3 cool_mist = float3(0.055f, 0.095f, 0.120f);
+    float3 warm_glow = float3(0.45f, 0.34f, 0.16f);
+    return lerp(col, lerp(cool_mist, warm_glow, sun_amt * 0.72f), saturate(fog * 0.88f));
 }
 
 static float3 eval_ggx_spec(float3 N, float3 V, float3 L, float rough, float3 sun_col) {
@@ -139,9 +139,10 @@ public float4 fs_sky(SkyVSOut i, uniform ForestUniforms u) : SV_Target {
     float3 rd = normalize(u.camera_fwd_time.xyz
                         + u.sky_right_aspect.xyz * (i.ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w)
                         + u.sky_up_tanfov.xyz * (i.ndc.y * u.sky_up_tanfov.w));
-    float3 col = lerp(float3(0.45f, 0.48f, 0.42f), float3(0.10f, 0.24f, 0.48f), pow(saturate(rd.y), 0.55f));
+    // Horizon blends seamlessly into cool-green forest mist (zero flat gray wall!)
+    float3 col = lerp(float3(0.085f, 0.135f, 0.140f), float3(0.12f, 0.26f, 0.46f), pow(saturate(rd.y * 1.4f), 0.55f));
     float sd = saturate(dot(rd, normalize(u.light_dir_sun.xyz)));
-    col += u.light_col_amb.rgb * (pow(sd, 10.0f) * 0.75f + pow(sd, 160.0f) * 4.5f);
+    col += u.light_col_amb.rgb * (pow(sd, 8.0f) * 0.85f + pow(sd, 140.0f) * 4.5f);
     return float4(agx_tonemap(col, u.camera_pos_exp.w), 1.0f);
 }
 
@@ -214,15 +215,18 @@ public float4 fs_ground(
     float2 tn = f1.xy * lerp(1.05f, 0.50f, moss_mask);
     float3 N = normalize(T * tn.x + B * tn.y + i.wn * sqrt(max(1.0f - dot(tn, tn), 0.10f)));
     float3 L = normalize(u.light_dir_sun.xyz), V = normalize(u.camera_pos_exp.xyz - i.wp);
-    float shd = sample_shadow_pcf(shdTex, shdSamp, i.lclip, 0.0012f, i.pos.xy);
+    // Out-of-shadow-frustum & deep background floor stays under closed-canopy shade (ZERO bright tan horizon!)
+    float cam_dist = length(i.wp - u.camera_pos_exp.xyz);
+    float far_canopy_occ = lerp(1.0f, 0.16f, smoothstep(18.0f, 34.0f, cam_dist));
+    float shd = sample_shadow_pcf(shdTex, shdSamp, i.lclip, 0.0012f, i.pos.xy, 0.14f) * far_canopy_occ;
     float NoL = saturate(dot(N, L));
 
     float3 sun_col = u.light_col_amb.rgb * u.light_dir_sun.w;
-    // Rich woodland indirect canopy bounce + cool sky fill (keeps shadowed leaf-litter legible & textured)
-    float3 sky_amb = lerp(float3(0.085f, 0.105f, 0.062f), float3(0.185f, 0.245f, 0.255f), N.y * 0.5f + 0.5f) * u.light_col_amb.w;
-    float shd_eff = lerp(0.10f, 1.0f, shd);
+    // Crisp dappled sunlight contrast: cool blue-tinted woodland shadow fill vs warm golden sun pools
+    float3 sky_amb = lerp(float3(0.055f, 0.075f, 0.068f), float3(0.135f, 0.195f, 0.270f), N.y * 0.5f + 0.5f) * u.light_col_amb.w;
+    float shd_eff = lerp(0.05f, 1.0f, shd);
     float3 diff = alb * (sun_col * NoL * shd_eff * (1.0f / 3.14159f) + sky_amb * cav_ao * root_ao);
-    float3 spec = eval_ggx_spec(N, V, L, rough, sun_col) * shd * 0.45f;
+    float3 spec = eval_ggx_spec(N, V, L, rough, sun_col) * shd * 0.48f;
     return float4(agx_tonemap(apply_forest_atmosphere(diff + spec, i.wp, u.camera_pos_exp.xyz, L, u.wind_fog_cfg.w), u.camera_pos_exp.w), 1.0f);
 }
 
@@ -308,21 +312,22 @@ public float4 fs_trunk(
     float3 alb = b0.rgb * lerp(0.84f, 1.20f, macro_b) * ((i.extra.y > 1.5f && i.extra.y < 2.5f) ? float3(1.14f, 0.90f, 0.72f) : lerp(float3(0.90f), float3(1.15f), i.extra.w));
     float rough = clamp(b0.a, 0.80f, 0.96f), fiss_ao = 1.0f - b1.w * 0.48f;
 
-    float root_h = smoothstep(1.25f, -0.05f, i.uv_ao_ly.w);
-    float moss_m = root_h * smoothstep(0.38f, 0.74f, fr_vnoise(i.wp.xz * 2.8f + float2(i.wp.y * 1.9f, 0.0f)) + max(i.wn.y, 0.0f) * 0.40f) * 0.68f;
-    alb = lerp(alb, float3(0.035f, 0.088f, 0.018f), moss_m);
+    // Damp velvety moss creeping 0.35-0.85m up the root crevices & upward-facing buttress shelves
+    float root_h = smoothstep(0.92f, -0.05f, i.uv_ao_ly.w);
+    float moss_m = root_h * smoothstep(0.34f, 0.72f, fr_vnoise(i.wp.xz * 3.1f + float2(i.wp.y * 2.1f, 0.0f)) + max(i.wn.y, 0.0f) * 0.45f + (1.0f - i.uv_ao_ly.z) * 0.35f) * 0.72f;
+    alb = lerp(alb, float3(0.024f, 0.064f, 0.014f), moss_m);
 
     float3 N0 = normalize(i.wn), T = normalize(i.wt - N0 * dot(i.wt, N0)), B = cross(N0, T);
-    float2 tn = b1.xy * 1.40f;
+    float2 tn = b1.xy * 1.45f;
     float3 N = normalize(T * tn.x + B * tn.y + N0 * sqrt(max(1.0f - dot(tn, tn), 0.10f)));
     float3 L = normalize(u.light_dir_sun.xyz), V = normalize(u.camera_pos_exp.xyz - i.wp);
-    float shd = sample_shadow_pcf(shdTex, shdSamp, i.lclip, 0.0016f, i.pos.xy);
+    float shd = sample_shadow_pcf(shdTex, shdSamp, i.lclip, 0.0016f, i.pos.xy, 0.22f);
     float NoL = saturate(dot(N, L));
-    float ao = saturate(i.uv_ao_ly.z * lerp(0.48f, 1.0f, smoothstep(-0.10f, 0.75f, i.uv_ao_ly.w)) * fiss_ao);
+    // Single-pass Contact AO (0.25..1.0 baked into i.uv_ao_ly.z + buttress crevice AO) — no double darkening!
+    float ao = saturate(i.uv_ao_ly.z * fiss_ao);
 
     float3 sun_col = u.light_col_amb.rgb * u.light_dir_sun.w;
-    // Warm sunlit ground bounce + cool woodland sky hemisphere so shadowed bark fissures stay crisp & photographic
-    float3 sky_amb = lerp(float3(0.115f, 0.122f, 0.088f), float3(0.210f, 0.265f, 0.295f), N.y * 0.5f + 0.5f) * u.light_col_amb.w;
+    float3 sky_amb = lerp(float3(0.095f, 0.110f, 0.088f), float3(0.185f, 0.245f, 0.305f), N.y * 0.5f + 0.5f) * u.light_col_amb.w;
     float shd_eff = lerp(0.14f, 1.0f, shd);
     float3 col = alb * (sun_col * NoL * shd_eff * (1.0f / 3.14159f) + sky_amb * ao) + eval_ggx_spec(N, V, L, rough, sun_col) * shd * 0.22f;
     return float4(agx_tonemap(apply_forest_atmosphere(col, i.wp, u.camera_pos_exp.xyz, L, u.wind_fog_cfg.w), u.camera_pos_exp.w), 1.0f);
@@ -348,20 +353,22 @@ public float4 fs_canopy(
     float2 tn = l1.xy * 0.95f;
     float3 N = normalize(T * tn.x + B * tn.y + N0 * sqrt(max(1.0f - dot(tn, tn), 0.12f)));
 
+    // Deep Inner Canopy AO (0.18..1.0) + natural per-cluster hue/value shift (dark olive interior -> warm tips)
     float ao = saturate(i.uv_ao_ly.z), cid = i.extra.x;
-    float3 alb = l0.rgb * i.tint_lod.rgb * lerp(float3(0.62f, 0.80f, 0.72f), float3(1.38f, 1.24f, 0.65f), saturate(cid * 0.55f + ao * 0.45f));
+    float3 alb = l0.rgb * i.tint_lod.rgb * lerp(float3(0.60f, 0.72f, 0.66f), float3(1.28f, 1.18f, 0.76f), saturate(cid * 0.50f + ao * 0.50f));
     float3 L = normalize(u.light_dir_sun.xyz), V = normalize(u.camera_pos_exp.xyz - i.wp);
-    float shd = sample_shadow_pcf(shdTex, shdSamp, i.lclip, 0.0022f, i.pos.xy);
+    float shd = sample_shadow_pcf(shdTex, shdSamp, i.lclip, 0.0022f, i.pos.xy, 0.75f);
 
-    float NoL = saturate((dot(N, L) + 0.25f) / 1.25f);
-    float back_dot = pow(saturate(dot(V, -L + N * 0.30f)), 3.2f);
-    float sss_mask = l1.w * (0.40f + 0.60f * ao);
-    float3 sss_col = float3(0.45f, 0.58f, 0.08f) * alb * 4.2f;
+    float NoL = saturate((dot(N, L) + 0.24f) / 1.24f);
+    // Warm backlit SSS strictly when looking toward the sun (dot(V, -L))
+    float back_dot = pow(saturate(dot(V, -L)), 3.8f);
+    float sss_mask = l1.w * (0.28f + 0.72f * ao);
+    float3 sss_col = float3(0.50f, 0.55f, 0.09f) * alb * 5.0f;
 
     float3 sun_col = u.light_col_amb.rgb * u.light_dir_sun.w;
-    float3 sky_amb = lerp(float3(0.024f, 0.048f, 0.018f), float3(0.095f, 0.150f, 0.135f), N.y * 0.5f + 0.5f) * u.light_col_amb.w;
-    float3 diff = alb * (sun_col * NoL * shd * (1.0f / 3.14159f) + sky_amb * (0.22f + 0.78f * ao));
-    float3 sss  = sss_col * sun_col * (back_dot * 0.78f + 0.15f * saturate(dot(-N, L))) * sss_mask * (0.22f + 0.78f * shd);
-    float3 spec = eval_ggx_spec(N, V, L, clamp(l1.z, 0.28f, 0.62f), sun_col) * shd * 0.42f;
+    float3 sky_amb = lerp(float3(0.028f, 0.052f, 0.036f), float3(0.115f, 0.185f, 0.235f), N.y * 0.5f + 0.5f) * u.light_col_amb.w;
+    float3 diff = alb * (sun_col * NoL * shd * (0.22f + 0.78f * ao) * (1.0f / 3.14159f) + sky_amb * (0.18f + 0.82f * ao));
+    float3 sss  = sss_col * sun_col * back_dot * sss_mask * (0.18f + 0.82f * shd);
+    float3 spec = eval_ggx_spec(N, V, L, clamp(l1.z, 0.38f, 0.55f), sun_col) * shd * ao * 0.42f;
     return float4(agx_tonemap(apply_forest_atmosphere(diff + sss + spec, i.wp, u.camera_pos_exp.xyz, L, u.wind_fog_cfg.w), u.camera_pos_exp.w), 1.0f);
 }

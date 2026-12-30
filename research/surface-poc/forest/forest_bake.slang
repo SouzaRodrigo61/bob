@@ -169,24 +169,27 @@ static void eval_lobed_oak_leaf(
     float vein_rib = pow(saturate(1.0f - abs(sin(vein_coord))), 6.0f) * smoothstep(0.06f, 0.24f, t) * (1.0f - smoothstep(0.88f, 1.0f, t));
     float micro = fb_fbm(p * 64.0f + float2(tone * 11.0f, 3.0f), seed);
 
-    // Rich botanical oak green palette with strong internal leaf depth & warm sunlit highlights
-    float3 c_deep  = float3(0.018f, 0.058f, 0.012f);
-    float3 c_mid   = float3(0.052f, 0.118f, 0.020f);
-    float3 c_olive = float3(0.118f, 0.162f, 0.026f);
+    // Photographic natural oak foliage palette (linear sRGB: deep forest/olive green, ZERO lime neon!)
+    // ~10% subtle warm ochre/dried leaves mixed naturally into clusters
+    float3 c_deep  = float3(0.012f, 0.036f, 0.009f);
+    float3 c_mid   = float3(0.028f, 0.062f, 0.014f);
+    float3 c_olive = float3(0.054f, 0.074f, 0.016f);
+    float3 c_dry   = float3(0.115f, 0.078f, 0.020f);
     float3 col = lerp(c_deep, c_mid, saturate(tone * 0.85f + 0.15f * t));
     col = lerp(col, c_olive, smoothstep(0.55f, 1.0f, tone) * (0.35f + 0.50f * t));
-    // Crisp dark edge AO + luminous midrib/vein highlight
+    float dry_mix = smoothstep(0.88f, 0.96f, frac(tone * 3.71f + float(seed & 15u) * 0.0625f));
+    col = lerp(col, c_dry, dry_mix * 0.85f);
+    // Crisp dark edge AO + natural midrib/vein highlight
     float edge_ao = smoothstep(0.0f, 0.018f, edge_d);
-    col *= (0.72f + 0.28f * edge_ao);
-    col = lerp(col, col * 1.55f + float3(0.028f, 0.036f, 0.006f), saturate(midrib * 0.78f + vein_rib * 0.38f));
-    col *= (0.80f + 0.38f * micro);
-    // Subtle organic depth darkening for deeper layers in the sprig
-    col *= lerp(0.58f, 1.12f, saturate(z_layer));
+    col *= (0.68f + 0.32f * edge_ao);
+    col = lerp(col, col * 1.42f + float3(0.014f, 0.018f, 0.004f), saturate(midrib * 0.72f + vein_rib * 0.34f));
+    col *= (0.80f + 0.36f * micro);
+    col *= lerp(0.52f, 1.08f, saturate(z_layer));
 
-    float nx = sign(p.x) * (0.32f * (ax / max(half_w, 0.008f)) - 0.38f * midrib * sign(p.x) + 0.22f * cos(vein_coord));
+    float nx = sign(p.x) * (0.34f * (ax / max(half_w, 0.008f)) - 0.38f * midrib * sign(p.x) + 0.22f * cos(vein_coord));
     float ny = -0.22f * (t - 0.45f) + 0.16f * cos(vein_coord);
-    float sss = saturate(0.82f - 0.40f * midrib - 0.18f * vein_rib + 0.14f * t);
-    float rough = clamp(0.32f + 0.22f * micro + 0.15f * midrib, 0.26f, 0.62f);
+    float sss = saturate(0.76f - 0.42f * midrib - 0.18f * vein_rib + 0.14f * t);
+    float rough = clamp(0.38f + 0.16f * micro + 0.12f * midrib, 0.36f, 0.58f);
 
     best_z = z_layer;
     best.alpha = max(best.alpha, mask);
@@ -257,8 +260,8 @@ public void cs_bake_leaf_atlas(
             eval_lobed_oak_leaf(fb_rot2(luv - orig, ang), llen, lwid, frac(h0 * 0.6f + t * 0.4f), bp.seed + uint(i) * 17u, ev, best_z, 0.18f + fi * 0.028f);
         }
     } else if (quad == 2) {
-        // Dense Evergreen Pine Bough (110 lush radiating conifer needles forming full bough)
-        ev.albedo = float3(0.018f, 0.056f, 0.018f);
+        // Dense Evergreen Pine Bough (cool dark blue-green conifer, clearly distinct from olive oaks!)
+        ev.albedo = float3(0.008f, 0.028f, 0.018f);
         for (int s = 0; s < 5; ++s) {
             float fs = float(s);
             float2 b_orig = (s == 0) ? float2(0.50f, 0.08f) :
@@ -282,27 +285,29 @@ public void cs_bake_leaf_atlas(
                     if (m > 0.15f && zl >= best_z) {
                         best_z = zl;
                         float nt = frac(float(i * 11 + s * 5) * 0.23f);
-                        float3 pcol = lerp(float3(0.015f, 0.048f, 0.016f), float3(0.045f, 0.098f, 0.025f), nt);
-                        pcol *= (0.76f + 0.46f * saturate(lp.y / nlen));
+                        float3 pcol = lerp(float3(0.007f, 0.024f, 0.017f), float3(0.020f, 0.048f, 0.028f), nt);
+                        pcol *= (0.72f + 0.44f * saturate(lp.y / nlen));
                         ev.alpha = max(ev.alpha, m);
                         ev.albedo = lerp(ev.albedo, pcol, m);
                         ev.normal_xy = float2(lp.x / max(nwid, 0.002f) * 0.6f, -0.15f);
-                        ev.roughness = 0.38f;
-                        ev.sss_thick = 0.48f;
+                        ev.roughness = 0.44f;
+                        ev.sss_thick = 0.35f;
                     }
                 }
             }
         }
     } else {
-        // Understory Woodland Fern / Sapling Sprig (36 delicate fine serrated leaflets)
-        for (int i = 0; i < 36; ++i) {
+        // Understory Woodland Fern Frond (44 delicate dark moss-green pinnae along slender rachis)
+        ev.albedo = float3(0.014f, 0.036f, 0.010f);
+        for (int i = 0; i < 44; ++i) {
             float fi = float(i);
-            float t = fi / 35.0f;
+            float t = fi / 43.0f;
             float side = (i % 2 == 0) ? -1.0f : 1.0f;
-            float2 orig = float2(0.50f + side * 0.018f, 0.07f + t * 0.82f);
-            float ang = side * lerp(1.18f, 0.38f, t);
-            float llen = lerp(0.09f, 0.24f, sin(pow(t, 0.85f) * 3.14159f));
-            eval_lobed_oak_leaf(fb_rot2(luv - orig, ang), llen, llen * 0.34f, 0.18f + 0.52f * t, bp.seed + 500u + uint(i) * 19u, ev, best_z, 0.18f + fi * 0.022f);
+            float2 orig = float2(0.50f + side * 0.010f, 0.05f + t * 0.88f);
+            float ang = side * lerp(1.24f, 0.42f, t);
+            float env = sin(pow(t, 0.72f) * 3.14159f);
+            float llen = lerp(0.05f, 0.26f, env);
+            eval_lobed_oak_leaf(fb_rot2(luv - orig, ang), llen, llen * 0.26f, 0.08f + 0.32f * t, bp.seed + 500u + uint(i) * 19u, ev, best_z, 0.18f + fi * 0.018f);
         }
     }
 

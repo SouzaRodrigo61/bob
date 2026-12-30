@@ -161,7 +161,7 @@ int main(int argc, const char** argv) {
             float bound_r = std::max(h * 0.58f, cr * 1.15f);
             if (!for_shadow && !sphere_in_frustum(fr, ctr, bound_r)) continue;
             float dist = simd::length(p - eye);
-            if (for_shadow && dist > 46.0f) continue;
+            if (for_shadow && dist > 58.0f) continue;
 
             uint32_t sp = (uint32_t)(src.yaw_lean_seed_sp.w + 0.5f);
             // Smooth dithered LOD bands pushed past hero midground: LOD0 [0..38m], LOD1 [35..68m], LOD2 [64m+]
@@ -223,10 +223,10 @@ int main(int argc, const char** argv) {
         ForestUniforms fu = {};
         fu.view_proj        = VP;
         fu.light_view_proj  = simd_mul(LP, LV);
-        fu.camera_pos_exp   = simd::make_float4(eye.x, eye.y, eye.z, 1.92f);
+        fu.camera_pos_exp   = simd::make_float4(eye.x, eye.y, eye.z, 2.22f);
         fu.camera_fwd_time  = simd::make_float4(f.x, f.y, f.z, wind_t);
-        fu.light_dir_sun    = simd::make_float4(sun_d.x, sun_d.y, sun_d.z, 14.2f);
-        fu.light_col_amb    = simd::make_float4(1.00f, 0.79f, 0.48f, 0.66f);
+        fu.light_dir_sun    = simd::make_float4(sun_d.x, sun_d.y, sun_d.z, 19.5f);
+        fu.light_col_amb    = simd::make_float4(1.00f, 0.78f, 0.44f, 0.76f);
         fu.sky_right_aspect = simd::make_float4(r.x, r.y, r.z, aspect);
         fu.sky_up_tanfov    = simd::make_float4(u.x, u.y, u.z, std::tan(fov * 0.5f * 3.14159265f / 180.0f));
         fu.wind_fog_cfg     = simd::make_float4(0.85f, 0.52f, 1.0f, fog_d);
@@ -349,9 +349,9 @@ int main(int argc, const char** argv) {
 
     // Shot 1: Forest Interior (eye-level inside closed forest looking down sunlit mossy glade)
     float y_int = forest_terrain_y(0.35f, 2.2f);
-    ForestUniforms u_int = make_uniforms(simd::make_float3(0.35f, y_int + 1.68f, 2.20f),
-                                         simd::make_float3(-0.20f, y_int + 2.35f, -18.0f), 44.0f, 0.0f, 0.0078f, 24.0f,
-                                         simd::make_float3(0.54f, 0.44f, -0.72f));
+    ForestUniforms u_int = make_uniforms(simd::make_float3(0.35f, y_int + 1.65f, 2.20f),
+                                         simd::make_float3(-0.20f, y_int + 2.25f, -18.0f), 44.0f, 0.0f, 0.0085f, 26.0f,
+                                         simd::make_float3(0.32f, 0.70f, -0.64f));
     cull_and_bucket(simd::make_float3(0.35f, y_int + 1.68f, 2.20f), u_int.view_proj, false, instBuf, visSpans);
     cull_and_bucket(simd::make_float3(0.35f, y_int + 1.68f, 2.20f), u_int.view_proj, true,  shdInstBuf, shdSpans);
     run_shadow(u_int); run_ground_sky(u_int); run_trunks(u_int); run_canopy(u_int);
@@ -402,13 +402,12 @@ int main(int argc, const char** argv) {
         fm.total_ms.push_back(ms_s + ms_g + ms_t + ms_c);
     }
 
-    // Shot 2: Tight Closeup of Hero Oak #0 bark (F_v2 2048px) + buttress roots in leaf litter + backlit leaf clusters
-    // Golden afternoon sun rakes across the trunk & buttress roots from front-right (0.78, 0.36, 0.50)!
+    // Shot 2: Tight Closeup of Hero Oak #0 bark (F_v2 2048px) + fused buttress roots in leaf litter + ferns
     float y_hero = all_trees[0].pos_scale.y;
-    simd::float3 cu_eye = simd::make_float3(0.15f, y_hero + 1.15f, -2.10f);
-    simd::float3 cu_tgt = simd::make_float3(-2.35f, y_hero + 1.15f, -5.35f);
-    ForestUniforms u_cu = make_uniforms(cu_eye, cu_tgt, 40.0f, 0.45f, 0.0040f, 16.0f, simd::make_float3(0.82f, 0.32f, 0.48f));
-    u_cu.camera_pos_exp.w = 2.15f;
+    simd::float3 cu_eye = simd::make_float3(0.15f, y_hero + 1.18f, -2.00f);
+    simd::float3 cu_tgt = simd::make_float3(-2.38f, y_hero + 1.02f, -5.35f);
+    ForestUniforms u_cu = make_uniforms(cu_eye, cu_tgt, 40.0f, 0.45f, 0.0075f, 18.0f, simd::make_float3(0.38f, 0.62f, 0.68f));
+    u_cu.camera_pos_exp.w = 2.35f;
     cull_and_bucket(cu_eye, u_cu.view_proj, false, instBuf, visSpans);
     cull_and_bucket(cu_eye, u_cu.view_proj, true,  shdInstBuf, shdSpans);
     run_shadow(u_cu); run_ground_sky(u_cu); run_trunks(u_cu); run_canopy(u_cu);
