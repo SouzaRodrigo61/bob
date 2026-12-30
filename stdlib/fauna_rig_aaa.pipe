@@ -81,12 +81,12 @@ def pose_wings_open(rig, move=(0.0, 0.0, 0.0), yaw=0.0) = pose(
   tail_1=(18.0, 0.0, 0.0),
   tail_2=(14.0, 0.0, 0.0),
   # Wings spread 100% wide & banked horizontally in full aerodynamic flap
-  wing_shoulder_l=(20.0, -66.0, -82.0),
-  wing_elbow_l=(6.0, -10.0, -14.0),
-  wing_wrist_l=(4.0, -8.0, -18.0),
-  wing_shoulder_r=(20.0, 66.0, 82.0),
-  wing_elbow_r=(6.0, 10.0, 14.0),
-  wing_wrist_r=(4.0, 8.0, 18.0),
+  wing_shoulder_l=(16.0, -64.0, -88.0),
+  wing_elbow_l=(4.0, -8.0, -18.0),
+  wing_wrist_l=(2.0, -6.0, -22.0),
+  wing_shoulder_r=(16.0, 64.0, 88.0),
+  wing_elbow_r=(4.0, 8.0, 18.0),
+  wing_wrist_r=(2.0, 6.0, 22.0),
   # Legs tucked under jump
   thigh_l=(-22.0, 0.0, 6.0),
   drumstick_l=(36.0, 0.0, 0.0),

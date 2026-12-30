@@ -75,7 +75,7 @@ def split_body_prims(doc: dict[str, Any], blob: bytearray, prim: dict[str, Any],
         i0, i1, i2 = idxs[i], idxs[i + 1], idxs[i + 2]
         yn = ((pos[i0][1] + pos[i1][1] + pos[i2][1]) / 3.0 - y0) / dy  # 0=bottom thighs, 1=crown (glTF +Y up)
         zn = ((pos[i0][2] + pos[i1][2] + pos[i2][2]) / 3.0 - z0) / dz  # 0=rear tail, 1=front beak (glTF +Z front)
-        if yn > 0.78 and zn > 0.76:
+        if yn > 0.80 and yn < 0.94 and zn > 0.86:
             k = f"{p}crista_barbela"
         elif (yn > 0.54 and zn > 0.44) or (yn > 0.44 and zn < 0.34):
             k = f"{p}pescoco_hackles"

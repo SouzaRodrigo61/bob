@@ -338,18 +338,17 @@ def _wg_core(a, side, r=0.0) = loft(
   closed=false
 )
 
-# Double-curved conformal spoon/shell wing core aligned high on upper-mid flank (+12..16mm outside torso, 0 poke-through).
+# Plump 3D muscular conformal wing cushion (2.5-3.6cm shoulder -> 1.0cm rear tip, 100% outside torso, 0 flat paper shell).
 def _wg_core_slim(a, side, r=0.0) = loft(
   [[
     (
-      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 12.0), r) + (0.012 + 0.004 * (1.0 - k / 12.0)) * (0.5 + 0.5 * a)
-              + _wg_thick(a, k / 12.0, r) * (0.35 + 0.35 * max(0.0, cos(radians(360.0 * j / 16)))) * (1.0 - 0.25 * (k / 12.0)))
-        * cos(radians(14.0 + 30.0 * sin(radians(360.0 * j / 16)))),
+      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 12.0), r) + (0.008 + 0.024 * sin(pi * clamp(0.12 + 0.84 * (k / 12.0), 0.02, 0.98)) * (1.0 - 0.35 * (k / 12.0))) * (0.5 + 0.5 * a) * (0.45 + 0.55 * max(0.0, cos(radians(360.0 * j / 16)))))
+        * cos(radians(14.0 + 34.0 * sin(radians(360.0 * j / 16)))),
       _bd_y(a, _wg_u(a, 16.0 * k / 12.0), r),
       _bd_z(a, _wg_u(a, 16.0 * k / 12.0), r)
-        + ((_bd_rz_top(a, _wg_u(a, 16.0 * k / 12.0), r) if sin(radians(14.0 + 30.0 * sin(radians(360.0 * j / 16)))) >= 0.0
+        + ((_bd_rz_top(a, _wg_u(a, 16.0 * k / 12.0), r) if sin(radians(14.0 + 34.0 * sin(radians(360.0 * j / 16)))) >= 0.0
             else _bd_rz_bot(a, _wg_u(a, 16.0 * k / 12.0), r))
-           + (0.012 + 0.004 * (1.0 - k / 12.0)) * (0.5 + 0.5 * a)) * sin(radians(14.0 + 30.0 * sin(radians(360.0 * j / 16))))
+           + (0.008 + 0.020 * sin(pi * clamp(0.12 + 0.84 * (k / 12.0), 0.02, 0.98))) * (0.5 + 0.5 * a)) * sin(radians(14.0 + 34.0 * sin(radians(360.0 * j / 16))))
     ) for j in range(16)
   ] for k in range(13)],
   closed=false
@@ -376,14 +375,14 @@ def _tl_chick_stub(a, z0=_av_hock_z(a, 0.0)) = loft(
   closed=false
 )
 
-# Full conical uropygium / tail-base core filling the center of the tail cleanly (0 empty rear corridor!).
+# Full plump conical uropygium / rump cushion supporting natural 3D inverted-V tail fan (0 empty corridor!).
 def _tl_pygostyle(a, r=0.0, z0=_av_hock_z(a, r)) = loft(
   [[
     (
-      ((0.018 + 0.020 * a) * (1.0 + 0.14 * r) * (sin(pi * clamp(0.08 + 0.88 * (k / 12.0), 0.02, 0.98)) ** 0.52) * (1.0 - 0.62 * (k / 12.0)) + 0.0020) * cos(radians(360.0 * j / 20)),
-      (0.018 + 0.056 * a) * (1.0 + 0.10 * r) + (0.028 + 0.044 * a) * (1.0 + 0.14 * r) * (k / 12.0),
-      z0 + 0.024 + 0.082 * a + 0.010 * r + (0.014 + 0.036 * a) * (1.0 + 0.20 * r) * (k / 12.0)
-        + ((0.016 + 0.018 * a) * (1.0 + 0.14 * r) * (sin(pi * clamp(0.08 + 0.88 * (k / 12.0), 0.02, 0.98)) ** 0.52) * (1.0 - 0.58 * (k / 12.0)) + 0.0020) * sin(radians(360.0 * j / 20))
+      ((0.025 + 0.024 * a) * (1.0 + 0.16 * r) * (sin(pi * clamp(0.10 + 0.86 * (k / 12.0), 0.02, 0.98)) ** 0.48) * (1.0 - 0.58 * (k / 12.0)) + 0.0024) * cos(radians(360.0 * j / 20)),
+      (0.014 + 0.052 * a) * (1.0 + 0.10 * r) + (0.032 + 0.050 * a) * (1.0 + 0.16 * r) * (k / 12.0),
+      z0 + 0.024 + 0.082 * a + 0.010 * r + (0.016 + 0.040 * a) * (1.0 + 0.22 * r) * (k / 12.0)
+        + ((0.022 + 0.022 * a) * (1.0 + 0.16 * r) * (sin(pi * clamp(0.10 + 0.86 * (k / 12.0), 0.02, 0.98)) ** 0.48) * (1.0 - 0.54 * (k / 12.0)) + 0.0024) * sin(radians(360.0 * j / 20))
     ) for j in range(20)
   ] for k in range(13)],
   closed=false
