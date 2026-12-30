@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse, json, math, re, subprocess, sys, time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -11,22 +11,61 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SURFACE_POC_DIR = SCRIPT_DIR.parent
 MAT_BENCH_PY = SURFACE_POC_DIR / "mat_bench.py"
 
-ARCHETYPES: dict[str, dict[str, Any]] = {
-    "alpine_snow": {"kind": "kit", "fn": "evalAlpineSnow", "h_min": -14.0, "h_max": 12.0},
-    "dry_sand_dune": {"kind": "kit", "fn": "evalDrySandDune", "h_min": -14.0, "h_max": 10.0},
-    "fabric_weave": {"kind": "kit", "fn": "evalFabricWeave", "h_min": -4.0, "h_max": 4.0},
-    "leather_grain": {"kind": "kit", "fn": "evalLeatherGrain", "h_min": -3.0, "h_max": 3.0},
-    "moss_groundcover": {"kind": "kit", "fn": "evalMoss", "h_min": -10.0, "h_max": 12.0},
-    "tile_ceramic": {"kind": "kit", "fn": "evalTileCeramic", "h_min": -4.0, "h_max": 2.0},
-    "brick": {"kind": "mod", "fn": "evalBrick", "def": "defaultBrickParams", "sample": "BrickSample", "params": "BrickParams", "h_min": -12.0, "h_max": 8.0},
-    "cobblestone_flagstone": {"kind": "mod", "fn": "evalCobblestone", "def": "defaultCobblestoneParams", "sample": "CobblestoneSample", "params": "CobblestoneParams", "h_min": -16.0, "h_max": 10.0},
-    "dirt_gravel": {"kind": "mod", "fn": "evalDirtGravel", "def": "defaultDirtGravelParams", "sample": "DirtGravelSample", "params": "DirtGravelParams", "h_min": -14.0, "h_max": 10.0},
-    "forest_floor_leaf_litter": {"kind": "ff_bridge", "h_min": -12.0, "h_max": 10.0},
-    "granite": {"kind": "mod", "fn": "evalGranite", "def": "defaultGraniteParams", "sample": "GraniteSample", "params": "GraniteParams", "h_min": -12.0, "h_max": 10.0},
-    "tree_bark": {"kind": "mod", "fn": "evalTreeBark", "def": "defaultTreeBarkParams", "sample": "TreeBarkSample", "params": "TreeBarkParams", "h_min": -14.0, "h_max": 12.0},
-    "weathered_plaster": {"kind": "mod", "fn": "evalWeatheredPlaster", "def": "defaultWeatheredPlasterParams", "sample": "WeatheredPlasterSample", "params": "WeatheredPlasterParams", "h_min": -10.0, "h_max": 6.0},
-    "wood": {"kind": "mod", "fn": "evalWood", "def": "defaultWoodParams", "sample": "WoodSample", "params": "WoodParams", "h_min": -6.0, "h_max": 4.0},
+
+@dataclass
+class MaterialPhysicalProfile:
+    friction: float; density_kg_m3: float; elasticity: float; flammability: float; acoustic: str
+    bend_stiffness: float = 0.0; stretch_resistance: float = 0.0
+    def to_dict(self) -> dict[str, Any]: return asdict(self)
+
+def _kit(fn: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]:
+    return {"kind": "kit", "fn": fn, "slang": slang, "h_min": h_min, "h_max": h_max}
+
+def _mod(name: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]:
+    return {"kind": "mod", "fn": f"eval{name}", "def": f"default{name}Params", "sample": f"{name}Sample", "params": f"{name}Params", "slang": slang, "h_min": h_min, "h_max": h_max}
+
+
+# (archetype_meta, physical_defaults_tuple) — single source of truth for all 31 archetypes
+_ARCH_SPECS: dict[str, tuple[dict[str, Any], tuple[Any, ...]]] = {
+    "alpine_snow": (_kit("evalAlpineSnow", "materials/alpine_snow.slang", -14.0, 12.0), (0.22, 320.0, 0.08, 0.0, "snow")),
+    "dry_sand_dune": (_kit("evalDrySandDune", "materials/dry_sand_dune.slang", -14.0, 10.0), (0.58, 1600.0, 0.05, 0.0, "sand")),
+    "fabric_weave": (_kit("evalFabricWeave", "materials/fabric_weave.slang", -4.0, 4.0), (0.62, 320.0, 0.25, 0.72, "fabric", 0.30, 0.55)),
+    "leather_grain": (_kit("evalLeatherGrain", "materials/leather_grain.slang", -3.0, 3.0), (0.74, 860.0, 0.32, 0.28, "leather", 0.72, 0.84)),
+    "metal_weathered": (_kit("evalMetalWeathered", "materials/metal_weathered.slang", -3.0, 3.0), (0.48, 7850.0, 0.42, 0.0, "metal")),
+    "moss_groundcover": (_kit("evalMoss", "materials/moss_groundcover.slang", -10.0, 12.0), (0.68, 280.0, 0.45, 0.18, "forest")),
+    "tile_ceramic": (_kit("evalTileCeramic", "materials/tile_ceramic.slang", -4.0, 2.0), (0.42, 2300.0, 0.18, 0.0, "ceramic")),
+    "brick": (_mod("Brick", "materials/brick.slang", -12.0, 8.0), (0.76, 1920.0, 0.12, 0.0, "brick")),
+    "cobblestone_flagstone": (_mod("Cobblestone", "materials/cobblestone_flagstone.slang", -16.0, 10.0), (0.72, 2550.0, 0.14, 0.0, "stone")),
+    "dirt_gravel": (_mod("DirtGravel", "materials/dirt_gravel.slang", -14.0, 10.0), (0.66, 1750.0, 0.06, 0.0, "gravel")),
+    "forest_floor_leaf_litter": ({"kind": "ff_bridge", "slang": "materials/forest_floor_leaf_litter.slang", "h_min": -12.0, "h_max": 10.0}, (0.64, 480.0, 0.22, 0.42, "forest")),
+    "granite": (_mod("Granite", "materials/granite.slang", -12.0, 10.0), (0.70, 2700.0, 0.16, 0.0, "stone")),
+    "tree_bark": (_mod("TreeBark", "materials/tree_bark.slang", -14.0, 12.0), (0.82, 580.0, 0.24, 0.52, "bark")),
+    "weathered_plaster": (_mod("WeatheredPlaster", "materials/weathered_plaster.slang", -10.0, 6.0), (0.68, 1450.0, 0.10, 0.0, "plaster")),
+    "wood": (_mod("Wood", "materials/wood.slang", -6.0, 4.0), (0.54, 680.0, 0.30, 0.62, "wood")),
+    "feather_layered": (_kit("evalFeatherLayered", "materials/feather_layered.slang", -9.0, 7.0), (0.34, 65.0, 0.58, 0.48, "feather", 0.22, 0.68)),
+    "down_plumage": (_kit("evalDownPlumage", "materials/down_plumage.slang", -10.0, 10.0), (0.42, 28.0, 0.72, 0.64, "feather", 0.06, 0.35)),
+    "down_plumage_variants": (_kit("evalDownPlumageVariants", "materials/down_plumage_variants.slang", -8.0, 8.0), (0.40, 32.0, 0.68, 0.60, "feather", 0.08, 0.38)),
+    "scales_imbricated": (_kit("evalScalesImbricated", "materials/scales_imbricated.slang", -6.0, 6.0), (0.46, 1180.0, 0.28, 0.08, "scale", 0.64, 0.86)),
+    "avian_podotheca": (_kit("evalAvianPodotheca", "materials/avian_podotheca.slang", -6.0, 6.0), (0.68, 1240.0, 0.26, 0.08, "scale", 0.70, 0.88)),
+    "organic_skin_pores": (_kit("evalOrganicSkinPores", "materials/organic_skin_pores.slang", -4.0, 4.0), (0.62, 1060.0, 0.52, 0.05, "skin", 0.28, 0.58)),
+    "fur_layered": (_kit("evalFurLayered", "materials/fur_layered.slang", -10.0, 10.0), (0.52, 140.0, 0.60, 0.54, "fur", 0.18, 0.48)),
+    "fur_short_velvet": (_kit("evalFurShortVelvet", "materials/fur_short_velvet.slang", -12.0, 12.0), (0.44, 180.0, 0.54, 0.46, "fur", 0.24, 0.62)),
+    "fur_wool_curled": (_kit("evalFurWoolCurled", "materials/fur_wool_curled.slang", -8.0, 8.0), (0.76, 165.0, 0.66, 0.40, "wool", 0.20, 0.44)),
+    "fish_scales": (_kit("evalFishScales", "materials/fish_scales.slang", -4.0, 4.0), (0.14, 1120.0, 0.34, 0.0, "scale", 0.42, 0.78)),
+    "avian_hackle_saddle": (_kit("evalAvianHackleSaddle", "materials/avian/avian_hackle_saddle.slang", -10.0, 7.5), (0.30, 58.0, 0.62, 0.50, "feather", 0.18, 0.66)),
+    "avian_flight_tail_feather": (_kit("evalAvianFlightTailFeather", "materials/avian/avian_flight_tail_feather.slang", -6.5, 6.5), (0.28, 82.0, 0.54, 0.44, "feather", 0.38, 0.82)),
+    "avian_beak_horn": (_kit("evalAvianBeakHorn", "materials/avian/avian_beak_horn.slang", -3.4, 3.0), (0.40, 1340.0, 0.22, 0.10, "horn")),
+    "roof_shingles_thatch": (_kit("evalRoofShinglesThatch", "materials/roof_shingles_thatch.slang", -14.5, 14.5), (0.72, 1650.0, 0.14, 0.25, "ceramic")),
+    "crystal_ice_fracture": (_kit("evalCrystalIceFracture", "materials/crystal_ice_fracture.slang", -10.0, 8.0), (0.06, 917.0, 0.20, 0.0, "ice")),
+    "foliage_veined_leaf": (_kit("evalFoliageVeinedLeaf", "materials/foliage_veined_leaf.slang", -4.5, 6.5), (0.46, 420.0, 0.48, 0.36, "foliage", 0.14, 0.52)),
 }
+ARCHETYPES: dict[str, dict[str, Any]] = {k: v[0] for k, v in _ARCH_SPECS.items()}
+ARCHETYPE_PHYSICAL_DEFAULTS: dict[str, MaterialPhysicalProfile] = {k: MaterialPhysicalProfile(*v[1]) for k, v in _ARCH_SPECS.items()}
+
+
+def resolve_archetype_slang(archetype: str) -> Path:
+    if archetype not in ARCHETYPES: raise ValueError(f"Unknown archetype: {archetype!r}")
+    return SURFACE_POC_DIR / ARCHETYPES[archetype]["slang"]
 
 FF_BRIDGE_SLANG = (
     "module mp_ff_bridge;\nimport materials.forest_floor_leaf_litter;\n"
@@ -36,7 +75,7 @@ FF_BRIDGE_SLANG = (
 )
 
 REGIMES = {"rigid": 0, "elastic": 1, "granular": 2, "cohesive": 3}
-VALID_ACOUSTIC = {"mud", "gravel", "stone", "snow", "sand", "forest", "wood", "ceramic", "plaster", "brick", "fabric", "leather", "bark"}
+VALID_ACOUSTIC = {"mud", "gravel", "stone", "snow", "sand", "forest", "wood", "ceramic", "plaster", "brick", "fabric", "leather", "bark", "feather", "fur", "wool", "skin", "horn", "scale", "ice", "foliage", "thatch", "metal"}
 VALID_MASKS = {"cavity+noise", "slope+noise", "noise", "cavity", "height+noise"}
 STAMP_MODES = {"none": 0, "boot": 1, "footprint": 1, "horseshoe": 2, "rut": 3, "wagon_wheel": 3, "avian_claw": 4, "boot_compare": 10, "mud_showcase": 11, "both": 11, "sand_repose": 12}
 _CALL_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)\)$", re.S)
@@ -49,17 +88,14 @@ class MatPipeRecipe:
     base: dict[str, Any]
     overlay: dict[str, Any] | None = None
     weather: dict[str, Any] = field(default_factory=lambda: {"wetness": 0.0, "puddle": 0.0, "porosity": 0.5})
-    deform: dict[str, Any] = field(default_factory=lambda: {
-        "regime": "rigid", "yield_stress_kpa": 80000.0, "stiffness_kpa": 250000.0,
-        "plasticity": 0.0, "max_indent_mm": 0.0, "rim_volume_ratio": 0.0,
-        "recovery_rate": 0.0, "compact_darken": 1.0, "angle_of_repose_deg": 90.0,
-        "stamp": "none", "track_gauge": 0.44,
-    })
+    deform: dict[str, Any] = field(default_factory=lambda: {"regime": "rigid", "yield_stress_kpa": 80000.0, "stiffness_kpa": 250000.0, "plasticity": 0.0, "max_indent_mm": 0.0, "rim_volume_ratio": 0.0, "recovery_rate": 0.0, "compact_darken": 1.0, "angle_of_repose_deg": 90.0, "stamp": "none", "track_gauge": 0.44})
     particles: dict[str, Any] = field(default_factory=lambda: {"loose_grain": 0.0, "kind": "none", "wind_drift": 0.0})
     cloth: dict[str, Any] = field(default_factory=lambda: {"bend_stiffness": 0.0, "stretch": 0.0, "density_gsm": 0.0, "air_drag": 0.0, "fuzz_sheen": 0.0})
     eco: dict[str, Any] = field(default_factory=lambda: {"fertility": 0.0, "crevice_growth": 0.0, "root_tint": 0.0, "moisture_bias": 0.0})
     env: dict[str, Any] = field(default_factory=lambda: {"wind_exposure": 1.0})
     acoustic: dict[str, Any] = field(default_factory=lambda: {"surface": "stone", "wear_rate": 0.1})
+    physical: dict[str, Any] = field(default_factory=dict)
+    _acoustic_explicit: bool = False
 
 
 def compute_pressure_kpa(mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35) -> float:
@@ -170,7 +206,10 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
         elif fn == "cloth": rec.cloth.update({k: float(v) for k, v in kw.items()})
         elif fn == "eco": rec.eco.update({k: float(v) for k, v in kw.items()})
         elif fn == "acoustic":
+            rec._acoustic_explicit = True
             for k, v in kw.items(): rec.acoustic[k] = str(v) if k == "surface" else float(v)
+        elif fn == "physical":
+            for k, v in kw.items(): rec.physical[k] = str(v) if k == "acoustic" else float(v)
         else: raise ValueError(f"Unknown .mat.pipe stage: {fn!r}")
     if not name: raise ValueError('Missing material("...") header')
     if not base: raise ValueError('Missing base("...") stage')
@@ -225,13 +264,25 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     if ac["surface"] not in VALID_ACOUSTIC: raise ValueError(f"Invalid acoustic.surface: {ac['surface']!r}")
     _check_unit(ac["wear_rate"], "acoustic.wear_rate")
 
+    phys_def = ARCHETYPE_PHYSICAL_DEFAULTS[b_arch].to_dict()
+    if (unknown_phys := set(recipe.physical.keys()) - set(phys_def.keys())):
+        raise ValueError(f"Unknown physical() fields: {sorted(unknown_phys)}")
+    phys = {**phys_def, **recipe.physical}
+    if "acoustic" not in recipe.physical and recipe._acoustic_explicit: phys["acoustic"] = ac["surface"]
+    if not (0.0 <= phys["friction"] <= 2.0): raise ValueError(f"physical.friction out of range [0, 2]: {phys['friction']}")
+    if not (0.0 < phys["density_kg_m3"] <= 25000.0): raise ValueError(f"physical.density_kg_m3 out of range (0, 25000]: {phys['density_kg_m3']}")
+    for k in ("elasticity", "flammability", "bend_stiffness", "stretch_resistance"): _check_unit(phys[k], f"physical.{k}")
+    if phys["acoustic"] not in VALID_ACOUSTIC: raise ValueError(f"Invalid physical.acoustic: {phys['acoustic']!r}")
+    if not recipe._acoustic_explicit and "acoustic" in recipe.physical: ac = {**ac, "surface": phys["acoustic"]}
+
     effective_loose = round(pt["loose_grain"] * (1.0 - 0.85 * w["wetness"]), 6)
     is_deformable = d["regime"] != "rigid" and d["plasticity"] > 0.0 and d["max_indent_mm"] > 0.0
     contract = {
         "schema": "bob.material_dynamic_contract.v1", "name": recipe.name,
         "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None,
         "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose},
-        "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac),
+        "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env),
+        "acoustic": dict(ac), "physical": phys,
     }
     sink_30, _ = compute_sinkage_mm(contract, 30.0, 220.0, 1.35)
     sink_110, rim_110 = compute_sinkage_mm(contract, 110.0, 220.0, 1.35)
@@ -283,8 +334,9 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
 
     lines = [f"// Auto-generated by mat_pipe.py for {recipe.name} (MIT)", "#define MAT_PIPE_NO_STANDALONE_ENTRY", '#include "material_kit.slang"']
     for arch in dict.fromkeys(a for a in (b_arch, o_arch) if a):
-        k = ARCHETYPES[arch]["kind"]
-        lines.append(f'#include "materials/{arch}.slang"' if k == "kit" else ("import mp_ff_bridge;" if k == "ff_bridge" else f"import materials.{arch};"))
+        meta = ARCHETYPES[arch]
+        k = meta["kind"]
+        lines.append(f'#include "{meta["slang"]}"' if k == "kit" else ("import mp_ff_bridge;" if k == "ff_bridge" else f"import materials.{arch};"))
     if use_wet: lines.append("import surface_wetness;")
     if use_deform or o_arch or use_wind_sand: lines.append('#include "mat_pipe/deform_stamp.slang"')
 

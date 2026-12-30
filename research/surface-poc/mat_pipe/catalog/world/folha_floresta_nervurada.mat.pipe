@@ -1,0 +1,6 @@
+material("folha_floresta_nervurada")
+  |> base("foliage_veined_leaf", tint=#4e7c3a, scale=1.2, rough_bias=-0.02, seed=504)
+  |> weather(wetness=0.22, puddle=0.0, porosity=0.32)
+  |> deform(regime="elastic", yield_stress_kpa=16.0, stiffness_kpa=72.0, plasticity=0.0, max_indent_mm=0.0, rim_volume_ratio=0.0, recovery_rate=0.88, compact_darken=1.0)
+  |> physical(friction=0.44, density_kg_m3=420.0, elasticity=0.50, flammability=0.36, acoustic="foliage", bend_stiffness=0.14, stretch_resistance=0.52)
+  |> acoustic(surface="foliage", wear_rate=0.24)

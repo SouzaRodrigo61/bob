@@ -58,7 +58,7 @@ def _load_contract(rel_path: str) -> dict:
 
 class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
     def test_catalog_structure_and_file_sizes(self) -> None:
-        expected = {"biomes": 17, "rooms": 12, "wearables": 8}
+        expected = {"biomes": 17, "rooms": 12, "wearables": 8, "fauna": 14, "world": 5}
         total = 0
         for sub, count in expected.items():
             d = CATALOG_DIR / sub
@@ -69,25 +69,76 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             for f in files:
                 self.assertLess(f.stat().st_size, 1024, f"{f.name} exceeds 1 KB")
             total += len(files)
-        self.assertEqual(total, 37)
+        self.assertEqual(total, 56)
 
-    def test_all_37_recipes_parse_validate_and_emit(self) -> None:
+    def test_all_31_archetypes_registered_and_resolved(self) -> None:
+        materials_dir = SURFACE_POC_DIR / "materials"
+        slang_files = sorted(materials_dir.glob("*.slang")) + sorted((materials_dir / "avian").glob("*.slang"))
+        self.assertEqual(len(slang_files), 31, f"Expected 31 .slang archetypes on disk, found {len(slang_files)}")
+        self.assertEqual(len(mat_pipe.ARCHETYPES), 31, f"Expected 31 registered archetypes, got {len(mat_pipe.ARCHETYPES)}")
+        self.assertEqual(set(mat_pipe.ARCHETYPES.keys()), set(mat_pipe.ARCHETYPE_PHYSICAL_DEFAULTS.keys()))
+
+        resolved_paths: set[Path] = set()
+        for arch in mat_pipe.ARCHETYPES:
+            slang_path = mat_pipe.resolve_archetype_slang(arch)
+            self.assertTrue(slang_path.is_file(), f"Archetype {arch!r} resolved to missing file: {slang_path}")
+            resolved_paths.add(slang_path.resolve())
+        disk_paths = {p.resolve() for p in slang_files}
+        self.assertEqual(resolved_paths, disk_paths, "Registered ARCHETYPES must match 100% of materials/*.slang + materials/avian/*.slang")
+
+    def test_all_56_recipes_parse_validate_physical_and_emit(self) -> None:
         files = sorted(CATALOG_DIR.rglob("*.mat.pipe"))
-        self.assertEqual(len(files), 37)
+        self.assertEqual(len(files), 56)
         seen: set[str] = set()
+        covered_archetypes: set[str] = set()
         for f in files:
             rec = mat_pipe.parse_mat_pipe(f.read_text(encoding="utf-8"))
             self.assertNotIn(rec.name, seen)
             seen.add(rec.name)
+            covered_archetypes.add(rec.base["archetype"])
+            if rec.overlay:
+                covered_archetypes.add(rec.overlay["archetype"])
             contract = mat_pipe.validate_recipe(rec)
             self.assertEqual(contract["schema"], "bob.material_dynamic_contract.v1")
             self.assertIn(contract["deform"]["regime"], ("rigid", "elastic", "granular", "cohesive"))
             self.assertGreater(contract["deform"]["yield_stress_kpa"], 0.0)
             self.assertGreater(contract["deform"]["stiffness_kpa"], 0.0)
             self.assertGreaterEqual(contract["deform"]["angle_of_repose_deg"], 20.0)
+            phys = contract["physical"]
+            self.assertTrue(0.0 <= phys["friction"] <= 2.0, f"{f.name}: invalid friction")
+            self.assertTrue(0.0 < phys["density_kg_m3"] <= 25000.0, f"{f.name}: invalid density")
+            self.assertTrue(0.0 <= phys["elasticity"] <= 1.0, f"{f.name}: invalid elasticity")
+            self.assertTrue(0.0 <= phys["flammability"] <= 1.0, f"{f.name}: invalid flammability")
+            self.assertIn(phys["acoustic"], mat_pipe.VALID_ACOUSTIC, f"{f.name}: invalid acoustic")
+            self.assertTrue(0.0 <= phys["bend_stiffness"] <= 1.0, f"{f.name}: invalid bend_stiffness")
+            self.assertTrue(0.0 <= phys["stretch_resistance"] <= 1.0, f"{f.name}: invalid stretch_resistance")
             wrapper = mat_pipe.emit_slang_wrapper(rec, contract)
             self.assertIn("evalMatPipeRecipe", wrapper)
             self.assertLessEqual(len(wrapper.splitlines()), 85)
+        self.assertEqual(len(covered_archetypes), 31, f"Missing catalog coverage for: {sorted(set(mat_pipe.ARCHETYPES) - covered_archetypes)}")
+
+    def test_physical_profile_defaults_and_validation(self) -> None:
+        # Legacy recipe without physical() still validates with archetype physical defaults
+        granite = _load_contract("rooms/bancada_granito_polido.mat.pipe")
+        self.assertAlmostEqual(granite["physical"]["density_kg_m3"], 2700.0, places=1)
+        self.assertEqual(granite["physical"]["flammability"], 0.0)
+        # Explicit physical() fields in new fauna & world recipes
+        ice = _load_contract("world/gelo_glacial_fraturado.mat.pipe")
+        thatch = _load_contract("world/telhado_sape_medieval.mat.pipe")
+        hackle = _load_contract("fauna/galo_adulto_hackle.mat.pipe")
+        self.assertLess(ice["physical"]["friction"], 0.1)
+        self.assertGreater(thatch["physical"]["flammability"], 0.8)
+        self.assertEqual(hackle["physical"]["acoustic"], "feather")
+        self.assertGreater(hackle["physical"]["stretch_resistance"], 0.5)
+        # Reject invalid physical() values
+        for bad in (
+            'material("bad_fric") |> base("granite") |> physical(friction=3.5)',
+            'material("bad_dens") |> base("granite") |> physical(density_kg_m3=-10.0)',
+            'material("bad_acou") |> base("granite") |> physical(acoustic="plasma")',
+            'material("bad_key") |> base("granite") |> physical(unknown_field=0.5)',
+        ):
+            with self.assertRaises(ValueError):
+                mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
 
     def test_r2_rigid_zero_sinkage_under_110kg(self) -> None:
         """(a) 110 kg warrior on granite/ceramic/brick MUST sink 0.0 mm exact."""
@@ -255,6 +306,56 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
             ):
                 r = subprocess.run([slangc, str(DEFORM_SLANG), "-I", str(SURFACE_POC_DIR), "-entry", "evalDeformStampBatch", *flags], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, f"slangc {label} failed:\n{r.stderr}\n{r.stdout}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_new_fauna_and_world_recipes_slangc_compile(self) -> None:
+        slangc = _find_slangc()
+        tmp = Path("/tmp/bob-runs/test-mat-pipe-new-archetypes")
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True, exist_ok=True)
+        probe_recipes = (
+            "fauna/galo_adulto_hackle.mat.pipe",
+            "fauna/galo_cauda_iridescente.mat.pipe",
+            "fauna/galinha_asa_barrada.mat.pipe",
+            "fauna/pintinho_penugem_natal.mat.pipe",
+            "fauna/ave_penugem_variantes.mat.pipe",
+            "fauna/galo_crista_papilas.mat.pipe",
+            "fauna/galo_pata_podoteca.mat.pipe",
+            "fauna/galo_bico_espora.mat.pipe",
+            "fauna/lobo_pelagem_dupla.mat.pipe",
+            "fauna/onca_felino_curto.mat.pipe",
+            "fauna/ovelha_la_cacheada.mat.pipe",
+            "fauna/truta_escamas_molhadas.mat.pipe",
+            "fauna/reptil_escamas_quilhadas.mat.pipe",
+            "world/telhado_terracota_medieval.mat.pipe",
+            "world/gelo_glacial_fraturado.mat.pipe",
+            "world/folha_floresta_nervurada.mat.pipe",
+            "world/ferro_forjado_oxidado.mat.pipe",
+        )
+        try:
+            for rel in probe_recipes:
+                rec = mat_pipe.parse_mat_pipe((CATALOG_DIR / rel).read_text(encoding="utf-8"))
+                contract = mat_pipe.validate_recipe(rec)
+                wrapper_path = tmp / f"{rec.name}.wrapper.slang"
+                mat_pipe.write_wrapper_files(rec, contract, wrapper_path)
+                harness_path = tmp / f"{rec.name}.probe.slang"
+                harness_path.write_text(
+                    f'#include "{wrapper_path.name}"\n'
+                    "RWStructuredBuffer<float4> gOut;\n"
+                    '[shader("compute")][numthreads(1,1,1)]\n'
+                    "void probeMain(uint3 tid : SV_DispatchThreadID) {\n"
+                    "    MaterialEcoTraits eco = { 0.0f, 0.0f, 0.0f, 0.0f, 0.9f, 42u };\n"
+                    "    MaterialEvalOut m = evalMatPipeRecipe(float2(0.5f, 0.5f), eco);\n"
+                    "    gOut[tid.x] = float4(m.albedo, m.height_mm);\n"
+                    "}\n",
+                    encoding="utf-8",
+                )
+                r = subprocess.run(
+                    [slangc, str(harness_path), "-I", str(SURFACE_POC_DIR), "-I", str(tmp), "-entry", "probeMain", "-target", "metal", "-o", str(tmp / f"{rec.name}.metal")],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(r.returncode, 0, f"slangc failed for {rel}:\n{r.stderr}\n{r.stdout}")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

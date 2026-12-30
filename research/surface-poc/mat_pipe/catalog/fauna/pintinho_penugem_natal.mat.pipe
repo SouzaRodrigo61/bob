@@ -1,0 +1,6 @@
+material("pintinho_penugem_natal")
+  |> base("down_plumage", tint=#f0d468, scale=1.4, rough_bias=0.06, seed=404)
+  |> weather(wetness=0.02, puddle=0.0, porosity=0.76)
+  |> deform(regime="elastic", yield_stress_kpa=4.0, stiffness_kpa=22.0, plasticity=0.0, max_indent_mm=0.0, rim_volume_ratio=0.0, recovery_rate=0.95, compact_darken=1.0)
+  |> physical(friction=0.44, density_kg_m3=26.0, elasticity=0.74, flammability=0.64, acoustic="feather", bend_stiffness=0.06, stretch_resistance=0.34)
+  |> acoustic(surface="feather", wear_rate=0.18)

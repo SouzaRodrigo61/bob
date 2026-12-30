@@ -1,0 +1,6 @@
+material("gelo_glacial_fraturado")
+  |> base("crystal_ice_fracture", tint=#c8e4f4, scale=1.0, rough_bias=-0.06, seed=503)
+  |> weather(wetness=0.14, puddle=0.0, porosity=0.04)
+  |> deform(regime="rigid", yield_stress_kpa=42000.0, stiffness_kpa=165000.0, plasticity=0.0, max_indent_mm=0.0, rim_volume_ratio=0.0, recovery_rate=0.0, compact_darken=1.0)
+  |> physical(friction=0.06, density_kg_m3=917.0, elasticity=0.20, flammability=0.0, acoustic="ice")
+  |> acoustic(surface="ice", wear_rate=0.15)

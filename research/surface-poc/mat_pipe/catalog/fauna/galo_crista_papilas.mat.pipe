@@ -1,0 +1,6 @@
+material("galo_crista_papilas")
+  |> base("organic_skin_pores", tint=#b82824, scale=1.3, rough_bias=-0.05, seed=406)
+  |> weather(wetness=0.14, puddle=0.0, porosity=0.28)
+  |> deform(regime="elastic", yield_stress_kpa=24.0, stiffness_kpa=110.0, plasticity=0.0, max_indent_mm=0.0, rim_volume_ratio=0.0, recovery_rate=0.88, compact_darken=1.0)
+  |> physical(friction=0.60, density_kg_m3=1060.0, elasticity=0.54, flammability=0.05, acoustic="skin", bend_stiffness=0.26, stretch_resistance=0.58)
+  |> acoustic(surface="skin", wear_rate=0.10)
