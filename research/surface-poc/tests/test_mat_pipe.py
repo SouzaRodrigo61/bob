@@ -58,7 +58,7 @@ def _load_contract(rel_path: str) -> dict:
 
 class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
     def test_catalog_structure_and_file_sizes(self) -> None:
-        expected = {"biomes": 12, "rooms": 12, "wearables": 8}
+        expected = {"biomes": 14, "rooms": 12, "wearables": 8}
         total = 0
         for sub, count in expected.items():
             d = CATALOG_DIR / sub
@@ -69,11 +69,11 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             for f in files:
                 self.assertLess(f.stat().st_size, 1024, f"{f.name} exceeds 1 KB")
             total += len(files)
-        self.assertEqual(total, 32)
+        self.assertEqual(total, 34)
 
-    def test_all_32_recipes_parse_validate_and_emit(self) -> None:
+    def test_all_34_recipes_parse_validate_and_emit(self) -> None:
         files = sorted(CATALOG_DIR.rglob("*.mat.pipe"))
-        self.assertEqual(len(files), 32)
+        self.assertEqual(len(files), 34)
         seen: set[str] = set()
         for f in files:
             rec = mat_pipe.parse_mat_pipe(f.read_text(encoding="utf-8"))
@@ -84,6 +84,7 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             self.assertIn(contract["deform"]["regime"], ("rigid", "elastic", "granular", "cohesive"))
             self.assertGreater(contract["deform"]["yield_stress_kpa"], 0.0)
             self.assertGreater(contract["deform"]["stiffness_kpa"], 0.0)
+            self.assertGreaterEqual(contract["deform"]["angle_of_repose_deg"], 20.0)
             wrapper = mat_pipe.emit_slang_wrapper(rec, contract)
             self.assertIn("evalMatPipeRecipe", wrapper)
             self.assertLessEqual(len(wrapper.splitlines()), 85)
@@ -140,6 +141,29 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
         self.assertEqual(mud["deform"]["regime"], "cohesive")
         self.assertLess(mud["deform"]["recovery_rate"], 0.05)
         self.assertGreater(sand["particles"]["effective_loose"], mud["particles"]["effective_loose"])
+
+    def test_r3_angle_of_repose_temporal_recovery_and_foliage_recipes(self) -> None:
+        """R3: sand < snow < mud angle of repose; age_s recovery; Foliage recipes valid."""
+        sand = _load_contract("biomes/duna_areia_pegadas.mat.pipe")
+        snow = _load_contract("biomes/neve_alpina_pegadas.mat.pipe")
+        mud = _load_contract("biomes/trilha_carroca_umida.mat.pipe")
+        log = _load_contract("biomes/fallen_log_mossy.mat.pipe")
+        boulder = _load_contract("biomes/forest_boulder_lichen.mat.pipe")
+
+        self.assertLess(sand["deform"]["angle_of_repose_deg"], snow["deform"]["angle_of_repose_deg"])
+        self.assertLess(snow["deform"]["angle_of_repose_deg"], mud["deform"]["angle_of_repose_deg"])
+        self.assertEqual(log["base"]["archetype"], "tree_bark")
+        self.assertEqual(log["overlay"]["archetype"], "moss_groundcover")
+        self.assertEqual(boulder["base"]["archetype"], "granite")
+        self.assertEqual(boulder["deform"]["regime"], "rigid")
+
+        # Temporal recovery via age_s: elastic moss rebounds rapidly, cohesive mud persists
+        log_t0, _ = mat_pipe.compute_sinkage_mm(log, 110.0, 220.0, 1.35, age_s=0.0)
+        log_t10, _ = mat_pipe.compute_sinkage_mm(log, 110.0, 220.0, 1.35, age_s=10.0)
+        mud_t0, _ = mat_pipe.compute_sinkage_mm(mud, 110.0, 220.0, 1.35, age_s=0.0)
+        mud_t10, _ = mat_pipe.compute_sinkage_mm(mud, 110.0, 220.0, 1.35, age_s=10.0)
+        self.assertLess(log_t10 / max(log_t0, 1e-6), 0.25)
+        self.assertGreater(mud_t10 / max(mud_t0, 1e-6), 0.90)
 
     def test_cloth_wearables_and_invalid_rejection(self) -> None:
         checks = {

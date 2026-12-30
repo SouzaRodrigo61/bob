@@ -2,7 +2,7 @@
 """Bob Industrial .mat.pipe Compiler & Bekker-Wong MaterialDynamicContract (MIT)."""
 from __future__ import annotations
 
-import argparse, json, re, subprocess, sys, time
+import argparse, json, math, re, subprocess, sys, time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,7 +38,7 @@ FF_BRIDGE_SLANG = (
 REGIMES = {"rigid": 0, "elastic": 1, "granular": 2, "cohesive": 3}
 VALID_ACOUSTIC = {"mud", "gravel", "stone", "snow", "sand", "forest", "wood", "ceramic", "plaster", "brick", "fabric", "leather", "bark"}
 VALID_MASKS = {"cavity+noise", "slope+noise", "noise", "cavity", "height+noise"}
-STAMP_MODES = {"none": 0, "boot": 1, "footprint": 1, "horseshoe": 2, "rut": 3, "wagon_wheel": 3, "avian_claw": 4, "boot_compare": 10, "mud_showcase": 11, "both": 11}
+STAMP_MODES = {"none": 0, "boot": 1, "footprint": 1, "horseshoe": 2, "rut": 3, "wagon_wheel": 3, "avian_claw": 4, "boot_compare": 10, "mud_showcase": 11, "both": 11, "sand_repose": 12}
 _CALL_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)\)$", re.S)
 _HEX_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
 
@@ -52,7 +52,8 @@ class MatPipeRecipe:
     deform: dict[str, Any] = field(default_factory=lambda: {
         "regime": "rigid", "yield_stress_kpa": 80000.0, "stiffness_kpa": 250000.0,
         "plasticity": 0.0, "max_indent_mm": 0.0, "rim_volume_ratio": 0.0,
-        "recovery_rate": 0.0, "compact_darken": 1.0, "stamp": "none", "track_gauge": 0.44,
+        "recovery_rate": 0.0, "compact_darken": 1.0, "angle_of_repose_deg": 90.0,
+        "stamp": "none", "track_gauge": 0.44,
     })
     particles: dict[str, Any] = field(default_factory=lambda: {"loose_grain": 0.0, "kind": "none", "wind_drift": 0.0})
     cloth: dict[str, Any] = field(default_factory=lambda: {"bend_stiffness": 0.0, "stretch": 0.0, "density_gsm": 0.0, "air_drag": 0.0, "fuzz_sheen": 0.0})
@@ -64,8 +65,12 @@ def compute_pressure_kpa(mass_kg: float, contact_area_cm2: float = 220.0, impact
     return (max(mass_kg, 0.0) * 9.81 * max(impact_factor, 0.0)) / (max(contact_area_cm2, 1.0) * 1e-4) / 1000.0
 
 
-def compute_sinkage_mm(contract: dict[str, Any], mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35) -> tuple[float, float]:
-    """Exact CPU mirror of ds_compute_sinkage_mm (Bekker-Wong + wetness softening + rigid invariant)."""
+def compute_temporal_decay(age_s: float, recovery_rate: float) -> float:
+    return math.exp(-max(age_s, 0.0) * max(recovery_rate, 0.0) * 0.25)
+
+
+def compute_sinkage_mm(contract: dict[str, Any], mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35, age_s: float = 0.0) -> tuple[float, float]:
+    """Exact CPU mirror of ds_compute_sinkage_mm + temporal recovery decay."""
     d, w = contract["deform"], contract["weather"]
     if d["regime"] == "rigid" or d["plasticity"] <= 1e-6 or d["max_indent_mm"] <= 1e-6:
         return 0.0, 0.0
@@ -78,7 +83,8 @@ def compute_sinkage_mm(contract: dict[str, Any], mass_kg: float, contact_area_cm
         return 0.0, 0.0
     n_exp = 0.92 if d["regime"] == "granular" else (0.72 if d["regime"] == "elastic" else 0.85)
     raw_mm = 42.0 * (((p_kpa - eff_yield) / eff_stiff) ** n_exp) * max(0.0, min(1.0, d["plasticity"]))
-    sink = min(d["max_indent_mm"], raw_mm)
+    decay = compute_temporal_decay(age_s, d["recovery_rate"])
+    sink = min(d["max_indent_mm"], raw_mm) * decay
     rim = sink * max(0.0, min(0.85, d["rim_volume_ratio"]))
     return round(sink, 4), round(rim, 4)
 
@@ -204,6 +210,7 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     _check_unit(d["rim_volume_ratio"], "deform.rim_volume_ratio")
     if not (0.0 <= d["max_indent_mm"] <= 150.0): raise ValueError(f"deform.max_indent_mm out of range: {d['max_indent_mm']}")
     if not (0.35 <= d["compact_darken"] <= 1.0): raise ValueError(f"deform.compact_darken out of range: {d['compact_darken']}")
+    if not (20.0 <= d["angle_of_repose_deg"] <= 90.0): raise ValueError(f"deform.angle_of_repose_deg out of range [20, 90]: {d['angle_of_repose_deg']}")
     if d["stamp"] not in STAMP_MODES: raise ValueError(f"Invalid deform.stamp: {d['stamp']!r}")
     _check_unit(pt["loose_grain"], "particles.loose_grain"); _check_unit(pt["wind_drift"], "particles.wind_drift")
     for k in ("bend_stiffness", "stretch", "air_drag", "fuzz_sheen"): _check_unit(cl[k], f"cloth.{k}")
@@ -292,14 +299,15 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
             lines.append(f"    mo.albedo = clamp(mo.albedo * float3({otg[0]:.4f}f, {otg[1]:.4f}f, {otg[2]:.4f}f), float3(0.02f), float3(0.95f));")
         n_expr = f"mk_fbm_tile(uv01, int2(4, 4), 3, 0.5f, {b_seed + 193}u)"
         m_expr = (f"saturate(lerp({n_expr}, m.cavity, 0.45f) + ({ov['coverage'] - 0.5:.4f}f))" if ov["mask"] == "cavity+noise"
-                  else (f"saturate(m.cavity + ({ov['coverage'] - 0.5:.4f}f))" if ov["mask"] == "cavity" else f"saturate({n_expr} + ({ov['coverage'] - 0.5:.4f}f))"))
+                  else (f"saturate(lerp({n_expr}, smoothstep(0.35f, 0.78f, uv01.y), 0.52f) + ({ov['coverage'] - 0.5:.4f}f))" if ov["mask"] == "slope+noise"
+                  else (f"saturate(m.cavity + ({ov['coverage'] - 0.5:.4f}f))" if ov["mask"] == "cavity" else f"saturate({n_expr} + ({ov['coverage'] - 0.5:.4f}f))")))
         lines.append(f"    ds_height_blend_overlay(m, mo, {m_expr}, {h_min:.2f}f, {h_span:.2f}f, {ov['rim_mm']:.3f}f);")
 
     if use_deform:
         lines += [
             f"    DeformParams dp = ds_default_params({b_seed}u);",
             f"    dp.regime = {REGIMES[d['regime']]}u; dp.yield_stress_kpa = {d['yield_stress_kpa']:.2f}f; dp.stiffness_kpa = {d['stiffness_kpa']:.2f}f; dp.plasticity = {d['plasticity']:.4f}f;",
-            f"    dp.recovery_rate = {d['recovery_rate']:.4f}f; dp.max_indent_mm = {d['max_indent_mm']:.3f}f; dp.rim_volume_ratio = {d['rim_volume_ratio']:.4f}f; dp.compact_darken = {d['compact_darken']:.4f}f;",
+            f"    dp.recovery_rate = {d['recovery_rate']:.4f}f; dp.max_indent_mm = {d['max_indent_mm']:.3f}f; dp.rim_volume_ratio = {d['rim_volume_ratio']:.4f}f; dp.compact_darken = {d['compact_darken']:.4f}f; dp.angle_of_repose_deg = {d['angle_of_repose_deg']:.2f}f;",
             f"    dp.wetness = {w['wetness']:.4f}f; dp.porosity = {w['porosity']:.4f}f; dp.stamp_mode = {STAMP_MODES[d['stamp']]}u; dp.track_gauge = {d['track_gauge']:.4f}f;",
             "    ds_apply_deform(m, uv01, dp);",
         ]
