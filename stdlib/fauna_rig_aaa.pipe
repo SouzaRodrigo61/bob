@@ -201,7 +201,7 @@ def pose_attack_leap(rig, move=(0.0, 0.0, 0.0), yaw=0.0) = pose(
 #   27: plumage_tail
 def avian_rigged(p, sex="rooster", age=1.0, seed=17,
   a=_av_a(age), r=_av_r(_av_a(age), sex),
-  _bd=avian_torso_neck(age=_av_a(age), sex=sex),
+  _bd=avian_torso_neck(age=_av_a(age), sex=sex, hi_res=true),
   _ll=avian_leg(age=age, side=1, sex=sex, seed=seed + 37, styled=false),
   _lr=avian_leg(age=age, side=-1, sex=sex, seed=seed, styled=false),
   _ey=avian_eyes(age=age, sex=sex, seed=seed),

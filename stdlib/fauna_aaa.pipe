@@ -234,18 +234,19 @@ def _bd_neck_loft(a, r=0.0) = loft(
   closed=false
 )
 
-# Organic head loft with deep smooth concave lateral eye sockets so eyeballs & hooded eyelids nestle naturally.
+# Organic head loft with deep sculpted orbital sockets + gentle supraorbital brow ridge (0 protruding button eyes).
 def _bd_head_loft(a, r=0.0, hy=_nk_y(a, 1.0, r) - (0.004 + 0.009 * a) * (1.0 + 0.08 * r), hz=_nk_z(a, 1.0, r) + (0.007 + 0.004 * a) * (1.0 + 0.08 * r), hr=(0.021 + 0.002 * a) * (1.0 + 0.10 * r)) = loft(
   [[
     (
-      hr * (0.96 - 0.14 * a) * (sin(pi * clamp(k / 22.0, 0.01, 0.99)) ** 0.52) * (1.05 - 0.22 * (k / 22.0))
-        * (1.0 - 0.20 * a * (max(0.0, 1.0 - ((k / 22.0 - 0.72) / 0.18) ** 2) ** 1.4) * (max(0.0, 1.0 - ((sin(radians(360.0 * j / 32)) - 0.16) / 0.42) ** 2) ** 1.4))
-        * cos(radians(360.0 * j / 32)),
-      hy + hr * (1.08 + 0.24 * a) * (1.0 - 2.0 * (k / 22.0)),
-      hz - hr * 0.14 * (k / 22.0)
-        + hr * (0.98 - 0.04 * a) * (sin(pi * clamp(k / 22.0, 0.01, 0.99)) ** 0.52) * (1.04 - 0.18 * (k / 22.0)) * sin(radians(360.0 * j / 32))
-    ) for j in range(32)
-  ] for k in range(23)],
+      hr * (0.96 - 0.13 * a) * (sin(pi * clamp(k / 26.0, 0.01, 0.99)) ** 0.52) * (1.05 - 0.21 * (k / 26.0))
+        * (1.0 - 0.28 * a * (max(0.0, 1.0 - ((k / 26.0 - 0.72) / 0.17) ** 2) ** 1.35) * (max(0.0, 1.0 - ((sin(radians(360.0 * j / 36)) - 0.12) / 0.38) ** 2) ** 1.35)
+           + 0.09 * a * (max(0.0, 1.0 - ((k / 26.0 - 0.70) / 0.19) ** 2) ** 1.4) * (max(0.0, 1.0 - ((sin(radians(360.0 * j / 36)) - 0.52) / 0.26) ** 2) ** 1.4))
+        * cos(radians(360.0 * j / 36)),
+      hy + hr * (1.08 + 0.24 * a) * (1.0 - 2.0 * (k / 26.0)),
+      hz - hr * 0.14 * (k / 26.0)
+        + hr * (0.98 - 0.04 * a) * (sin(pi * clamp(k / 26.0, 0.01, 0.99)) ** 0.52) * (1.04 - 0.18 * (k / 26.0)) * sin(radians(360.0 * j / 36))
+    ) for j in range(36)
+  ] for k in range(27)],
   closed=false
 )
 
@@ -313,8 +314,8 @@ def avian_torso_neck(age=1.0, sex="hen", tpose=false, hi_res=false, a=_av_a(age)
     | smooth_add(_bd_neck_loft(a, r), 0.009 + 0.018 * a, voxel_size=vx)
     | smooth_add(_bd_head_loft(a, r), 0.007 + 0.010 * a, voxel_size=vx)
     | smooth_add(join([_th_loft(a, 1, r), _th_loft(a, -1, r)]), 0.006 + 0.013 * a, voxel_size=vx)
-    | smooth_mesh(iters=(10 if hi_res else 8), lambda=0.5, mu=-0.53)
-    | decimate(faces=(1050 if a < 0.30 else (13500 if hi_res else 2200)))
+    | smooth_mesh(iters=(12 if hi_res else 8), lambda=0.5, mu=-0.53)
+    | decimate(faces=(1050 if a < 0.30 else (8500 if hi_res else 2200)))
   )
 ) | smooth(68) | unwrap(55) | phys_bind("soft", 0.72, 0.22, 0.35 + 1.45 * a + 0.45 * r, "spine")
 
@@ -337,17 +338,18 @@ def _wg_core(a, side, r=0.0) = loft(
   closed=false
 )
 
-# Anatomical muscular shoulder/humerus + tapered forearm/patagium airfoil core (0 thin stick, 0 flat pasted strip).
+# Double-curved conformal spoon/shell wing core molded fluidly onto outer ellipsoidal flank (0 flat plank, 0 torso clip).
 def _wg_core_slim(a, side, r=0.0) = loft(
   [[
     (
-      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 12.0), r) * (0.76 + 0.24 * max(0.0, cos(radians(360.0 * j / 16))))
-              + _wg_thick(a, k / 12.0, r) * (0.68 + 0.62 * cos(radians(360.0 * j / 16)))
-              * (1.18 - 0.35 * (k / 12.0)) * (1.0 - 0.22 * max(0.0, sin(radians(360.0 * j / 16))))),
+      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 12.0), r) * (0.98 + 0.04 * (1.0 - k / 12.0))
+              + _wg_thick(a, k / 12.0, r) * (0.32 + 0.24 * cos(radians(360.0 * j / 16))) * (1.0 - 0.25 * (k / 12.0)))
+        * cos(radians(-10.0 + 34.0 * sin(radians(360.0 * j / 16)))),
       _bd_y(a, _wg_u(a, 16.0 * k / 12.0), r),
-      _wg_zc(a, _wg_u(a, 16.0 * k / 12.0), k / 12.0, r)
-        + _wg_h(a, k / 12.0, r) * (0.14 + 0.68 * sin(radians(360.0 * j / 16))
-        * (0.95 if sin(radians(360.0 * j / 16)) >= 0.0 else 0.78))
+      _bd_z(a, _wg_u(a, 16.0 * k / 12.0), r)
+        + (_bd_rz_top(a, _wg_u(a, 16.0 * k / 12.0), r) if sin(radians(-10.0 + 34.0 * sin(radians(360.0 * j / 16)))) >= 0.0
+           else _bd_rz_bot(a, _wg_u(a, 16.0 * k / 12.0), r))
+          * (1.01 + 0.04 * (1.0 - k / 12.0)) * sin(radians(-10.0 + 34.0 * sin(radians(360.0 * j / 16))))
     ) for j in range(16)
   ] for k in range(13)],
   closed=false
