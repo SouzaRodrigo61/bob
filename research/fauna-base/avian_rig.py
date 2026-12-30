@@ -1,0 +1,353 @@
+"""Canonical avian armature, anatomical weights, morph targets, and Blender 5.3 NLA clips."""
+from __future__ import annotations
+
+import math
+from typing import Callable
+
+import bpy
+from bpy_extras import anim_utils
+from mathutils import Euler, Vector
+
+# Canonical 23-bone avian hierarchy (matches validate_fauna_asset.py --family avian!)
+# Format: (bone_name, parent_name, head_xyz, tail_xyz) in Blender Z-up, -Y forward
+AVIAN_BONES: tuple[tuple[str, str | None, tuple[float, float, float], tuple[float, float, float]], ...] = (
+    ("root",             None,              (0.0,    0.000, 0.000), (0.0,    0.000, 0.060)),
+    ("pelvis",           "root",            (0.0,    0.025, 0.245), (0.0,   -0.015, 0.252)),
+    ("spine_01",         "pelvis",          (0.0,   -0.015, 0.252), (0.0,   -0.075, 0.265)),
+    ("spine_02",         "spine_01",        (0.0,   -0.075, 0.265), (0.0,   -0.132, 0.305)),
+    ("neck_01",          "spine_02",        (0.0,   -0.132, 0.305), (0.0,   -0.140, 0.368)),
+    ("neck_02",          "neck_01",         (0.0,   -0.140, 0.368), (0.0,   -0.135, 0.422)),
+    ("head",             "neck_02",         (0.0,   -0.135, 0.422), (0.0,   -0.210, 0.425)),
+    ("tail_01",          "pelvis",          (0.0,    0.085, 0.268), (0.0,    0.155, 0.320)),
+    ("tail_02",          "tail_01",         (0.0,    0.155, 0.320), (0.0,    0.255, 0.360)),
+    # Left wing (upper-mid flank folded rest pose -> clean outward abduction in jump_flap/tpose)
+    ("wing_l_shoulder",  "spine_02",        (+0.068, -0.065, 0.270), (+0.082, -0.005, 0.262)),
+    ("wing_l_elbow",     "wing_l_shoulder", (+0.082, -0.005, 0.262), (+0.076, +0.065, 0.258)),
+    ("wing_l_wrist",     "wing_l_elbow",    (+0.076, +0.065, 0.258), (+0.056, +0.142, 0.268)),
+    # Right wing (mirrored across X = 0)
+    ("wing_r_shoulder",  "spine_02",        (-0.068, -0.065, 0.270), (-0.082, -0.005, 0.262)),
+    ("wing_r_elbow",     "wing_r_shoulder", (-0.082, -0.005, 0.262), (-0.076, +0.065, 0.258)),
+    ("wing_r_wrist",     "wing_r_elbow",    (-0.076, +0.065, 0.258), (-0.056, +0.142, 0.268)),
+    # Left leg
+    ("leg_l_thigh",      "pelvis",          (+0.048, +0.010, 0.225), (+0.047, +0.025, 0.122)),
+    ("leg_l_shin",       "leg_l_thigh",     (+0.047, +0.025, 0.122), (+0.045, +0.012, 0.065)),
+    ("leg_l_tarsus",     "leg_l_shin",      (+0.045, +0.012, 0.065), (+0.044, -0.003, 0.008)),
+    ("leg_l_toe",        "leg_l_tarsus",    (+0.044, -0.003, 0.008), (+0.044, -0.058, 0.004)),
+    # Right leg
+    ("leg_r_thigh",      "pelvis",          (-0.048, +0.010, 0.225), (-0.047, +0.025, 0.122)),
+    ("leg_r_shin",       "leg_r_thigh",     (-0.047, +0.025, 0.122), (-0.045, +0.012, 0.065)),
+    ("leg_r_tarsus",     "leg_r_shin",      (-0.045, +0.012, 0.065), (-0.044, -0.003, 0.008)),
+    ("leg_r_toe",        "leg_r_tarsus",    (-0.044, -0.003, 0.008), (-0.044, -0.058, 0.004)),
+)
+
+JOINT_LIMITS_DEG: dict[str, list[float]] = {
+    "pelvis": [-25.0, 25.0],
+    "spine_01": [-20.0, 25.0],
+    "spine_02": [-20.0, 25.0],
+    "neck_01": [-45.0, 55.0],
+    "neck_02": [-45.0, 45.0],
+    "head": [-50.0, 50.0],
+    "tail_01": [-30.0, 35.0],
+    "tail_02": [-25.0, 30.0],
+    "wing_l_shoulder": [-85.0, 85.0],
+    "wing_l_elbow": [-45.0, 45.0],
+    "wing_l_wrist": [-35.0, 35.0],
+    "wing_r_shoulder": [-85.0, 85.0],
+    "wing_r_elbow": [-45.0, 45.0],
+    "wing_r_wrist": [-35.0, 35.0],
+    "leg_l_thigh": [-45.0, 55.0],
+    "leg_l_shin": [-55.0, 45.0],
+    "leg_l_tarsus": [-40.0, 40.0],
+    "leg_l_toe": [-30.0, 30.0],
+    "leg_r_thigh": [-45.0, 55.0],
+    "leg_r_shin": [-55.0, 45.0],
+    "leg_r_tarsus": [-40.0, 40.0],
+    "leg_r_toe": [-30.0, 30.0],
+}
+
+GROUP_CHAINS: dict[str, tuple[str, ...]] = {
+    "body": ("pelvis", "spine_01", "spine_02", "neck_01", "neck_02", "head"),
+    "head": ("head", "neck_02"),
+    "tail": ("pelvis", "tail_01", "tail_02"),
+    "wing_l": ("spine_02", "wing_l_shoulder", "wing_l_elbow", "wing_l_wrist"),
+    "wing_r": ("spine_02", "wing_r_shoulder", "wing_r_elbow", "wing_r_wrist"),
+    "leg_l": ("pelvis", "leg_l_thigh", "leg_l_shin", "leg_l_tarsus", "leg_l_toe"),
+    "leg_r": ("pelvis", "leg_r_thigh", "leg_r_shin", "leg_r_tarsus", "leg_r_toe"),
+}
+
+
+def build_armature() -> bpy.types.Object:
+    """Create the canonical 23-bone Blender Armature."""
+    arm_data = bpy.data.armatures.new("AvianArmature")
+    arm_obj = bpy.data.objects.new("AvianArmature", arm_data)
+    bpy.context.collection.objects.link(arm_obj)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    ebones = arm_data.edit_bones
+    created: dict[str, bpy.types.EditBone] = {}
+    for name, parent, head, tail in AVIAN_BONES:
+        eb = ebones.new(name)
+        eb.head = Vector(head)
+        eb.tail = Vector(tail)
+        eb.roll = 0.0
+        if parent is not None:
+            eb.parent = created[parent]
+            eb.use_connect = (eb.head - eb.parent.tail).length < 1e-4
+        created[name] = eb
+    bpy.ops.object.mode_set(mode="OBJECT")
+    arm_obj["plumb_rig_contract"] = {"family": "avian", "joint_limits_deg": JOINT_LIMITS_DEG}
+    return arm_obj
+
+
+def _point_seg_dist(pt: Vector, a: Vector, b: Vector) -> float:
+    ab = b - a
+    denom = ab.length_squared
+    if denom < 1e-10:
+        return (pt - a).length
+    t = max(0.0, min(1.0, (pt - a).dot(ab) / denom))
+    return (pt - (a + ab * t)).length
+
+
+def assign_anatomical_weights(mesh_obj: bpy.types.Object, arm_obj: bpy.types.Object, vert_groups: list[str]) -> None:
+    """Zone-isolated, zero-bleed normalized skinning (top-4 weights, sum == 1.0)."""
+    bone_segs = {name: (Vector(h), Vector(t)) for name, _, h, t in AVIAN_BONES}
+    vg_map = {name: mesh_obj.vertex_groups.new(name=name) for name, _, _, _ in AVIAN_BONES}
+
+    for v_idx, v in enumerate(mesh_obj.data.vertices):
+        rg = vert_groups[v_idx]
+        if rg == "head":
+            vg_map["head"].add([v_idx], 1.0, "REPLACE")
+            continue
+        chain = GROUP_CHAINS[rg]
+        pt = v.co
+        # Tight falloff so joints bend crisply without distant bleed
+        sigma = 0.032 if rg.startswith(("wing_", "leg_")) else 0.045
+        raw: list[tuple[str, float]] = []
+        for bname in chain:
+            a, b = bone_segs[bname]
+            d = _point_seg_dist(pt, a, b)
+            # Suppress spine_02 / pelvis bleed onto outer wing / lower leg
+            if rg.startswith("wing_") and bname == "spine_02":
+                d += 0.028
+            elif rg.startswith("leg_") and bname == "pelvis" and pt.z < 0.17:
+                d += 0.12
+            elif rg == "tail" and bname == "pelvis" and pt.y > 0.15:
+                d += 0.10
+            w = math.exp(-((d / sigma) ** 2))
+            raw.append((bname, w))
+        raw.sort(key=lambda kv: kv[1], reverse=True)
+        top = raw[:4]
+        tot = sum(w for _, w in top)
+        if tot < 1e-12:
+            vg_map[chain[0]].add([v_idx], 1.0, "REPLACE")
+        else:
+            for bname, w in top:
+                nw = w / tot
+                if nw > 1e-5:
+                    vg_map[bname].add([v_idx], nw, "REPLACE")
+
+    mesh_obj.parent = arm_obj
+    mod = mesh_obj.modifiers.new(name="Armature", type="ARMATURE")
+    mod.object = arm_obj
+
+
+def add_morph_targets(mesh_obj: bpy.types.Object) -> None:
+    """Add real Basis + breathe_chest + wattle_jiggle shape keys (passes --strict morph check)."""
+    mesh_obj.shape_key_add(name="Basis", from_mix=False)
+    sk_breath = mesh_obj.shape_key_add(name="breathe_chest", from_mix=False)
+    sk_wattle = mesh_obj.shape_key_add(name="wattle_jiggle", from_mix=False)
+    for i, v in enumerate(mesh_obj.data.vertices):
+        co = v.co
+        # Gentle pectoral breathing expansion
+        if -0.14 < co.y < 0.03 and 0.17 < co.z < 0.31:
+            amp = max(0.0, 1.0 - abs(co.y + 0.06) / 0.10) * 0.0045
+            sk_breath.data[i].co = Vector((co.x * (1.0 + amp * 3.0), co.y - amp, co.z - amp * 0.3))
+        else:
+            sk_breath.data[i].co = co.copy()
+        # Soft-tissue wattle/comb secondary jiggle displacement
+        if co.y < -0.145 and (co.z < 0.405 or co.z > 0.455):
+            sk_wattle.data[i].co = Vector((co.x + 0.0035, co.y, co.z))
+        else:
+            sk_wattle.data[i].co = co.copy()
+
+
+def _create_action(
+    arm_obj: bpy.types.Object,
+    name: str,
+    n_frames: int,
+    pose_fn: Callable[[float], dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]],
+) -> bpy.types.Action:
+    """Create a Blender 5.3 slotted Action with quaternion & optional location keyframes."""
+    action = bpy.data.actions.new(name=name)
+    slot = action.slots.new(id_type="OBJECT", name=arm_obj.name)
+    cb = anim_utils.action_ensure_channelbag_for_slot(action, slot)
+
+    # Collect bones animated by this clip
+    sample0 = pose_fn(0.0)
+    rot_curves: dict[str, list[bpy.types.FCurve]] = {}
+    loc_curves: dict[str, list[bpy.types.FCurve]] = {}
+    for bname, (_, loc) in sample0.items():
+        rpath = f'pose.bones["{bname}"].rotation_quaternion'
+        rot_curves[bname] = [cb.fcurves.new(rpath, index=idx, group_name=bname) for idx in range(4)]
+        if loc is not None:
+            lpath = f'pose.bones["{bname}"].location'
+            loc_curves[bname] = [cb.fcurves.new(lpath, index=idx, group_name=bname) for idx in range(3)]
+
+    for f in range(n_frames + 1):
+        phase = f / float(n_frames)
+        frame = 1.0 + f * 2.0
+        pose = pose_fn(phase)
+        for bname, (rot_deg, loc) in pose.items():
+            q = Euler((math.radians(rot_deg[0]), math.radians(rot_deg[1]), math.radians(rot_deg[2])), "XYZ").to_quaternion()
+            for idx in range(4):
+                kp = rot_curves[bname][idx].keyframe_points.insert(frame, q[idx])
+                kp.interpolation = "LINEAR"
+            if loc is not None and bname in loc_curves:
+                for idx in range(3):
+                    kp = loc_curves[bname][idx].keyframe_points.insert(frame, loc[idx])
+                    kp.interpolation = "LINEAR"
+    return action
+
+
+def build_animations(arm_obj: bpy.types.Object) -> None:
+    """Build 8 real avian animation clips pushed to NLA tracks for glTF export."""
+    arm_obj.animation_data_create()
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+
+    def _idle(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
+        s = math.sin(2.0 * math.pi * p)
+        s2 = math.sin(4.0 * math.pi * p)
+        return {
+            "spine_01": ((1.5 * s, 0.0, 0.0), None),
+            "spine_02": ((2.0 * s, 0.0, 0.0), None),
+            "neck_01": ((2.5 * s, 3.0 * s, 0.0), None),
+            "neck_02": ((2.0 * s, 5.0 * s, 1.5 * s2), None),
+            "head": ((2.5 * s2, 9.0 * s, 2.0 * s2), None),
+            "tail_01": ((3.0 * s, 0.0, 1.0 * s), None),
+            "tail_02": ((3.5 * s, 0.0, 0.0), None),
+            "wing_l_shoulder": ((0.0, 1.5 * s, 0.0), None),
+            "wing_r_shoulder": ((0.0, -1.5 * s, 0.0), None),
+        }
+
+    def _walk(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
+        a = 2.0 * math.pi * p
+        s, c = math.sin(a), math.cos(a)
+        s2 = math.sin(2.0 * a)
+        return {
+            "pelvis": ((2.0 * s2, 3.0 * s, 2.5 * c), (0.0, 0.0, 0.008 * abs(s))),
+            "spine_02": ((-2.0 * s2, 0.0, 0.0), None),
+            "neck_01": ((8.0 * s2, 0.0, 0.0), None),
+            "neck_02": ((-6.0 * s2, 0.0, 0.0), None),
+            "head": ((-4.0 * s2, 2.0 * s, 0.0), None),
+            "tail_01": ((4.0 * s2, 0.0, 2.0 * s), None),
+            "leg_l_thigh": ((26.0 * s, 0.0, 0.0), None),
+            "leg_l_shin": ((-18.0 * max(0.0, s), 0.0, 0.0), None),
+            "leg_l_tarsus": ((14.0 * max(0.0, s), 0.0, 0.0), None),
+            "leg_r_thigh": ((-26.0 * s, 0.0, 0.0), None),
+            "leg_r_shin": ((-18.0 * max(0.0, -s), 0.0, 0.0), None),
+            "leg_r_tarsus": ((14.0 * max(0.0, -s), 0.0, 0.0), None),
+        }
+
+    def _run(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
+        a = 2.0 * math.pi * p
+        s, s2 = math.sin(a), math.sin(2.0 * a)
+        return {
+            "pelvis": ((10.0 + 3.0 * s2, 4.0 * s, 0.0), (0.0, 0.0, 0.014 * abs(s))),
+            "neck_01": ((12.0, 0.0, 0.0), None),
+            "head": ((-10.0, 0.0, 0.0), None),
+            "wing_l_shoulder": ((0.0, 12.0 + 6.0 * s2, -18.0), None),
+            "wing_r_shoulder": ((0.0, -12.0 - 6.0 * s2, 18.0), None),
+            "leg_l_thigh": ((38.0 * s, 0.0, 0.0), None),
+            "leg_l_shin": ((-28.0 * max(0.0, s), 0.0, 0.0), None),
+            "leg_r_thigh": ((-38.0 * s, 0.0, 0.0), None),
+            "leg_r_shin": ((-28.0 * max(0.0, -s), 0.0, 0.0), None),
+        }
+
+    def _scratch(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
+        s = math.sin(2.0 * math.pi * p)
+        return {
+            "pelvis": ((14.0, 0.0, -6.0), (0.0, 0.0, -0.010)),
+            "neck_01": ((28.0, 0.0, 0.0), None),
+            "neck_02": ((18.0, 0.0, 0.0), None),
+            "head": ((10.0, 5.0 * s, 0.0), None),
+            "leg_r_thigh": ((24.0 * s + 12.0, 0.0, 0.0), None),
+            "leg_r_shin": ((-22.0 * max(0.0, s), 0.0, 0.0), None),
+            "leg_r_tarsus": ((18.0 * s, 0.0, 0.0), None),
+        }
+
+    def _eat(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
+        dip = 0.5 - 0.5 * math.cos(2.0 * math.pi * p)
+        peck = max(0.0, math.sin(6.0 * math.pi * p)) * dip
+        return {
+            "pelvis": ((16.0 * dip, 0.0, 0.0), None),
+            "spine_02": ((12.0 * dip, 0.0, 0.0), None),
+            "neck_01": ((42.0 * dip + 8.0 * peck, 0.0, 0.0), None),
+            "neck_02": ((26.0 * dip + 6.0 * peck, 0.0, 0.0), None),
+            "head": ((14.0 * dip, 0.0, 0.0), None),
+            "tail_01": ((12.0 * dip, 0.0, 0.0), None),
+        }
+
+    def _jump_flap(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
+        # Peak open wingspan around p = 0.45..0.55 with clean upward/outward abduction!
+        air = math.sin(math.pi * p)
+        flap = math.sin(4.0 * math.pi * p) * air
+        spread = min(1.0, air * 1.35)
+        return {
+            "pelvis": ((-12.0 * air, 0.0, 0.0), (0.0, 0.0, 0.11 * air)),
+            "spine_02": ((-8.0 * air, 0.0, 0.0), None),
+            "neck_01": ((-10.0 * air, 0.0, 0.0), None),
+            "tail_01": ((-16.0 * air, 0.0, 0.0), None),
+            # Pronate/roll wing blade ~68 deg around bone Y-axis so the broad airfoil chord lies HORIZONTAL!
+            "wing_l_shoulder": ((14.0 * spread + 22.0 * flap, +68.0 * spread, -78.0 * spread), None),
+            "wing_l_elbow": ((8.0 * flap, +8.0 * spread, -12.0 * spread), None),
+            "wing_l_wrist": ((6.0 * flap, +6.0 * spread, -8.0 * spread), None),
+            "wing_r_shoulder": ((14.0 * spread + 22.0 * flap, -68.0 * spread, +78.0 * spread), None),
+            "wing_r_elbow": ((8.0 * flap, -8.0 * spread, +12.0 * spread), None),
+            "wing_r_wrist": ((6.0 * flap, -6.0 * spread, +8.0 * spread), None),
+            "leg_l_thigh": ((-22.0 * air, 0.0, 0.0), None),
+            "leg_l_shin": ((26.0 * air, 0.0, 0.0), None),
+            "leg_r_thigh": ((-22.0 * air, 0.0, 0.0), None),
+            "leg_r_shin": ((26.0 * air, 0.0, 0.0), None),
+        }
+
+    def _attack(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
+        s = math.sin(math.pi * p)
+        return {
+            "pelvis": ((-16.0 * s, 0.0, 0.0), (0.0, -0.04 * s, 0.06 * s)),
+            "neck_01": ((24.0 * s, 0.0, 0.0), None),
+            "head": ((-12.0 * s, 0.0, 0.0), None),
+            "wing_l_shoulder": ((18.0 * s, 0.0, -58.0 * s), None),
+            "wing_r_shoulder": ((18.0 * s, 0.0, +58.0 * s), None),
+            "leg_l_thigh": ((42.0 * s, 0.0, 0.0), None),
+            "leg_r_thigh": ((36.0 * s, 0.0, 0.0), None),
+        }
+
+    def _tpose(_p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
+        return {
+            "wing_l_shoulder": ((6.0, +72.0, -82.0), None),
+            "wing_l_elbow": ((0.0, +6.0, -10.0), None),
+            "wing_l_wrist": ((0.0, +4.0, -6.0), None),
+            "wing_r_shoulder": ((6.0, -72.0, +82.0), None),
+            "wing_r_elbow": ((0.0, -6.0, +10.0), None),
+            "wing_r_wrist": ((0.0, -4.0, +6.0), None),
+        }
+
+    clips = [
+        ("idle", 24, _idle),
+        ("walk", 16, _walk),
+        ("run", 12, _run),
+        ("scratch", 20, _scratch),
+        ("eat", 24, _eat),
+        ("jump_flap", 20, _jump_flap),
+        ("attack", 16, _attack),
+        ("tpose", 6, _tpose),
+    ]
+    for cname, nf, fn in clips:
+        act = _create_action(arm_obj, cname, nf, fn)
+        track = arm_obj.animation_data.nla_tracks.new()
+        track.name = cname
+        strip = track.strips.new(cname, start=1, action=act)
+        strip.action_slot = act.slots[0]
+        track.mute = (cname != "idle")
+    arm_obj.animation_data.action = None
