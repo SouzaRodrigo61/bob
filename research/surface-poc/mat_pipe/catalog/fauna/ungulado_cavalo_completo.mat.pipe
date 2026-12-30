@@ -1,0 +1,10 @@
+material("ungulado_cavalo_completo")
+|> base("fur_short_velvet", tint=#7a4624, scale=1.1, rough_bias=-0.05, seed=530)
+|> zones(transition_width=0.055, organic_noise_amp=0.036,
+  zone("focinho_veludo", "organic_skin_pores", tint=#3a2c26, scale=1.3, rough_bias=-0.04),
+  zone("pelagem_corpo", "fur_short_velvet", tint=#7a4624, scale=1.1, piloerection=0.12),
+  zone("crina_cauda", "fur_layered", tint=#221c18, scale=0.9, piloerection=0.40),
+  zone("casco_corneo", "avian_beak_horn", tint=#36322c, scale=1.4, rough_bias=-0.06))
+|> weather(wetness=0.05, puddle=0.0, porosity=0.24)
+|> deform(regime="elastic", yield_stress_kpa=28.0, stiffness_kpa=110.0, recovery_rate=0.85)
+|> physical(friction=0.48, density_kg_m3=380.0, elasticity=0.50, flammability=0.40, acoustic="fur", bend_stiffness=0.26, stretch_resistance=0.64)
