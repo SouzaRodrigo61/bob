@@ -217,10 +217,10 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
 
     let mut col = m.color.lerp(m.color2, clamp(rl(0.18) + rl(0.56) * fc.height + rl(0.26) * fc.edge_rim, rl(0.0), rl(1.0)));
     let (mut face_mask, mut irid_rough) = (rl(0.0), rl(0.0));
-    let (p0g, p0v) = pl_noise3(local.mul(rl(460.0)));
-    let (p1g, p1v) = pl_noise3(local.mul(rl(1080.0)).add(vf(5.3, 2.1, 8.7)));
-    let pap_h = sstep(rl(0.18), rl(0.84), rl(0.56) * p0v + rl(0.44) * p1v);
-    let pap_g = p0g.mul(rl(0.55)).add(p1g.mul(rl(0.85)));
+    let (p0g, p0v) = pl_noise3(local.mul(rl(920.0)));
+    let (p1g, p1v) = pl_noise3(local.mul(rl(1840.0)).add(vf(5.3, 2.1, 8.7)));
+    let pap_h = sstep(rl(0.22), rl(0.80), rl(0.56) * p0v + rl(0.44) * p1v);
+    let pap_g = p0g.mul(rl(0.25)).add(p1g.mul(rl(0.35)));
     if tract_mode > rl(0.5) && tract_mode < rl(1.5) {
         let c_breast = vf(0.006, 0.007, 0.009).lerp(vf(0.020, 0.022, 0.026), fc.height).lerp(vf(0.072, 0.028, 0.008), fc.edge_rim * rl(0.42));
         let c_back = vf(0.036, 0.007, 0.002).lerp(vf(0.165, 0.038, 0.006), clamp(fc.height + rl(0.16) * fc.edge_rim, rl(0.0), rl(1.0)));
@@ -228,11 +228,11 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
         let m_back = sstep(rl(-0.06), rl(0.34), hy + warp_n * rl(0.18)) * sstep(rl(0.24), rl(0.50), hz + warp_n * rl(0.12));
         let m_hackle = sstep(rl(0.40), rl(0.64), hz + warp_n * rl(0.16)) * sstep(rl(0.28), rl(-0.08), hy + warp_n * rl(0.18));
         let m_wing = sstep(rl(0.44), rl(0.54), local.x.abs() / half_h) * sstep(rl(0.26), rl(0.38), hz);
-        face_mask = sstep(rl(0.76), rl(0.85), hz) * sstep(rl(0.99), rl(0.92), hz) * sstep(rl(-0.18), rl(-0.32), hy);
+        face_mask = sstep(rl(0.81), rl(0.87), hz) * sstep(rl(0.95), rl(0.90), hz) * sstep(rl(-0.68), rl(-0.78), hy);
         col = c_breast.lerp(c_back, pl_height_blend(fc.height, fc.height * rl(0.95) + rl(0.08), fmax(m_back, m_wing), rl(0.22)));
         col = col.lerp(c_hackle, pl_height_blend(fc.height, fc.height + rl(0.14), fmax(m_hackle, m_back * sstep(rl(0.12), rl(0.38), hy)), rl(0.20)));
-        col = col.lerp(c_back.mul(rl(0.92)), pl_height_blend(fc.height, fc.height + rl(0.08), sstep(rl(0.74), rl(0.88), hz + warp_n * rl(0.08)), rl(0.18)));
-        col = col.lerp(vf(0.115, 0.008, 0.008).lerp(vf(0.320, 0.018, 0.016), pap_h), face_mask);
+        col = col.lerp(c_hackle.mul(rl(0.88)), pl_height_blend(fc.height, fc.height + rl(0.08), sstep(rl(0.74), rl(0.88), hz + warp_n * rl(0.08)), rl(0.18)));
+        col = col.lerp(vf(0.240, 0.014, 0.014).lerp(vf(0.540, 0.032, 0.028), pap_h), face_mask);
     } else if tract_mode >= rl(1.5) && tract_mode < rl(2.5) {
         let c_torso = vf(0.048, 0.014, 0.005).lerp(vf(0.175, 0.058, 0.016), clamp(fc.height * rl(0.85) + rl(0.20) * fc.edge_rim, rl(0.0), rl(1.0)));
         let c_neck = vf(0.062, 0.018, 0.005).lerp(vf(0.24, 0.085, 0.022), clamp(rl(0.25) + rl(0.52) * fc.barbs + rl(0.20) * fc.rachis, rl(0.0), rl(1.0)));
@@ -252,8 +252,8 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
             col = col.lerp(vf(0.004, 0.016, 0.028).add(iv.hadamard(vf(0.004, 0.044, 0.072))), m_bar);
             irid_rough = rl(0.68) - rl(0.18) * m_bar;
         } else {
-            col = m.color.lerp(m.color2, clamp(rl(0.16) + rl(0.48) * fc.height, rl(0.0), rl(1.0))).add(iv.hadamard(vf(0.004, 0.048, 0.038)).mul(broad * (rl(0.42) + rl(0.58) * fc.barbs))).mul(rl(0.18) + rl(0.82) * broad);
-            irid_rough = rl(0.92) - rl(0.34) * broad;
+            col = m.color.lerp(m.color2, clamp(rl(0.16) + rl(0.48) * fc.height, rl(0.0), rl(1.0))).add(iv.hadamard(vf(0.001, 0.034, 0.015)).mul(broad * (rl(0.42) + rl(0.58) * fc.barbs))).mul(rl(0.12) + rl(0.88) * broad);
+            irid_rough = rl(0.52) - rl(0.18) * broad;
         }
     }
 
