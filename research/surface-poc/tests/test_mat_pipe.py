@@ -19,6 +19,7 @@ DEFORM_SLANG = MAT_PIPE_DIR / "deform_stamp.slang"
 MAT_PIPE_PY = MAT_PIPE_DIR / "mat_pipe.py"
 
 sys.path.insert(0, str(MAT_PIPE_DIR))
+import mat_cook  # noqa: E402
 import mat_pipe  # noqa: E402
 
 
@@ -58,7 +59,7 @@ def _load_contract(rel_path: str) -> dict:
 
 class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
     def test_catalog_structure_and_file_sizes(self) -> None:
-        expected = {"biomes": 17, "rooms": 12, "wearables": 8, "fauna": 14, "world": 5}
+        expected = {"biomes": 17, "rooms": 12, "wearables": 8, "fauna": 15, "world": 5}
         total = 0
         for sub, count in expected.items():
             d = CATALOG_DIR / sub
@@ -69,7 +70,7 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             for f in files:
                 self.assertLess(f.stat().st_size, 1024, f"{f.name} exceeds 1 KB")
             total += len(files)
-        self.assertEqual(total, 56)
+        self.assertEqual(total, 57)
 
     def test_all_31_archetypes_registered_and_resolved(self) -> None:
         materials_dir = SURFACE_POC_DIR / "materials"
@@ -88,7 +89,7 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
 
     def test_all_56_recipes_parse_validate_physical_and_emit(self) -> None:
         files = sorted(CATALOG_DIR.rglob("*.mat.pipe"))
-        self.assertEqual(len(files), 56)
+        self.assertEqual(len(files), 57)
         seen: set[str] = set()
         covered_archetypes: set[str] = set()
         for f in files:
@@ -98,6 +99,9 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             covered_archetypes.add(rec.base["archetype"])
             if rec.overlay:
                 covered_archetypes.add(rec.overlay["archetype"])
+            if rec.zones:
+                for z in rec.zones["items"]:
+                    covered_archetypes.add(z["archetype"])
             contract = mat_pipe.validate_recipe(rec)
             self.assertEqual(contract["schema"], "bob.material_dynamic_contract.v1")
             self.assertIn(contract["deform"]["regime"], ("rigid", "elastic", "granular", "cohesive"))
@@ -114,7 +118,7 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             self.assertTrue(0.0 <= phys["stretch_resistance"] <= 1.0, f"{f.name}: invalid stretch_resistance")
             wrapper = mat_pipe.emit_slang_wrapper(rec, contract)
             self.assertIn("evalMatPipeRecipe", wrapper)
-            self.assertLessEqual(len(wrapper.splitlines()), 85)
+            self.assertLessEqual(len(wrapper.splitlines()), 160 if rec.zones else 85)
         self.assertEqual(len(covered_archetypes), 31, f"Missing catalog coverage for: {sorted(set(mat_pipe.ARCHETYPES) - covered_archetypes)}")
 
     def test_physical_profile_defaults_and_validation(self) -> None:
@@ -370,6 +374,60 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
                 self.assertLess(res["total_wall_time_s"], 3.0)
                 closeup = Path(res["renders"]["closeup"])
                 self.assertTrue(closeup.is_file() and _png_is_non_black(closeup))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_multizone_dsl_codegen_and_zero_new_slang(self) -> None:
+        # Zero new .slang files in mat_pipe/ (only deform_stamp.slang)
+        self.assertEqual([p.name for p in sorted(MAT_PIPE_DIR.rglob("*.slang"))], ["deform_stamp.slang"])
+        galo_path = CATALOG_DIR / "fauna/galo_adulto_completo.mat.pipe"
+        self.assertLess(galo_path.stat().st_size, 1024)
+        rec = mat_pipe.parse_mat_pipe(galo_path.read_text(encoding="utf-8"))
+        contract = mat_pipe.validate_recipe(rec)
+        self.assertIsNotNone(contract["zones"])
+        names = [z["name"] for z in contract["zones"]["items"]]
+        self.assertEqual(names, ["crista_barbela", "rosto_penugem", "bico_corneo", "pescoco_hackles", "corpo_asa_cauda", "pata_podoteca"])
+        self.assertAlmostEqual(contract["zones"]["transition_width"], 0.065, places=4)
+        self.assertAlmostEqual(contract["zones"]["organic_noise_amp"], 0.042, places=4)
+        wrapper = mat_pipe.emit_slang_wrapper(rec, contract)
+        self.assertIn("evalMatPipeZone", wrapper)
+        self.assertIn("mk_fbm_tile", wrapper)
+        for bad in (
+            'material("z1") |> base("granite") |> zones(transition_width=0.9, zone("a", "granite"), zone("b", "wood"))',
+            'material("z2") |> base("granite") |> zones(zone("only_one", "granite"))',
+            'material("z3") |> base("granite") |> zones(zone("a", "unknown_arch"), zone("b", "wood"))',
+        ):
+            with self.assertRaises(ValueError):
+                mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
+
+    def test_unified_cooker_multizone_pbr_bc7_glb_and_showcase(self) -> None:
+        tmp = Path("/tmp/bob-runs/test-mat-cook-e2e")
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            galo_path = CATALOG_DIR / "fauna/galo_adulto_completo.mat.pipe"
+            prof = mat_cook.cook_recipe(galo_path, tmp, res=512, bc7=True, glb=True, showcase=True)
+            self.assertEqual(prof["material"], "galo_adulto_completo")
+            self.assertEqual(prof["resolution"], 512)
+            self.assertLess(prof["timing_ms"]["total_ms"], 15000.0)
+            self.assertTrue((tmp / "physical_profile.json").is_file())
+            for k in ("albedo", "normal", "orm", "height"):
+                p = Path(prof["maps"][k])
+                self.assertTrue(p.is_file() and p.stat().st_size > 1000, f"Missing/empty map: {k}")
+            self.assertTrue(_png_is_non_black(Path(prof["maps"]["albedo"])))
+            self.assertTrue(_png_is_non_black(Path(prof["maps"]["normal"])))
+            for k in ("closeup", "silhouette_edge"):
+                sp = Path(prof["showcase"][k])
+                self.assertTrue(sp.is_file() and _png_is_non_black(sp), f"Showcase {k} invalid")
+            expected_bc7 = (512 // 4) * (512 // 4) * 16
+            self.assertEqual(prof["bc7"]["bytes_each"], expected_bc7)
+            self.assertEqual(Path(prof["bc7"]["albedo_rough"]).stat().st_size, expected_bc7)
+            self.assertEqual(Path(prof["bc7"]["normal_ao"]).stat().st_size, expected_bc7)
+            glb_p = Path(prof["glb"])
+            self.assertTrue(glb_p.is_file())
+            gltf = mat_cook.validate_glb(glb_p)
+            self.assertEqual(gltf["asset"]["version"], "2.0")
+            self.assertEqual(gltf["materials"][0]["extras"]["bob_material_physical"]["acoustic"], "feather")
+            self.assertEqual(len(gltf["materials"][0]["extras"]["bob_zones"]["items"]), 6)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

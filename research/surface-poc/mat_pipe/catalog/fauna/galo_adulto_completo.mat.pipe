@@ -1,0 +1,12 @@
+material("galo_adulto_completo")
+|> base("avian_hackle_saddle", tint=#c86424, scale=1.2, rough_bias=-0.04, seed=420)
+|> zones(transition_width=0.065, organic_noise_amp=0.042,
+  zone("crista_barbela", "organic_skin_pores", tint=#b82824, scale=1.3, rough_bias=-0.05),
+  zone("rosto_penugem", "down_plumage_variants", tint=#d87c34, scale=1.1, piloerection=0.35),
+  zone("bico_corneo", "avian_beak_horn", tint=#c9a45c, scale=1.4, rough_bias=-0.06),
+  zone("pescoco_hackles", "avian_hackle_saddle", tint=#cc6822, scale=1.2, piloerection=0.45),
+  zone("corpo_asa_cauda", "avian_flight_tail_feather", tint=#223a32, scale=1.0, style=0.6),
+  zone("pata_podoteca", "avian_podotheca", tint=#c8a252, scale=1.2, rough_bias=0.02))
+|> weather(wetness=0.06, puddle=0.0, porosity=0.30)
+|> deform(regime="elastic", yield_stress_kpa=16.0, stiffness_kpa=82.0, recovery_rate=0.88)
+|> physical(friction=0.38, density_kg_m3=320.0, elasticity=0.56, flammability=0.36, acoustic="feather", bend_stiffness=0.28, stretch_resistance=0.66)
