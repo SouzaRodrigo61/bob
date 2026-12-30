@@ -16,95 +16,95 @@ MaterialEcoTraits defaultFurShortVelvetEcoTraits(uint seed = 42u) {
 
 static float3 fsv_coat_sheen(float align_sig, float wave_sig, float gloss, float3 tint) {
     float a = saturate(align_sig), w = saturate(wave_sig), g = saturate(gloss);
-    float spec_band  = pow(max(a, 1e-4f), lerp(3.2f, 9.5f, g)) * (0.35f + 0.65f * g);
-    float velvet_rim = pow(max(w, 1e-4f), 2.0f) * lerp(0.44f, 0.22f, g);
-    return max(tint, float3(0.0f)) * saturate(spec_band * 0.68f + velvet_rim * 0.34f);
+    float spec_band  = pow(max(a, 1e-4f), lerp(3.4f, 10.0f, g)) * (0.35f + 0.65f * g);
+    float velvet_rim = pow(max(w, 1e-4f), 2.0f) * lerp(0.42f, 0.20f, g);
+    return max(tint, float3(0.0f)) * saturate(spec_band * 0.72f + velvet_rim * 0.32f);
 }
 
-struct FsvMicroVelvetOut {
-    float  height;   // [0, 1] continuous dense short-hair elevation (zero coarse gaps)
-    float  tip_t;    // [0, 1] root-to-tip coordinate along each short hair
-    float  strand;   // [0, 1] crisp individual hair-shaft filament signal
-    float2 root_off; // continuous small offset toward follicle root (never wrapped)
+struct FsvHairAccum {
+    float  w_sum;
+    float  h_sum;
+    float  tip_sum;
+    float  crown_sum;
+    float  id_sum;
+    float  max_z;
+    float2 root_off_sum;
 };
 
-// Ultra-dense overlapping short-hair micro-tuft carpet (5-18 mm sleek hairs).
-static FsvMicroVelvetOut fsv_velvet_layer(
-    float2 uv_flow, int2 period, float splay_rad, float curve_amp, float pilo, float micro_n, uint seed
+// High-sharpness soft-max imbricated individual short-hair shafts (anti-aliased,
+// zero carpet-pixel aliasing AND zero painterly smear). Carries follicle root_off
+// so rosette melanin advects naturally hair-by-hair.
+static void fsv_eval_hair_layer(
+    float2 uv_flow, int2 period, float splay_rad, float layer_z, float pilo,
+    float flow_twist, uint seed, inout FsvHairAccum acc
 ) {
-    int2 per = max(period, int2(4, 4));
+    int2 per = max(period, int2(8, 8));
     float2 fper = float2(per), inv_per = rcp(fper);
     float2 q = frac(uv_flow) * fper;
     int2 base = clamp(int2(floor(q)), int2(0, 0), per - int2(1, 1));
     float2 f = q - float2(base);
 
-    float w_sum = 0.0f, h_sum = 0.0f, tip_sum = 0.0f, str_sum = 0.0f, max_h = 0.0f;
-    float2 root_off_sum = float2(0.0f, 0.0f);
-
-    for (int dy = -2; dy <= 1; ++dy) {
+    for (int dy = -1; dy <= 0; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
             int2 cell = mk_wrap_i2(base + int2(dx, dy), per);
             float2 rnd = mk_hash22(cell, seed + 17u);
-            float r_a = mk_hash21(cell, seed + 53u), r_l = mk_hash21(cell, seed + 89u), r_s = mk_hash21(cell, seed + 131u);
+            float r_a = mk_hash21(cell, seed + 53u);
+            float r_l = mk_hash21(cell, seed + 89u);
+            float r_w = mk_hash21(cell, seed + 131u);
+            float r_id = mk_hash21(cell, seed + 197u);
 
-            float stag = ((cell.y & 1) != 0) ? 0.48f : 0.0f;
-            float2 root_pt = float2(float(dx) + stag, float(dy)) + lerp(float2(0.06f), float2(0.94f), rnd);
+            float stag = ((cell.y & 1) != 0) ? 0.50f : 0.0f;
+            float2 root_pt = float2(float(dx) + stag, float(dy))
+                           + lerp(float2(0.06f, 0.06f), float2(0.94f, 0.94f), rnd);
             float2 diff = f - root_pt;
-            float2 loc = mk_rot2(diff, (r_a - 0.5f) * 2.0f * splay_rad);
+            float ang = flow_twist + (r_a - 0.5f) * 2.0f * splay_rad;
+            float2 loc = mk_rot2(diff, ang);
 
-            float len_i = lerp(1.12f, 1.50f, r_l), wid_i = lerp(0.74f, 1.10f, r_s);
+            // Strictly <= 1.00 cell length so hairs vanish before dy = -2 (exact periodic)
+            float len_i = lerp(0.72f, 1.00f, r_l);
             float t = loc.y / len_i;
-            if (t < -0.08f || t > 1.06f) continue;
+            if (t < -0.02f || t > 1.02f) continue;
 
             float t_cl = saturate(t);
-            float bend = (r_s - 0.5f) * 2.0f * curve_amp * wid_i;
-            float lx = loc.x - bend * t_cl * (0.35f + 0.65f * t_cl);
+            float bend = (r_w - 0.5f) * 0.28f;
+            float lx = loc.x - bend * t_cl * t_cl;
 
-            float w_prof = wid_i * (0.24f + 0.76f * pow(max(1.0f - t_cl * 0.86f, 1e-4f), 0.58f));
-            float side = abs(lx) / max(w_prof, 0.07f);
-            if (side > 1.24f) continue;
+            // Fine silky tapered hair shaft with anti-aliased edge
+            float wid_i = lerp(0.32f, 0.54f, r_w) * (1.0f - 0.72f * t_cl * t_cl);
+            float side = abs(lx) / max(wid_i, 0.04f);
+            if (side >= 1.05f) continue;
 
-            float sf = lerp(3.0f, 5.2f, r_a);
-            float s1 = 0.5f + 0.5f * sin((lx * sf + r_s * 17.3f + micro_n * 3.8f) * MK_TAU);
-            float strand = saturate(micro_n * 0.64f + s1 * 0.36f);
+            float aa = (1.0f - smoothstep(0.62f, 1.04f, side))
+                     * smoothstep(-0.02f, 0.12f, t)
+                     * (1.0f - smoothstep(0.80f, 1.02f, t));
+            if (aa <= 1e-4f) continue;
 
-            float lat_m  = 1.0f - smoothstep(0.32f, 1.14f, side + (strand - 0.5f) * 0.28f);
-            float root_m = smoothstep(-0.06f, 0.20f, t);
-            float tip_m  = 1.0f - smoothstep(0.56f + (strand - 0.5f) * 0.34f, 1.05f, t);
-            float cov = saturate(lat_m * root_m * tip_m);
-            if (cov <= 1e-4f) continue;
+            float crown = sqrt(saturate(1.0f - min(side * side, 1.0f)));
+            float lift = smoothstep(0.0f, 0.48f, t_cl) * lerp(0.50f, 1.0f, pilo);
+            float h_loc = saturate(0.24f + 0.36f * lift + 0.40f * crown);
 
-            float crown = sqrt(saturate(1.0f - min(side * side * 0.78f, 1.0f)));
-            float lift  = smoothstep(0.0f, 0.52f, t_cl) * lerp(0.55f, 1.0f, pilo);
-            float loc_h = saturate(0.26f + 0.36f * lift + 0.20f * crown + (strand - 0.5f) * 0.32f);
-
-            float z_pri = -float(dy) * 0.34f + loc_h * 0.90f + (r_l - 0.5f) * 0.26f;
-            float w = cov * exp2(clamp(z_pri * 5.0f, -9.0f, 9.0f));
-            w_sum += w; h_sum += w * loc_h; tip_sum += w * t_cl; str_sum += w * strand;
-            root_off_sum += w * (-diff * inv_per);
-            max_h = max(max_h, loc_h);
+            // Sharp soft-max depth priority (keeps top 1-2 hairs crisp without binary aliasing)
+            float z_val = layer_z + (-float(dy) * 0.30f) + t_cl * 0.44f + r_l * 0.30f + crown * 0.22f;
+            float w = aa * exp2(clamp((z_val - 0.65f) * 11.0f, -12.0f, 12.0f));
+            acc.w_sum        += w;
+            acc.h_sum        += w * h_loc;
+            acc.tip_sum      += w * t_cl;
+            acc.crown_sum    += w * crown;
+            acc.id_sum       += w * r_id;
+            acc.root_off_sum += w * (-diff * inv_per);
+            acc.max_z         = max(acc.max_z, z_val);
         }
     }
-
-    float inv_w = (w_sum > 1e-5f) ? rcp(w_sum) : 0.0f;
-    FsvMicroVelvetOut o;
-    o.height   = (w_sum > 1e-5f) ? saturate(lerp(h_sum * inv_w, max_h, 0.32f)) : (0.35f + 0.25f * micro_n);
-    o.tip_t    = (w_sum > 1e-5f) ? saturate(tip_sum * inv_w) : 0.5f;
-    o.strand   = (w_sum > 1e-5f) ? saturate(str_sum * inv_w) : micro_n;
-    o.root_off = (w_sum > 1e-5f) ? (root_off_sum * inv_w) : float2(0.0f, 0.0f);
-    return o;
 }
 
 struct FsvRosetteOut {
-    float spot_mask;   // [0, 1] soft-feathered dark melanin rosette/spot mask
+    float spot_mask;   // [0, 1] dark melanin rosette/spot mask evaluated at follicle root
     float core_mask;   // [0, 1] warm tawny-amber interior inside broken rosette rings
     float var_id;      // [0, 1] per-rosette organic shade variation
 };
 
-// Organic tileable leopard/jaguar rosette & spot melanin field (soft furry edges, zero slop).
-static FsvRosetteOut fsv_rosette_layer(
-    float2 uv_pat, int2 period, float fill_scale, float hair_fuzz, uint seed
-) {
+// Organic tileable leopard/jaguar rosette & spot melanin field (compact plump rosettes).
+static FsvRosetteOut fsv_rosette_layer(float2 uv_pat, int2 period, float fill_scale, uint seed) {
     int2 per = max(period, int2(2, 2));
     float2 q = frac(uv_pat) * float2(per);
     int2 base = clamp(int2(floor(q)), int2(0, 0), per - int2(1, 1));
@@ -118,29 +118,27 @@ static FsvRosetteOut fsv_rosette_layer(
             float r_t = mk_hash21(cell, seed + 53u), r_s = mk_hash21(cell, seed + 97u);
             float r_a = mk_hash21(cell, seed + 149u), r_g = mk_hash21(cell, seed + 211u);
 
-            float stag = ((cell.y & 1) != 0) ? 0.44f : 0.0f;
-            float2 ctr = float2(float(dx) + stag, float(dy)) + lerp(float2(0.06f), float2(0.94f), rnd);
-            float2 loc = mk_rot2(f - ctr, (r_a - 0.5f) * 1.25f);
-            loc.x *= lerp(0.80f, 1.32f, r_s);
-            loc.y *= rcp(max(lerp(0.84f, 1.28f, r_g), 0.25f));
+            float stag = ((cell.y & 1) != 0) ? 0.45f : 0.0f;
+            float2 ctr = float2(float(dx) + stag, float(dy)) + lerp(float2(0.08f), float2(0.92f), rnd);
+            float2 loc = mk_rot2(f - ctr, (r_a - 0.5f) * 1.45f);
+            loc.x *= lerp(0.86f, 1.24f, r_s);
+            loc.y *= rcp(max(lerp(0.88f, 1.22f, r_g), 0.25f));
 
             float r = length(loc), phi = atan2(loc.y, loc.x);
             float lobe = 1.0f + 0.14f * sin(phi * 2.0f + r_a * MK_TAU) + 0.09f * cos(phi * 3.0f - r_g * MK_TAU);
-            float rad = lerp(0.32f, 0.48f, r_s) * fill_scale * lobe;
+            float rad = lerp(0.32f, 0.47f, r_s) * fill_scale * lobe;
             float rn = r / max(rad, 0.08f);
-            if (rn > 1.48f) continue;
+            if (rn > 1.36f) continue;
 
-            // ~54% plump broken C/ring rosettes with tawny core, ~46% plump soft solid spots
-            float is_rosette = step(0.46f, r_t);
-            float rn_f = rn + (hair_fuzz - 0.5f) * 0.34f;
-            float outer_m = 1.0f - smoothstep(0.48f, 1.22f, rn_f);
-            float inner_hole = 1.0f - smoothstep(0.16f, 0.54f, rn_f);
+            float is_rosette = step(0.45f, r_t);
+            float outer_m = 1.0f - smoothstep(0.60f, 1.12f, rn);
+            float inner_hole = 1.0f - smoothstep(0.20f, 0.54f, rn);
 
             float arc_freq = (r_g > 0.52f) ? 2.0f : 1.0f;
             float arc_wave = 0.5f + 0.5f * cos(phi * arc_freq + r_a * MK_TAU);
-            float ring_break = smoothstep(0.04f, 0.44f, arc_wave + 0.32f * (1.0f - rn));
-            float ring_m = saturate((outer_m - inner_hole * 0.84f) * ring_break);
-            float solid_m = 1.0f - smoothstep(0.34f, 1.08f, rn_f * 1.08f);
+            float ring_break = smoothstep(0.05f, 0.42f, arc_wave + 0.30f * (1.0f - rn));
+            float ring_m = saturate((outer_m - inner_hole * 0.86f) * ring_break);
+            float solid_m = 1.0f - smoothstep(0.44f, 1.02f, rn * 1.06f);
 
             float spot_m = lerp(solid_m, ring_m, is_rosette);
             float core_m = inner_hole * is_rosette;
@@ -167,113 +165,127 @@ MaterialEvalOut evalFurShortCoat(
     float fd_len = length(fd);
     float2 dir = (fd_len > 1e-5f) ? (fd / fd_len) : float2(0.0f, 1.0f);
     float2 perp = float2(dir.y, -dir.x);
-    float2 uv_flow = float2(dot(uv, perp), dot(uv, dir));
+    float2 uv_flow = frac(float2(dot(uv, perp), dot(uv, dir)));
 
-    // 2. Gentle organic sweeping pelt / muscular whorl flow field (exact-periodic)
-    float warp_amp = (ctype == 1u) ? 0.068f : 0.084f;
+    // 2. Organic sweeping pelt / muscular whorl flow field
+    float warp_amp = (ctype == 1u) ? 0.068f : 0.072f;
     float2 uv_macro = mk_domain_warp_tile(uv_flow, int2(2, 2), warp_amp, seed + 11u);
     float3 swirl_g = mk_vnoise_tile_grad(uv_macro, int2(3, 3), seed + 31u);
     float2 uv_coat = frac(uv_macro + float2(swirl_g.z, -swirl_g.y) * ((ctype == 1u) ? 0.015f : 0.012f));
 
-    float skin_contour = mk_fbm_tile(uv_macro, int2(3, 2), 3, 0.55f, seed + 47u);
+    // Organic pelt flow twist (+/- 28 deg feline, +/- 15 deg equine) breaks vertical comb FFT
+    float flow_twist = (mk_fbm_tile(uv_macro, int2(3, 3), 2, 0.5f, seed + 37u) - 0.5f) * ((ctype == 1u) ? 0.52f : 0.96f);
+    float skin_contour = mk_fbm_tile(uv_macro, int2(3, 2), 3, 0.56f, seed + 47u);
     float coat_mottle  = mk_fbm_tile(uv_macro, int2(4, 3), 3, 0.56f, seed + 71u);
-    float micro_patch  = mk_fbm_tile(uv_coat, int2(17, 13), 3, 0.55f, seed + 89u);
+    float comb_wave    = mk_fbm_tile(uv_coat, int2(11, 5), 2, 0.52f, seed + 89u);
 
-    // 3. Crisp broadband criss-crossing short-hair bed + 3 overlapping prime-period velvet layers
-    float2 uv_bed = mk_domain_warp_tile(uv_coat, int2(13, 11), lerp(0.026f, 0.044f, pilo), seed + 101u);
-    float2 uv_sL = float2(uv_bed.x + 0.50f * uv_bed.y, uv_bed.y);
-    float2 uv_sR = float2(uv_bed.x - 0.50f * uv_bed.y, uv_bed.y);
-    float bed_l = mk_ridged_tile(uv_sL, int2(236, 137), 2, 0.56f, seed + 151u);
-    float bed_r = mk_ridged_tile(uv_sR, int2(292, 173), 2, 0.56f, seed + 193u);
-    float h_fine  = mk_vnoise_tile(uv_bed + float2(0.17f, 0.31f), int2(487, 293), seed + 271u);
-    float h_grain = mk_vnoise_tile(uv_bed + float2(0.43f, 0.19f), int2(797, 491), seed + 293u);
-    float micro_n = saturate(max(bed_l, bed_r * 0.94f) * 0.42f + h_fine * 0.30f + h_grain * 0.28f);
+    // 3. Anti-aliased high-frequency individual short hair shafts (4 prime-period layers)
+    //    + crisp broadband micro-hair filament bed for silky 2048px fidelity.
+    float splay_a = lerp((ctype == 1u) ? 0.14f : 0.34f, 0.58f, pilo);
+    float2 uv_sL = float2(uv_coat.x + 0.25f * uv_coat.y, uv_coat.y);
+    float2 uv_sR = float2(uv_coat.x - 0.25f * uv_coat.y, uv_coat.y);
+    float micro_l = mk_ridged_tile(uv_sL, int2(356, 89), 2, 0.55f, seed + 107u);
+    float micro_r = mk_ridged_tile(uv_sR, int2(444, 113), 2, 0.55f, seed + 139u);
+    float micro_g = mk_vnoise_tile(uv_coat + float2(0.31f, 0.17f), int2(821, 223), seed + 167u);
+    float micro_hair = saturate(max(micro_l, micro_r * 0.94f) * 0.55f + micro_g * 0.45f);
 
-    float splay_a = lerp((ctype == 1u) ? 0.18f : 0.42f, 0.64f, pilo);
-    float curv_a  = (ctype == 1u) ? 0.22f : 0.46f;
-    int2 p0 = (ctype == 1u) ? int2(43, 31) : int2(29, 23);
-    int2 p1 = (ctype == 1u) ? int2(67, 53) : int2(47, 37);
-    int2 p2 = (ctype == 1u) ? int2(97, 79) : int2(73, 59);
-    FsvMicroVelvetOut V0 = fsv_velvet_layer(uv_coat, p0, splay_a, curv_a, pilo, micro_n, seed + 311u);
-    FsvMicroVelvetOut V1 = fsv_velvet_layer(uv_coat + float2(0.31f, 0.57f), p1, splay_a * 1.10f, curv_a * 1.10f, pilo, micro_n, seed + 409u);
-    FsvMicroVelvetOut V2 = fsv_velvet_layer(uv_coat + float2(0.67f, 0.19f), p2, splay_a * 1.18f, curv_a * 1.15f, pilo, micro_n, seed + 521u);
+    FsvHairAccum acc = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, float2(0.0f, 0.0f) };
+    int2 p0 = (ctype == 1u) ? int2(293, 59) : int2(229, 47);
+    int2 p1 = (ctype == 1u) ? int2(389, 73) : int2(317, 61);
+    int2 p2 = (ctype == 1u) ? int2(491, 97) : int2(419, 83);
+    int2 p3 = (ctype == 1u) ? int2(613, 127) : int2(523, 107);
 
-    float h_velvet = saturate(V0.height * 0.36f + V1.height * 0.36f + V2.height * 0.28f);
-    float tip_eff  = saturate(V0.tip_t * 0.34f + V1.tip_t * 0.36f + V2.tip_t * 0.30f);
-    float hair_sig = saturate((V0.strand * 0.34f + V1.strand * 0.34f + V2.strand * 0.32f) * 0.56f + micro_n * 0.44f);
+    fsv_eval_hair_layer(uv_coat,                        p0, splay_a,         0.00f, pilo, flow_twist, seed + 211u, acc);
+    fsv_eval_hair_layer(uv_coat + float2(0.37f, 0.19f), p1, splay_a * 1.08f, 0.14f, pilo, flow_twist, seed + 307u, acc);
+    fsv_eval_hair_layer(uv_coat + float2(0.61f, 0.53f), p2, splay_a * 1.15f, 0.28f, pilo, flow_twist, seed + 401u, acc);
+    fsv_eval_hair_layer(uv_coat + float2(0.13f, 0.79f), p3, splay_a * 1.22f, 0.40f, pilo, flow_twist, seed + 509u, acc);
 
-    float comb_wave = mk_fbm_tile(uv_coat, int2(11, 5), 2, 0.52f, seed + 461u);
-    float bristle_n = mk_ridged_tile(uv_bed + float2(0.37f, 0.19f), int2(148, 83), 2, 0.56f, seed + 499u);
-    float hair_lift = lerp(h_velvet, saturate(h_velvet * 0.56f + bristle_n * 0.44f), pilo);
+    float inv_w   = (acc.w_sum > 1e-5f) ? rcp(acc.w_sum) : 0.0f;
+    float h_shaft = (acc.w_sum > 1e-5f) ? saturate(acc.h_sum * inv_w) : (0.24f + 0.28f * micro_hair);
+    float tip_t   = (acc.w_sum > 1e-5f) ? saturate(acc.tip_sum * inv_w) : (0.30f + 0.35f * micro_g);
+    float crown   = (acc.w_sum > 1e-5f) ? saturate(acc.crown_sum * inv_w) : (micro_hair * 0.65f);
+    float hair_id = (acc.w_sum > 1e-5f) ? saturate(acc.id_sum * inv_w) : micro_g;
+    float2 root_off = (acc.w_sum > 1e-5f) ? (acc.root_off_sum * inv_w) : float2(0.0f, 0.0f);
 
-    // 4. Micro AO & Cavity: continuous high AO when sleek; piloerection reveals deeper dark roots
-    float ao_floor = lerp((ctype == 1u) ? 0.78f : 0.72f, 0.34f, pilo);
-    float root_expose = smoothstep(0.08f, 0.84f, hair_lift * 0.58f + tip_eff * 0.42f);
-    float ao = clamp(lerp(ao_floor, 1.0f, root_expose) * (0.86f + 0.14f * skin_contour), 0.30f, 1.0f);
-    float cavity = saturate((1.0f - root_expose) * lerp(0.28f, 0.84f, pilo));
+    float strand_sig = saturate(crown * 0.62f + micro_hair * 0.38f);
+    float bristle_n = mk_ridged_tile(uv_coat + float2(0.23f, 0.41f), int2(193, 97), 2, 0.56f, seed + 599u);
+    float hair_lift = lerp(h_shaft, saturate(h_shaft * 0.60f + bristle_n * 0.40f), pilo);
 
-    // 5. Coat Coloration, Soft Furry Spot Relief & Anisotropic Sheen
-    float spot_bump_scale = 1.0f;
+    // 4. Micro AO & Cavity: continuous high AO on sleek coat; piloerection reveals dark roots
+    float ao_floor = lerp((ctype == 1u) ? 0.76f : 0.70f, 0.32f, pilo);
+    float root_expose = smoothstep(0.06f, 0.86f, hair_lift * 0.56f + tip_t * 0.44f);
+    float ao = clamp(lerp(ao_floor, 1.0f, root_expose) * (0.84f + 0.16f * skin_contour), 0.28f, 1.0f);
+    float cavity = saturate((1.0f - root_expose) * lerp(0.26f, 0.84f, pilo));
+
+    // 5. Coat Coloration, Hair-by-Hair Melanin Advection & Micro-Sparkle Sheen
+    float spot_bump = 1.0f;
     float3 alb = float3(0.30f, 0.20f, 0.10f);
     float rough = 0.55f;
 
     if (ctype == 0u) {
         // --- MODE 0: Feline Short Velvet (Leopard / Jaguar / Cat / Puma) ---
-        float2 root_shift = (V0.root_off * 0.35f + V1.root_off * 0.35f + V2.root_off * 0.30f) * 0.42f;
-        float2 uv_pat = frac(uv_coat + root_shift + float2((h_fine - 0.5f) * 0.004f, (hair_sig - 0.5f) * 0.006f));
-        float hair_fuzz = saturate(hair_sig * 0.56f + h_grain * 0.44f);
+        float2 uv_pat_base = mk_domain_warp_tile(uv_flow, int2(2, 2), 0.044f, seed + 11u);
+        float2 uv_follicle = frac(uv_pat_base + root_off * 0.85f);
+        FsvRosetteOut R0 = fsv_rosette_layer(uv_follicle, int2(15, 13), 1.18f, seed + 641u);
 
-        // Single cohesive plump rosette layer (zero thin filler-crack slop)
-        FsvRosetteOut R0 = fsv_rosette_layer(uv_pat, int2(13, 11), 1.18f, hair_fuzz, seed + 613u);
-        float spot_mask = smoothstep(0.06f, 0.90f, R0.spot_mask + (hair_fuzz - 0.5f) * 0.26f);
-        float core_mask = saturate(R0.core_mask * (1.0f - spot_mask * 0.86f));
-        // Soften bump inside dark spots so they read as plush velvet, not crinkled leather
-        spot_bump_scale = lerp(1.0f, 0.58f, spot_mask);
+        // Natural 2-zone hair-by-hair rosette edge (dark melanin core + warm chocolate halo)
+        float raw_spot = R0.spot_mask + (hair_id - 0.5f) * 0.26f + (micro_hair - 0.5f) * 0.12f;
+        float spot_mask = smoothstep(0.26f, 0.72f, raw_spot);
+        float halo_mask = smoothstep(0.10f, 0.46f, raw_spot) * (1.0f - spot_mask);
+        float core_mask = saturate(R0.core_mask * (1.0f - spot_mask * 0.90f));
+        spot_bump = lerp(1.0f, 0.65f, spot_mask);
 
-        float3 col_under = float3(0.11f, 0.058f, 0.016f), col_ochre = float3(0.42f, 0.245f, 0.072f);
-        float3 col_cream = float3(0.86f, 0.68f, 0.36f),   col_tawny = float3(0.24f, 0.122f, 0.032f);
-        float3 col_spot  = float3(0.015f, 0.010f, 0.007f), col_root = float3(0.044f, 0.024f, 0.010f);
+        float3 col_under = float3(0.095f, 0.048f, 0.013f), col_ochre = float3(0.39f, 0.220f, 0.060f);
+        float3 col_cream = float3(0.84f, 0.65f, 0.32f),    col_tawny = float3(0.22f, 0.108f, 0.026f);
+        float3 col_halo  = float3(0.085f, 0.046f, 0.016f), col_spot  = float3(0.015f, 0.011f, 0.008f);
+        float3 col_root  = float3(0.042f, 0.022f, 0.009f);
 
-        float flank_t = smoothstep(0.14f, 0.86f, coat_mottle * 0.58f + skin_contour * 0.42f);
-        float shaft_t = saturate(tip_eff * 0.55f + hair_sig * 0.45f);
-        float3 base_fur = lerp(col_under, col_ochre, smoothstep(0.08f, 0.50f, shaft_t));
-        base_fur = lerp(base_fur, col_cream, smoothstep(0.42f, 0.90f, shaft_t) * lerp(0.42f, 1.0f, flank_t));
-        base_fur = lerp(base_fur, col_tawny * lerp(0.70f, 1.28f, shaft_t), core_mask * lerp(0.55f, 0.86f, R0.var_id));
+        float flank_t = smoothstep(0.12f, 0.88f, coat_mottle * 0.56f + skin_contour * 0.44f);
+        float shaft_t = saturate(tip_t * 0.60f + strand_sig * 0.40f);
+        float3 base_fur = lerp(col_under, col_ochre, smoothstep(0.06f, 0.48f, shaft_t));
+        base_fur = lerp(base_fur, col_cream, smoothstep(0.40f, 0.92f, shaft_t) * lerp(0.42f, 1.0f, flank_t));
+        base_fur = lerp(base_fur, col_tawny * lerp(0.70f, 1.30f, shaft_t), core_mask * lerp(0.55f, 0.88f, R0.var_id));
 
-        base_fur *= lerp(0.66f, 1.34f, saturate(hair_sig * 0.68f + micro_patch * 0.32f));
-        base_fur += float3(0.18f, 0.14f, 0.072f) * smoothstep(0.64f, 0.94f, h_grain) * smoothstep(0.32f, 0.84f, tip_eff);
+        // Organic macro body shading + crisp per-hair luminance micro-jitter
+        float macro_shade = lerp(0.58f, 1.28f, smoothstep(0.12f, 0.88f, skin_contour * 0.60f + coat_mottle * 0.40f));
+        base_fur *= macro_shade * lerp(0.68f, 1.32f, hair_id * 0.56f + strand_sig * 0.44f);
 
-        // Plush deep velvety espresso-black spots with warm dark-umber hair fringe
-        float3 spot_fur = col_spot * lerp(0.70f, 1.30f, hair_sig)
-                        + float3(0.014f, 0.009f, 0.004f) * smoothstep(0.72f, 0.96f, h_grain) * tip_eff;
+        float sparkle = pow(max(crown, 1e-4f), 3.5f) * smoothstep(0.56f, 0.94f, hair_id) * smoothstep(0.30f, 0.88f, tip_t);
+        base_fur += float3(0.28f, 0.22f, 0.12f) * sparkle;
 
-        float3 coat_col = lerp(base_fur, spot_fur, spot_mask);
+        float3 spot_fur = col_spot * lerp(0.68f, 1.40f, strand_sig * 0.6f + hair_id * 0.4f)
+                        + float3(0.018f, 0.012f, 0.006f) * sparkle;
+
+        float3 coat_col = lerp(base_fur, col_halo * lerp(0.75f, 1.25f, strand_sig), halo_mask * 0.65f);
+        coat_col = lerp(coat_col, spot_fur, spot_mask);
         coat_col = lerp(coat_col, col_root * lerp(1.0f, 0.35f, spot_mask), pilo * (1.0f - root_expose) * 0.72f);
 
-        float3 velvet_tint = lerp(float3(0.15f, 0.118f, 0.062f), float3(0.006f, 0.004f, 0.003f), spot_mask);
-        alb = coat_col + fsv_coat_sheen(hair_sig * 0.62f + tip_eff * 0.38f, comb_wave, 0.28f * (1.0f - pilo * 0.5f), velvet_tint);
+        float3 velvet_tint = lerp(float3(0.14f, 0.11f, 0.058f), float3(0.006f, 0.005f, 0.003f), spot_mask);
+        alb = coat_col + fsv_coat_sheen(strand_sig * 0.65f + tip_t * 0.35f, comb_wave, 0.30f * (1.0f - pilo * 0.5f), velvet_tint);
 
-        ao = clamp(ao * lerp(1.0f, 0.90f, spot_mask), 0.30f, 1.0f);
-        rough = clamp(lerp(0.66f, 0.46f, saturate(hair_sig * 0.52f + tip_eff * 0.28f + comb_wave * 0.20f)) + spot_mask * 0.22f + pilo * 0.10f, 0.44f, 0.90f);
+        ao = clamp(ao * lerp(1.0f, 0.46f, spot_mask), 0.28f, 1.0f);
+        rough = clamp(lerp(0.68f, 0.45f, saturate(strand_sig * 0.56f + tip_t * 0.24f + comb_wave * 0.20f)) + spot_mask * 0.24f + pilo * 0.10f, 0.42f, 0.92f);
     } else {
         // --- MODE 1: Equine / Cervid Glossy Short Coat (Horse / Deer) ---
-        float3 col_root = float3(0.048f, 0.020f, 0.010f), col_bay = float3(0.165f, 0.072f, 0.032f), col_sun = float3(0.340f, 0.160f, 0.072f);
+        float3 col_root = float3(0.048f, 0.020f, 0.010f), col_bay = float3(0.165f, 0.072f, 0.032f), col_sun = float3(0.345f, 0.162f, 0.074f);
         float muscle_t = smoothstep(0.18f, 0.82f, skin_contour * 0.55f + coat_mottle * 0.45f);
-        float shaft_t = saturate(tip_eff * 0.50f + hair_sig * 0.50f);
-        float3 coat_col = lerp(col_bay, col_sun, saturate(muscle_t * 0.62f + shaft_t * 0.38f)) * lerp(0.72f, 1.32f, hair_sig);
-        coat_col += float3(0.11f, 0.062f, 0.030f) * smoothstep(0.65f, 0.94f, h_grain) * tip_eff;
+        float shaft_t = saturate(tip_t * 0.52f + strand_sig * 0.48f);
+        float3 coat_col = lerp(col_bay, col_sun, saturate(muscle_t * 0.60f + shaft_t * 0.40f))
+                        * lerp(0.76f, 1.28f, hair_id * 0.50f + strand_sig * 0.50f);
+        float sparkle = pow(max(crown, 1e-4f), 4.0f) * smoothstep(0.58f, 0.94f, hair_id) * smoothstep(0.30f, 0.88f, tip_t);
+        coat_col += float3(0.18f, 0.105f, 0.052f) * sparkle;
         coat_col = lerp(coat_col, col_root, pilo * (1.0f - root_expose) * 0.74f);
 
         float coat_glossiness = lerp(0.84f, 0.34f, pilo);
-        alb = coat_col + fsv_coat_sheen(hair_sig * 0.55f + tip_eff * 0.45f, comb_wave * 0.58f + muscle_t * 0.42f, coat_glossiness, float3(0.24f, 0.155f, 0.095f));
-        rough = clamp(lerp(0.50f, 0.30f, saturate(hair_sig * 0.52f + comb_wave * 0.48f)) + pilo * 0.18f, 0.28f, 0.72f);
+        alb = coat_col + fsv_coat_sheen(strand_sig * 0.60f + tip_t * 0.40f, comb_wave * 0.58f + muscle_t * 0.42f, coat_glossiness, float3(0.24f, 0.155f, 0.095f));
+        rough = clamp(lerp(0.50f, 0.29f, saturate(strand_sig * 0.56f + comb_wave * 0.44f)) + pilo * 0.18f, 0.28f, 0.72f);
     }
 
-    // 6. Metric height relief (mm): sleek 1.0-1.9 mm velvety relief; rises with piloerection
-    float h_mm = (skin_contour - 0.5f) * lerp(0.56f, 0.72f, pilo)
-               + (comb_wave - 0.5f) * lerp(0.22f, 0.46f, pilo)
-               + ((hair_lift - 0.5f) * lerp((ctype == 1u) ? 0.96f : 1.52f, 2.75f, pilo)
-                + (hair_sig - 0.5f) * lerp(0.48f, 0.72f, pilo)) * spot_bump_scale;
+    // 6. Crisp fine per-strand metric height relief (mm): sleek 1.2-1.8 mm; rises with piloerection
+    float h_mm = (skin_contour - 0.5f) * lerp(0.66f, 0.82f, pilo)
+               + (comb_wave - 0.5f) * lerp(0.22f, 0.42f, pilo)
+               + ((hair_lift - 0.5f) * lerp((ctype == 1u) ? 0.88f : 1.18f, 2.55f, pilo)
+                + (strand_sig - 0.5f) * lerp(0.36f, 0.58f, pilo)) * spot_bump;
 
     MaterialEvalOut o = mk_zero_eval_out();
     o.height_mm = h_mm; o.albedo = alb; o.roughness = rough; o.metallic = 0.0f;
