@@ -319,51 +319,45 @@ def avian_torso_neck(age=1.0, sex="hen", tpose=false, hi_res=false, a=_av_a(age)
   )
 ) | smooth(68) | unwrap(55) | phys_bind("soft", 0.72, 0.22, 0.35 + 1.45 * a + 0.45 * r, "spine")
 
-# ---- 3. Anatomically Sculpted Folded Wings Hugging Ribcage Tightly (0 Floating Paddles!) ----
+# ---- 3. Solid Articulated 3-Segment Z-Folded Wing Limb (Humerus + Patagium + Forearm + Manus, 0 Floating Leaves!) ----
 def _wg_u(a, k) = clamp((0.80 - 0.03 * a) - (0.50 + 0.22 * a) * (k / 16.0), 0.06, 0.88)
 def _wg_thick(a, t, r=0.0) = (0.0075 + 0.0145 * a) * (1.0 + 0.10 * r) * (sin(pi * clamp(t, 0.008, 0.992)) ** 0.65) * (1.12 - 0.42 * t)
 def _wg_h(a, t, r=0.0) = (0.015 + 0.042 * a) * (1.0 + 0.10 * r) * (sin(pi * clamp(t, 0.008, 0.992)) ** 0.60) * (1.12 - 0.46 * (t ** 1.15))
 def _wg_zc(a, u, t, r=0.0) = _bd_z(a, u, r) + (0.002 + 0.010 * a) - (0.006 + 0.036 * a) * (t ** 1.05)
 
-def _wg_core(a, side, r=0.0) = loft(
+# Single source of truth: 3-bone Z-folded wing joints (upper-mid flank, tucked smooth wrist bow, 0 chest knobs!).
+def _wg_sh_pt(a, side, r=0.0) = (side * _bd_rx(a, 0.74, r) * 0.64, _bd_y(a, 0.74, r), _bd_z(a, 0.74, r) + _bd_rz_top(a, 0.74, r) * 0.50)
+def _wg_el_pt(a, side, r=0.0) = (side * (_bd_rx(a, 0.38, r) + (0.004 + 0.006 * a) * (1.0 + 0.08 * r)), _bd_y(a, 0.38, r), _bd_z(a, 0.38, r) + _bd_rz_top(a, 0.38, r) * 0.28)
+def _wg_wr_pt(a, side, r=0.0) = (side * (_bd_rx(a, 0.69, r) + (0.005 + 0.007 * a) * (1.0 + 0.08 * r)), _bd_y(a, 0.69, r), _bd_z(a, 0.69, r) + _bd_rz_top(a, 0.69, r) * 0.04)
+def _wg_tip_pt(a, side, r=0.0) = (side * (_bd_rx(a, 0.24, r) + (0.003 + 0.005 * a) * (1.0 + 0.08 * r)), _bd_y(a, 0.24, r), _bd_z(a, 0.24, r) - _bd_rz_bot(a, 0.24, r) * 0.14)
+
+# Streamlined flattened-airfoil limb segment around bone p0 -> p1 (slim teardrop profile, 0 naked round sausage!).
+def _wg_limb_seg(p0, p1, r0x, r0z, r1x, r1z, bulge=0.10, pad=0.02) = loft(
   [[
     (
-      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 10.0), r) * (0.68 + 0.26 * max(0.0, cos(radians(360.0 * j / 12))))
-              + _wg_thick(a, k / 10.0, r) * (0.45 + 0.45 * cos(radians(360.0 * j / 12)))
-              * (1.0 - 0.32 * max(0.0, sin(radians(360.0 * j / 12))))),
-      _bd_y(a, _wg_u(a, 16.0 * k / 10.0), r),
-      _wg_zc(a, _wg_u(a, 16.0 * k / 10.0), k / 10.0, r) + _wg_h(a, k / 10.0, r) * 0.44 * sin(radians(360.0 * j / 12))
-    ) for j in range(12)
-  ] for k in range(11)],
+      p0[0] + (p1[0] - p0[0]) * (-pad + (1.0 + 2.0 * pad) * (k / 8.0))
+        + (r0x + (r1x - r0x) * (k / 8.0)) * (1.0 + bulge * sin(pi * (k / 8.0))) * (sin(pi * clamp(0.02 + 0.96 * (k / 8.0), 0.01, 0.99)) ** 0.34) * cos(radians(360.0 * j / 10)),
+      p0[1] + (p1[1] - p0[1]) * (-pad + (1.0 + 2.0 * pad) * (k / 8.0)),
+      p0[2] + (p1[2] - p0[2]) * (-pad + (1.0 + 2.0 * pad) * (k / 8.0))
+        + (r0z + (r1z - r0z) * (k / 8.0)) * (1.0 + bulge * sin(pi * (k / 8.0))) * (sin(pi * clamp(0.02 + 0.96 * (k / 8.0), 0.01, 0.99)) ** 0.34) * sin(radians(360.0 * j / 10))
+    ) for j in range(10)
+  ] for k in range(9)],
   closed=false
 )
 
-# Plump 3D muscular conformal wing cushion (2.5-3.6cm shoulder -> 1.0cm rear tip, 100% outside torso, 0 flat paper shell).
-def _wg_core_slim(a, side, r=0.0) = loft(
-  [[
-    (
-      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 12.0), r) + (0.008 + 0.024 * sin(pi * clamp(0.12 + 0.84 * (k / 12.0), 0.02, 0.98)) * (1.0 - 0.35 * (k / 12.0))) * (0.5 + 0.5 * a) * (0.45 + 0.55 * max(0.0, cos(radians(360.0 * j / 16)))))
-        * cos(radians(14.0 + 34.0 * sin(radians(360.0 * j / 16)))),
-      _bd_y(a, _wg_u(a, 16.0 * k / 12.0), r),
-      _bd_z(a, _wg_u(a, 16.0 * k / 12.0), r)
-        + ((_bd_rz_top(a, _wg_u(a, 16.0 * k / 12.0), r) if sin(radians(14.0 + 34.0 * sin(radians(360.0 * j / 16)))) >= 0.0
-            else _bd_rz_bot(a, _wg_u(a, 16.0 * k / 12.0), r))
-           + (0.008 + 0.020 * sin(pi * clamp(0.12 + 0.84 * (k / 12.0), 0.02, 0.98))) * (0.5 + 0.5 * a)) * sin(radians(14.0 + 34.0 * sin(radians(360.0 * j / 16))))
-    ) for j in range(16)
-  ] for k in range(13)],
-  closed=false
-)
+# Slim muscular humerus fused inside thorax shoulder + smooth anterior patagium airfoil membrane to wrist bow.
+def _wg_humerus_solid(a, side, r=0.0, sc=(0.55 + 0.45 * a) * (1.0 + 0.08 * r),
+  p_sh=_wg_sh_pt(a, side, r), p_el=_wg_el_pt(a, side, r), p_wr=_wg_wr_pt(a, side, r)) = join([
+  _wg_limb_seg((p_sh[0] * 0.50, p_sh[1] - 0.008 * sc, p_sh[2] + 0.002 * sc), p_el, 0.015 * sc, 0.020 * sc, 0.009 * sc, 0.014 * sc, 0.12, 0.03),
+  _wg_limb_seg((p_sh[0] * 0.68, p_sh[1] - 0.006 * sc, p_sh[2] - 0.004 * sc), (p_wr[0] * 0.95, p_wr[1] + 0.010 * sc, p_wr[2] + 0.006 * sc), 0.011 * sc, 0.017 * sc, 0.007 * sc, 0.011 * sc, 0.10, 0.02),
+  _wg_limb_seg((0.52 * p_sh[0] + 0.48 * p_wr[0], 0.52 * p_sh[1] + 0.48 * p_wr[1] + 0.010 * sc, 0.52 * p_sh[2] + 0.48 * p_wr[2]), p_el, 0.009 * sc, 0.015 * sc, 0.008 * sc, 0.013 * sc, 0.08, 0.02),
+])
+def _wg_forearm_solid(a, side, r=0.0, sc=(0.55 + 0.45 * a) * (1.0 + 0.08 * r)) = _wg_limb_seg(_wg_el_pt(a, side, r), _wg_wr_pt(a, side, r), 0.009 * sc, 0.013 * sc, 0.007 * sc, 0.010 * sc, 0.08, 0.02) | smooth(68) | unwrap(55)
+def _wg_manus_solid(a, side, r=0.0, sc=(0.55 + 0.45 * a) * (1.0 + 0.08 * r)) = _wg_limb_seg(_wg_wr_pt(a, side, r), _wg_tip_pt(a, side, r), 0.007 * sc, 0.010 * sc, 0.003 * sc, 0.004 * sc, 0.06, 0.02) | smooth(68) | unwrap(55)
+def avian_wing_core_side(age=1.0, sex="hen", side=1, a=_av_a(age), r=_av_r(_av_a(age), sex)) = _wg_humerus_solid(a, side, r) | smooth(68) | unwrap(55) | phys_bind("feather", 0.58, 0.24, 0.02 + 0.08 * a, ("wing_shoulder_l" if side >= 0 else "wing_shoulder_r"))
+def avian_folded_wings(age=1.0, sex="hen", a=_av_a(age), r=_av_r(_av_a(age), sex)) = join([_wg_humerus_solid(a, 1, r), _wg_forearm_solid(a, 1, r), _wg_manus_solid(a, 1, r), _wg_humerus_solid(a, -1, r), _wg_forearm_solid(a, -1, r), _wg_manus_solid(a, -1, r)]) | smooth(68) | unwrap(55) | phys_bind("feather", 0.58, 0.24, 0.04 + 0.16 * a, "wing")
 
-def avian_wing_core_side(age=1.0, sex="hen", side=1, a=_av_a(age), r=_av_r(_av_a(age), sex)) = (
-  _wg_core_slim(a, side, r) | smooth(62) | unwrap(55)
-  | phys_bind("feather", 0.58, 0.24, 0.02 + 0.08 * a, ("wing_l" if side >= 0 else "wing_r"))
-)
-
-def avian_folded_wings(age=1.0, sex="hen", a=_av_a(age), r=_av_r(_av_a(age), sex)) = join(
-  [_wg_core(a, 1, r), _wg_core(a, -1, r)]
-) | smooth(62) | unwrap(55) | phys_bind("feather", 0.58, 0.24, 0.04 + 0.16 * a, "wing")
-
-# ---- 4. Pygostyle / Tail Base (Watertight Core Under Alpha-Cutout Tail Fan / Rooster Sickles) ----
+# ---- 4. Pygostyle / Tail Base (Embedded Inside Rump/Tail Root — 0 Bare Smooth Ball Protruding!) ----
 def _tl_chick_stub(a, z0=_av_hock_z(a, 0.0)) = loft(
   [[
     (
@@ -375,14 +369,14 @@ def _tl_chick_stub(a, z0=_av_hock_z(a, 0.0)) = loft(
   closed=false
 )
 
-# Full plump conical uropygium / rump cushion supporting natural 3D inverted-V tail fan (0 empty corridor!).
+# Recessed uropygium core embedded inside the rump/tail feather root (no protruding bare smooth bulb!).
 def _tl_pygostyle(a, r=0.0, z0=_av_hock_z(a, r)) = loft(
   [[
     (
-      ((0.025 + 0.024 * a) * (1.0 + 0.16 * r) * (sin(pi * clamp(0.10 + 0.86 * (k / 12.0), 0.02, 0.98)) ** 0.48) * (1.0 - 0.58 * (k / 12.0)) + 0.0024) * cos(radians(360.0 * j / 20)),
-      (0.014 + 0.052 * a) * (1.0 + 0.10 * r) + (0.032 + 0.050 * a) * (1.0 + 0.16 * r) * (k / 12.0),
-      z0 + 0.024 + 0.082 * a + 0.010 * r + (0.016 + 0.040 * a) * (1.0 + 0.22 * r) * (k / 12.0)
-        + ((0.022 + 0.022 * a) * (1.0 + 0.16 * r) * (sin(pi * clamp(0.10 + 0.86 * (k / 12.0), 0.02, 0.98)) ** 0.48) * (1.0 - 0.54 * (k / 12.0)) + 0.0024) * sin(radians(360.0 * j / 20))
+      ((0.019 + 0.018 * a) * (1.0 + 0.14 * r) * (sin(pi * clamp(0.10 + 0.86 * (k / 12.0), 0.02, 0.98)) ** 0.50) * (1.0 - 0.62 * (k / 12.0)) + 0.0020) * cos(radians(360.0 * j / 20)),
+      (0.006 + 0.044 * a) * (1.0 + 0.10 * r) + (0.026 + 0.042 * a) * (1.0 + 0.14 * r) * (k / 12.0),
+      z0 + 0.018 + 0.072 * a + 0.006 * r + (0.012 + 0.032 * a) * (1.0 + 0.18 * r) * (k / 12.0)
+        + ((0.016 + 0.016 * a) * (1.0 + 0.14 * r) * (sin(pi * clamp(0.10 + 0.86 * (k / 12.0), 0.02, 0.98)) ** 0.50) * (1.0 - 0.58 * (k / 12.0)) + 0.0020) * sin(radians(360.0 * j / 20))
     ) for j in range(20)
   ] for k in range(13)],
   closed=false

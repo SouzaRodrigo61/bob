@@ -187,51 +187,56 @@ def _pl_hen_neck_head(a, seed, hb, sc=0.52 + 0.48 * a, ex=_pl_eye_excl(a, 0.0),
 
 def _pl_adult_neck_head(a, r, seed, hb) = (_pl_rooster_neck_head(a, r, seed, hb) if r > 0.5 else _pl_hen_neck_head(a, seed, hb))
 
-# ---- 5. Double-Curved Conformal Spoon/Shell Wing Plumage Molded Fluidly Over Ellipsoidal Flank (0 flat plank, 0 torso clip) ----
-def _pl_shell_pt(a, side, r, u, phi_deg, dr) = (
-  side * (_bd_rx(a, u, r) + dr) * cos(radians(phi_deg)),
-  _bd_y(a, u, r),
-  _bd_z(a, u, r) + ((_bd_rz_top(a, u, r) if sin(radians(phi_deg)) >= 0.0 else _bd_rz_bot(a, u, r)) + dr) * sin(radians(phi_deg))
-)
-
-# Individual 3D double-curved conformal feather lofted directly along the body's (u, phi) ellipsoidal surface!
-def _pl_shell_feather(a, side, r, u0, u1, phi0, phi1, dphi_hw, dr_base, dr_tip, thick) = loft(
-  [[
-    _pl_shell_pt(
-      a, side, r,
-      clamp(u0 + (u1 - u0) * (k / 6.0), 0.03, 0.96),
-      phi0 + (phi1 - phi0) * (k / 6.0)
-        + (0.0 if (j == 1 or j == 3) else (1.0 if j == 0 else -1.0))
-          * dphi_hw * clamp((sin(pi * clamp(0.10 + 0.88 * (k / 6.0), 0.02, 0.99)) ** 0.55) * (1.0 - 0.94 * ((k / 6.0) ** 1.75)), 0.05, 1.0),
-      dr_base + (dr_tip - dr_base) * (k / 6.0)
-        + (thick * (1.0 - 0.65 * (k / 6.0)) + 0.0004) * (1.0 if j == 1 else (0.0 if j == 3 else 0.35))
-    ) for j in range(4)
-  ] for k in range(7)],
+# ---- 5. Solid 3-Segment Wing Limb Plumage (Feathers Rooted INSIDE Humerus / Forearm / Manus — 0 Floating Leaves!) ----
+def _pl_rooted_vane(p0, p1, wv, tv) = loft(
+  [[(
+    p0[0] + (p1[0] - p0[0]) * (k / 6.0) + wv[0] * (0.0 if (j == 1 or j == 3) else (1.0 if j == 0 else -1.0)) * clamp((sin(pi * clamp(0.12 + 0.86 * (k / 6.0), 0.02, 0.99)) ** 0.50) * (1.0 - 0.90 * ((k / 6.0) ** 1.85)), 0.06, 1.0) + tv[0] * (1.0 - 0.62 * (k / 6.0)) * (1.0 if j == 1 else (0.0 if j == 3 else 0.35)),
+    p0[1] + (p1[1] - p0[1]) * (k / 6.0) + wv[1] * (0.0 if (j == 1 or j == 3) else (1.0 if j == 0 else -1.0)) * clamp((sin(pi * clamp(0.12 + 0.86 * (k / 6.0), 0.02, 0.99)) ** 0.50) * (1.0 - 0.90 * ((k / 6.0) ** 1.85)), 0.06, 1.0) + tv[1] * (1.0 - 0.62 * (k / 6.0)) * (1.0 if j == 1 else (0.0 if j == 3 else 0.35)),
+    p0[2] + (p1[2] - p0[2]) * (k / 6.0) + wv[2] * (0.0 if (j == 1 or j == 3) else (1.0 if j == 0 else -1.0)) * clamp((sin(pi * clamp(0.12 + 0.86 * (k / 6.0), 0.02, 0.99)) ** 0.50) * (1.0 - 0.90 * ((k / 6.0) ** 1.85)), 0.06, 1.0) + tv[2] * (1.0 - 0.62 * (k / 6.0)) * (1.0 if j == 1 else (0.0 if j == 3 else 0.35))
+  ) for j in range(4)] for k in range(7)],
   closed=false
-) | smooth(78) | unwrap(55)
+) | smooth(76) | unwrap(55)
 
-def _pl_wing_feather(a, side, r, t, row_z, x_out, pitch, yaw_in, card, roll=78.0) = (
-  card | rot(0, side * -roll, 0) | rot(pitch, 0, -side * yaw_in)
-    | move(side * (_bd_rx(a, _wg_u(a, 16.0 * (t)), r) * 1.02 + _wg_thick(a, t, r) * 0.52 + x_out), _bd_y(a, _wg_u(a, 16.0 * (t)), r), _wg_zc(a, _wg_u(a, 16.0 * (t)), t, r) + _wg_h(a, t, r) * row_z)
-)
-
+def _pl_wing_feather(a, side, r, t, row_z, x_out, pitch, yaw_in, card, roll=78.0) = card | rot(0, side * -roll, 0) | rot(pitch, 0, -side * yaw_in) | move(side * (_bd_rx(a, _wg_u(a, 16.0 * (t)), r) * 1.02 + _wg_thick(a, t, r) * 0.52 + x_out), _bd_y(a, _wg_u(a, 16.0 * (t)), r), _wg_zc(a, _wg_u(a, 16.0 * (t)), t, r) + _wg_h(a, t, r) * row_z)
 def _pl_wmat(m, a, r, r_kind, h_tone, sd) = ((m | mat_rooster_lock(r_kind)) if r > 0.5 else (m | mat_avian_plumage_card(a, res=128, seed=sd, tone=h_tone)))
 
-def _pl_wing_seg_sh(a, side, r, sc, c_cov) = _pl_wmat(join(
-  [_pl_shell_feather(a, side, r, 0.80 - 0.32 * (k / 9.0), 0.62 - 0.32 * (k / 9.0), 54.0 - 12.0 * (k / 9.0), 42.0 - 14.0 * (k / 9.0), 14.0, (0.012 + 0.005 * (k / 9.0)) * sc, (0.017 + 0.006 * (k / 9.0)) * sc, 0.0045 * sc) for k in range(10)]
-  + [_pl_shell_feather(a, side, r, 0.78 - 0.34 * (k / 10.0), 0.56 - 0.34 * (k / 10.0), 40.0 - 12.0 * (k / 10.0), 28.0 - 14.0 * (k / 10.0), 15.5, (0.022 + 0.006 * (k / 10.0)) * sc, (0.028 + 0.006 * (k / 10.0)) * sc, 0.0056 * sc) for k in range(11)]
-  + [_pl_shell_feather(a, side, r, 0.76 - 0.38 * (k / 10.0), 0.50 - 0.38 * (k / 10.0), 26.0 - 12.0 * (k / 10.0), 14.0 - 12.0 * (k / 10.0), 16.0, (0.027 + 0.006 * (k / 10.0)) * sc, (0.033 + 0.006 * (k / 10.0)) * sc, 0.0060 * sc) for k in range(11)]
+# Segment 1 (wing_shoulder): full lush humeral coverts + scapulars clothing humerus & patagium (0 naked arm, 0 upward spikes!).
+def _pl_wing_seg_sh(a, side, r, sc, c_cov, p0=_wg_sh_pt(a, side, r), p1=_wg_el_pt(a, side, r)) = _pl_wmat(join(
+  [_pl_rooted_vane(
+    (p0[0] + (p1[0] - p0[0]) * (0.14 + 0.80 * (k / 9.0)) + side * 0.006 * sc, p0[1] + (p1[1] - p0[1]) * (0.14 + 0.80 * (k / 9.0)), p0[2] + (p1[2] - p0[2]) * (0.14 + 0.80 * (k / 9.0)) + 0.004 * sc),
+    (p0[0] + (p1[0] - p0[0]) * (0.14 + 0.80 * (k / 9.0)) + side * 0.009 * sc, p0[1] + (p1[1] - p0[1]) * (0.14 + 0.80 * (k / 9.0)) + 0.068 * sc, p0[2] + (p1[2] - p0[2]) * (0.14 + 0.80 * (k / 9.0)) - 0.012 * sc),
+    (0.0, 0.005 * sc, 0.020 * sc), (side * 0.0042 * sc, 0.0, 0.001 * sc)
+  ) for k in range(10)]
+  + [_pl_rooted_vane(
+    (p0[0] + (p1[0] - p0[0]) * (0.16 + 0.78 * (k / 9.0)) + side * 0.008 * sc, p0[1] + (p1[1] - p0[1]) * (0.16 + 0.78 * (k / 9.0)), p0[2] + (p1[2] - p0[2]) * (0.16 + 0.78 * (k / 9.0)) - 0.006 * sc),
+    (p0[0] + (p1[0] - p0[0]) * (0.16 + 0.78 * (k / 9.0)) + side * 0.011 * sc, p0[1] + (p1[1] - p0[1]) * (0.16 + 0.78 * (k / 9.0)) + 0.076 * sc, p0[2] + (p1[2] - p0[2]) * (0.16 + 0.78 * (k / 9.0)) - 0.032 * sc),
+    (0.0, 0.005 * sc, 0.022 * sc), (side * 0.0042 * sc, 0.0, 0.001 * sc)
+  ) for k in range(10)]
 ), a, r, "wing_covert", "wing_covert", 51)
 
-def _pl_wing_seg_el(a, side, r, sc, c_bar) = _pl_wmat(join(
-  [_pl_shell_feather(a, side, r, 0.68 - 0.36 * (k / 10.0), 0.36 - 0.32 * (k / 10.0), 18.0 - 12.0 * (k / 10.0), 4.0 - 12.0 * (k / 10.0), 16.0, 0.030 * sc, 0.034 * sc, 0.0056 * sc) for k in range(11)]
-  + [_pl_shell_feather(a, side, r, 0.64 - 0.38 * (k / 10.0), 0.28 - 0.26 * (k / 10.0), 6.0 - 10.0 * (k / 10.0), -8.0 - 10.0 * (k / 10.0), 15.5, 0.026 * sc, 0.030 * sc, 0.0050 * sc) for k in range(11)]
-  + [_pl_shell_feather(a, side, r, 0.58 - 0.34 * (k / 9.0), 0.20 - 0.18 * (k / 9.0), -4.0 - 8.0 * (k / 9.0), -16.0 - 8.0 * (k / 9.0), 14.5, 0.022 * sc, 0.025 * sc, 0.0044 * sc) for k in range(10)]
+# Segment 2 (wing_elbow): slim airfoil forearm + broad 2.2x secondary flight feather fan + overlapping greater coverts!
+def _pl_wing_seg_el(a, side, r, sc, c_bar, p0=_wg_el_pt(a, side, r), p1=_wg_wr_pt(a, side, r)) = _pl_wmat(join(
+  [_wg_forearm_solid(a, side, r)]
+  + [_pl_rooted_vane(
+    (p0[0] + (p1[0] - p0[0]) * (0.04 + 0.90 * (k / 13.0)) + side * 0.005 * sc, p0[1] + (p1[1] - p0[1]) * (0.04 + 0.90 * (k / 13.0)), p0[2] + (p1[2] - p0[2]) * (0.04 + 0.90 * (k / 13.0)) + 0.002 * sc),
+    (p0[0] + (p1[0] - p0[0]) * (0.04 + 0.90 * (k / 13.0)) + side * (0.002 - 0.005 * (k / 13.0)) * sc, p0[1] + (p1[1] - p0[1]) * (0.04 + 0.90 * (k / 13.0)) + (0.052 - 0.012 * (k / 13.0)) * sc, p0[2] + (p1[2] - p0[2]) * (0.04 + 0.90 * (k / 13.0)) - (0.098 - 0.020 * ((k / 13.0) ** 1.5)) * sc),
+    (0.0, 0.024 * sc, 0.005 * sc), (side * 0.0042 * sc, 0.0, 0.001 * sc)
+  ) for k in range(14)]
+  + [_pl_rooted_vane(
+    (p0[0] + (p1[0] - p0[0]) * (0.06 + 0.88 * (k / 11.0)) + side * 0.008 * sc, p0[1] + (p1[1] - p0[1]) * (0.06 + 0.88 * (k / 11.0)), p0[2] + (p1[2] - p0[2]) * (0.06 + 0.88 * (k / 11.0)) + 0.006 * sc),
+    (p0[0] + (p1[0] - p0[0]) * (0.06 + 0.88 * (k / 11.0)) + side * (0.006 - 0.003 * (k / 11.0)) * sc, p0[1] + (p1[1] - p0[1]) * (0.06 + 0.88 * (k / 11.0)) + 0.036 * sc, p0[2] + (p1[2] - p0[2]) * (0.06 + 0.88 * (k / 11.0)) - (0.066 - 0.014 * (k / 11.0)) * sc),
+    (0.0, 0.022 * sc, 0.004 * sc), (side * 0.0042 * sc, 0.0, 0.001 * sc)
+  ) for k in range(12)]
 ), a, r, "wing_bar", "contour", 52)
 
-def _pl_wing_seg_wr(a, side, r, sc, c_pri) = _pl_wmat(join(
-  [_pl_shell_feather(a, side, r, 0.46 - 0.28 * (k / 9.0), 0.12 - 0.10 * (k / 9.0), 10.0 - 12.0 * (k / 9.0), -2.0 - 10.0 * (k / 9.0), 13.5 - 2.0 * (k / 9.0), 0.020 * sc, 0.022 * sc, 0.0042 * sc) for k in range(10)]
-  + [_pl_shell_feather(a, side, r, 0.40 - 0.24 * (k / 9.0), 0.06 - 0.04 * (k / 9.0), -2.0 - 10.0 * (k / 9.0), -12.0 - 8.0 * (k / 9.0), 12.5 - 2.5 * (k / 9.0), 0.017 * sc, 0.018 * sc, 0.0036 * sc) for k in range(10)]
+# Segment 3 (wing_wrist): slim airfoil manus + broad 2.2x primary flight feather fan tucked cleanly backward (0 upward spikes!).
+def _pl_wing_seg_wr(a, side, r, sc, c_pri, p0=_wg_wr_pt(a, side, r), p1=_wg_tip_pt(a, side, r)) = _pl_wmat(join(
+  [_wg_manus_solid(a, side, r)]
+  + [_pl_rooted_vane(
+    (p0[0] + (p1[0] - p0[0]) * (0.06 + 0.88 * (k / 11.0)) + side * 0.003 * sc, p0[1] + (p1[1] - p0[1]) * (0.06 + 0.88 * (k / 11.0)), p0[2] + (p1[2] - p0[2]) * (0.06 + 0.88 * (k / 11.0))),
+    (p0[0] + (p1[0] - p0[0]) * (0.06 + 0.88 * (k / 11.0)) - side * (0.002 + 0.005 * (k / 11.0)) * sc, p0[1] + (p1[1] - p0[1]) * (0.06 + 0.88 * (k / 11.0)) + (0.095 + 0.028 * (k / 11.0)) * sc, p0[2] + (p1[2] - p0[2]) * (0.06 + 0.88 * (k / 11.0)) + (0.022 - 0.026 * (k / 11.0)) * sc),
+    (0.0, 0.006 * sc, 0.022 * sc), (side * 0.0038 * sc, 0.0, 0.001 * sc)
+  ) for k in range(12)]
 ), a, r, "wing_primary", "wing_primary", 53)
 
 def _pl_w_cov(a, r, sc, seed) = (_pl_wing_lock(0.0225 * sc, 0.058 * sc, 0.0038, 2.50) | mat_rooster_lock("wing_covert")) if r > 0.5 else (_pl_wing_lock(0.0220 * sc, 0.056 * sc, 0.0036, 2.50) | mat_avian_plumage_card(a, res=128, seed=seed + 51, tone="wing_covert"))

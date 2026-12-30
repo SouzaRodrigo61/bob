@@ -37,20 +37,16 @@ def avian_rig(sex="rooster", age=1.0, tpose=false,
   ("tail_2", "-",
              ((0.0, (0.044 + 0.090 * a) * (1.0 + 0.10 * r), z0 + 0.031 + 0.100 * a + 0.012 * r) if tpose
               else (0.0, (0.068 + 0.150 * a) * (1.0 + 0.12 * r), z0 + 0.056 + 0.158 * a + 0.045 * r)), "tail_1"),
-  # Wings (_l auto-mirrored to _r -> 6 bones; tpose=true runs dead-center along open T-Pose wing!)
+  # Wings (_l auto-mirrored to _r -> 6 bones; dead-center inside solid 3-segment Z-folded limb or open T-Pose arm!)
   ("wing_shoulder_l",
-   ((_wg_tp_x(a, 0.12, 1, r), _wg_tp_y(a, 0.12, r), _wg_tp_z(a, 0.12, r)) if tpose
-    else (_bd_rx(a, u0, r) * 0.86, _bd_y(a, u0, r), _wg_zc(a, u0, 0.05, r) + _wg_h(a, 0.05, r) * 0.30)),
-   ((_wg_tp_x(a, 0.42, 1, r), _wg_tp_y(a, 0.42, r), _wg_tp_z(a, 0.42, r)) if tpose
-    else (_bd_rx(a, u1, r) * 1.02 + _wg_thick(a, 0.375, r) * 0.55, _bd_y(a, u1, r), _wg_zc(a, u1, 0.375, r))),
+   ((_wg_tp_x(a, 0.12, 1, r), _wg_tp_y(a, 0.12, r), _wg_tp_z(a, 0.12, r)) if tpose else _wg_sh_pt(a, 1, r)),
+   ((_wg_tp_x(a, 0.42, 1, r), _wg_tp_y(a, 0.42, r), _wg_tp_z(a, 0.42, r)) if tpose else _wg_el_pt(a, 1, r)),
    "chest"),
   ("wing_elbow_l", "-",
-   ((_wg_tp_x(a, 0.72, 1, r), _wg_tp_y(a, 0.72, r), _wg_tp_z(a, 0.72, r)) if tpose
-    else (_bd_rx(a, u2, r) * 1.00 + _wg_thick(a, 0.675, r) * 0.55, _bd_y(a, u2, r), _wg_zc(a, u2, 0.675, r) - _wg_h(a, 0.675, r) * 0.14)),
+   ((_wg_tp_x(a, 0.72, 1, r), _wg_tp_y(a, 0.72, r), _wg_tp_z(a, 0.72, r)) if tpose else _wg_wr_pt(a, 1, r)),
    "wing_shoulder_l"),
   ("wing_wrist_l", "-",
-   ((_wg_tp_x(a, 0.90, 1, r), _wg_tp_y(a, 0.90, r), _wg_tp_z(a, 0.90, r)) if tpose
-    else (_bd_rx(a, u3, r) * 0.90 + _wg_thick(a, 1.00, r) * 0.50, _bd_y(a, u3, r) + 0.036 * (0.5 + 0.5 * a) * (1.0 + 0.10 * r), _wg_zc(a, u3, 1.00, r) - _wg_h(a, 1.00, r) * 0.34)),
+   ((_wg_tp_x(a, 0.90, 1, r), _wg_tp_y(a, 0.90, r), _wg_tp_z(a, 0.90, r)) if tpose else _wg_tip_pt(a, 1, r)),
    "wing_elbow_l"),
   # Legs (_l auto-mirrored to _r -> 8 bones; symmetric Y centers dead-inside BOTH legs!)
   ("thigh_l", (hip_x, hip_y, hip_z),
@@ -80,13 +76,13 @@ def pose_wings_open(rig, move=(0.0, 0.0, 0.0), yaw=0.0) = pose(
   jaw=(16.0, 0.0, 0.0),
   tail_1=(18.0, 0.0, 0.0),
   tail_2=(14.0, 0.0, 0.0),
-  # Wings spread 100% wide & banked horizontally in full aerodynamic flap
-  wing_shoulder_l=(16.0, -64.0, -88.0),
-  wing_elbow_l=(4.0, -8.0, -18.0),
-  wing_wrist_l=(2.0, -6.0, -22.0),
-  wing_shoulder_r=(16.0, 64.0, 88.0),
-  wing_elbow_r=(4.0, 8.0, 18.0),
-  wing_wrist_r=(2.0, 6.0, 22.0),
+  # Wings unfolded from Z-fold into full wide horizontal flap (3-bone anatomical extension)
+  wing_shoulder_l=(-75.0, -82.0, 0.0),
+  wing_elbow_l=(162.0, -5.0, -24.0),
+  wing_wrist_l=(-160.0, 0.0, -6.0),
+  wing_shoulder_r=(-75.0, 82.0, 0.0),
+  wing_elbow_r=(162.0, 5.0, 24.0),
+  wing_wrist_r=(-160.0, 0.0, 6.0),
   # Legs tucked under jump
   thigh_l=(-22.0, 0.0, 6.0),
   drumstick_l=(36.0, 0.0, 0.0),
@@ -171,13 +167,13 @@ def pose_attack_leap(rig, move=(0.0, 0.0, 0.0), yaw=0.0) = pose(
   jaw=(34.0, 0.0, 0.0),
   tail_1=(14.0, 0.0, 0.0),
   tail_2=(10.0, 0.0, 0.0),
-  # Aggressive high-swept flapping wings banked horizontally
-  wing_shoulder_l=(24.0, -68.0, -84.0),
-  wing_elbow_l=(6.0, -10.0, -14.0),
-  wing_wrist_l=(4.0, -8.0, -16.0),
-  wing_shoulder_r=(24.0, 68.0, 84.0),
-  wing_elbow_r=(6.0, 10.0, 14.0),
-  wing_wrist_r=(4.0, 8.0, 16.0),
+  # Aggressive high-swept unfolded flapping wings
+  wing_shoulder_l=(-75.0, -84.0, 0.0),
+  wing_elbow_l=(162.0, -5.0, -24.0),
+  wing_wrist_l=(-160.0, 0.0, -6.0),
+  wing_shoulder_r=(-75.0, 84.0, 0.0),
+  wing_elbow_r=(162.0, 5.0, 24.0),
+  wing_wrist_r=(-160.0, 0.0, 6.0),
   # Asymmetric combat strike: left leg/spur thrusting forward, right leg tucked back for balance
   thigh_l=(-52.0, 0.0, 8.0),
   drumstick_l=(14.0, 0.0, 0.0),
@@ -217,8 +213,8 @@ def avian_rigged(p, sex="rooster", age=1.0, seed=17,
   _b_ll=["tarsus_l", "toes_l"],
   _b_lr=["tarsus_r", "toes_r"]) = [
   _bd | _mat_avian_body(a, r, seed=seed + 101, kind=0) | bind(p, _b_body),
-  avian_wing_core_side(age=a, sex=sex, side=1) | mat(shader="plumage", color=_wc_col, color2=_wc_col2, scale=42.0, bump=0.72, roughness=0.68, sheen=0.18) | bind(p, _b_wl),
-  avian_wing_core_side(age=a, sex=sex, side=-1) | mat(shader="plumage", color=_wc_col, color2=_wc_col2, scale=42.0, bump=0.72, roughness=0.68, sheen=0.18) | bind(p, _b_wr),
+  avian_wing_core_side(age=a, sex=sex, side=1) | mat(shader="plumage", color=_wc_col, color2=_wc_col2, scale=42.0, bump=0.72, roughness=0.68, sheen=0.18) | bind(p, "wing_shoulder_l"),
+  avian_wing_core_side(age=a, sex=sex, side=-1) | mat(shader="plumage", color=_wc_col, color2=_wc_col2, scale=42.0, bump=0.72, roughness=0.68, sheen=0.18) | bind(p, "wing_shoulder_r"),
   avian_tail_fan(age=a, sex=sex) | mat("tail_core", color=(0.03, 0.04, 0.04), roughness=0.74) | bind(p, _b_tail),
   _ll[0] | mat("leg_skin", color=(0.76, 0.58, 0.30), color2=(0.48, 0.34, 0.16), shader="noise", scale=48, roughness=0.72, bump=0.55) | bind(p, _b_ll),
   _ll[1] | mat("leg_scute", color=(0.86, 0.66, 0.32), color2=(0.56, 0.40, 0.16), shader="noise", scale=36, roughness=0.56, bump=0.62) | bind(p, _b_ll),
