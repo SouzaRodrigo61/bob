@@ -1,0 +1,6 @@
+material("telhado_sape_medieval")
+  |> base("roof_shingles_thatch", tint=#8f7848, scale=1.35, rough_bias=0.14, seed=502)
+  |> weather(wetness=0.12, puddle=0.0, porosity=0.68)
+  |> deform(regime="elastic", yield_stress_kpa=28.0, stiffness_kpa=110.0, plasticity=0.0, max_indent_mm=0.0, rim_volume_ratio=0.0, recovery_rate=0.72, compact_darken=1.0)
+  |> physical(friction=0.80, density_kg_m3=260.0, elasticity=0.32, flammability=0.86, acoustic="thatch", bend_stiffness=0.40, stretch_resistance=0.52)
+  |> acoustic(surface="thatch", wear_rate=0.28)

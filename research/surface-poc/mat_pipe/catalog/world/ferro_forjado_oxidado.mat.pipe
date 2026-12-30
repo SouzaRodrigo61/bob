@@ -1,0 +1,6 @@
+material("ferro_forjado_oxidado")
+  |> base("metal_weathered", tint=#7a746e, scale=1.0, rough_bias=0.05, seed=505)
+  |> weather(wetness=0.10, puddle=0.0, porosity=0.06)
+  |> deform(regime="rigid", yield_stress_kpa=250000.0, stiffness_kpa=800000.0, plasticity=0.0, max_indent_mm=0.0, rim_volume_ratio=0.0, recovery_rate=0.0, compact_darken=1.0)
+  |> physical(friction=0.48, density_kg_m3=7850.0, elasticity=0.42, flammability=0.0, acoustic="metal")
+  |> acoustic(surface="metal", wear_rate=0.06)

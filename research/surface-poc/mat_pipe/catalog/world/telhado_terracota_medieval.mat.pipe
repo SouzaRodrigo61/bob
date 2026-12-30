@@ -1,0 +1,6 @@
+material("telhado_terracota_medieval")
+  |> base("roof_shingles_thatch", tint=#a85234, scale=1.0, rough_bias=0.04, seed=501)
+  |> weather(wetness=0.18, puddle=0.0, porosity=0.34)
+  |> deform(regime="rigid", yield_stress_kpa=65000.0, stiffness_kpa=210000.0, plasticity=0.0, max_indent_mm=0.0, rim_volume_ratio=0.0, recovery_rate=0.0, compact_darken=1.0)
+  |> physical(friction=0.72, density_kg_m3=1980.0, elasticity=0.14, flammability=0.0, acoustic="ceramic")
+  |> acoustic(surface="ceramic", wear_rate=0.12)

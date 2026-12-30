@@ -1,0 +1,6 @@
+material("ovelha_la_cacheada")
+  |> base("fur_wool_curled", tint=#e6dfd0, scale=1.35, rough_bias=0.08, seed=412)
+  |> weather(wetness=0.05, puddle=0.0, porosity=0.78)
+  |> deform(regime="elastic", yield_stress_kpa=8.0, stiffness_kpa=38.0, plasticity=0.0, max_indent_mm=0.0, rim_volume_ratio=0.0, recovery_rate=0.86, compact_darken=1.0)
+  |> physical(friction=0.78, density_kg_m3=165.0, elasticity=0.68, flammability=0.38, acoustic="wool", bend_stiffness=0.20, stretch_resistance=0.44)
+  |> acoustic(surface="wool", wear_rate=0.15)
