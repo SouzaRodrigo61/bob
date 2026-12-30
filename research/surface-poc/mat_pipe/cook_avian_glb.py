@@ -47,6 +47,52 @@ HEN_ZONES: dict[str, dict[str, Any]] = {
 }
 
 
+ZONE_7_MAP: dict[str, str] = {
+    "crista_barbela": "crista_barbela_rosto_pele", "hen_crista_barbela": "crista_barbela_rosto_pele",
+    "bico_corneo": "bico_unhas_esporas", "hen_bico_corneo": "bico_unhas_esporas",
+    "garra_espora": "bico_unhas_esporas", "hen_garra": "bico_unhas_esporas",
+    "pescoco_hackles": "pescoco_hackles_sela", "hen_pescoco_hackles": "pescoco_hackles_sela",
+    "corpo_peito": "corpo_peito_dorso_coxa", "hen_corpo_peito": "corpo_peito_dorso_coxa",
+    "asa_voo": "asa_voo_coberteiras", "asa_barra": "asa_voo_coberteiras", "hen_asa_voo": "asa_voo_coberteiras",
+    "cauda_foice": "cauda_foices", "hen_cauda": "cauda_foices",
+    "pata_podoteca": "pata_podoteca", "hen_pata_podoteca": "pata_podoteca",
+}
+
+
+def split_body_prims(doc: dict[str, Any], blob: bytearray, prim: dict[str, Any], sex: str, zmap: dict[str, int], add_view: Any) -> list[dict[str, Any]]:
+    """Split glTF Y-up body into Zone 1 (bare face), Zone 3 (neck hackles + rear saddle), Zone 4 (torso/breast/thigh)."""
+    if "indices" not in prim:
+        return [prim]
+    pos = read_vec_accessor(doc, blob, prim["attributes"]["POSITION"], 3)
+    acc = doc["accessors"][prim["indices"]]
+    bv = doc["bufferViews"][acc["bufferView"]]
+    idxs = struct.unpack_from(f"<{acc['count']}{ {5121:'B',5123:'H',5125:'I'}[acc['componentType']] }", blob, bv.get("byteOffset", 0) + acc.get("byteOffset", 0))
+    ys, zs = [p[1] for p in pos], [p[2] for p in pos]
+    y0, dy, z0, dz = min(ys), max(max(ys) - min(ys), 1e-4), min(zs), max(max(zs) - min(zs), 1e-4)
+    p = "hen_" if sex == "hen" else ""
+    bk: dict[str, list[int]] = {f"{p}crista_barbela": [], f"{p}pescoco_hackles": [], f"{p}corpo_peito": []}
+    for i in range(0, len(idxs), 3):
+        i0, i1, i2 = idxs[i], idxs[i + 1], idxs[i + 2]
+        yn = ((pos[i0][1] + pos[i1][1] + pos[i2][1]) / 3.0 - y0) / dy  # 0=bottom thighs, 1=crown (glTF +Y up)
+        zn = ((pos[i0][2] + pos[i1][2] + pos[i2][2]) / 3.0 - z0) / dz  # 0=rear tail, 1=front beak (glTF +Z front)
+        if yn > 0.78 and zn > 0.76:
+            k = f"{p}crista_barbela"
+        elif (yn > 0.54 and zn > 0.44) or (yn > 0.44 and zn < 0.34):
+            k = f"{p}pescoco_hackles"
+        else:
+            k = f"{p}corpo_peito"
+        bk[k].extend((i0, i1, i2))
+    out: list[dict[str, Any]] = []
+    for zn_k, tids in bk.items():
+        if not tids:
+            continue
+        u32 = max(tids) > 65535
+        bv_i = add_view(struct.pack(f"<{len(tids)}{'I' if u32 else 'H'}", *tids), 34963)
+        doc["accessors"].append({"bufferView": bv_i, "componentType": 5125 if u32 else 5123, "count": len(tids), "type": "SCALAR"})
+        out.append({"attributes": dict(prim["attributes"]), "indices": len(doc["accessors"]) - 1, "material": zmap[zn_k]})
+    return out or [prim]
+
+
 def mesh_to_zone(mesh_name: str, sex: str) -> str | None:
     """Map Bob avian mesh name to its cooked Slang PBR zone (None = preserve original)."""
     n = mesh_name.lower()
@@ -80,31 +126,20 @@ def _pad4(buf: bytearray, pad_byte: int = 0) -> None:
 def parse_glb(path: Path) -> tuple[dict[str, Any], bytearray]:
     raw = path.read_bytes()
     magic, ver, _ = struct.unpack_from("<4sII", raw, 0)
-    if magic != b"glTF" or ver != 2:
-        raise ValueError(f"Not a valid glTF 2.0 GLB: {path}")
+    if magic != b"glTF" or ver != 2: raise ValueError(f"Not glTF 2.0: {path}")
     jlen, jtype = struct.unpack_from("<II", raw, 12)
-    if jtype != 0x4E4F534A:
-        raise ValueError("Missing JSON chunk")
+    if jtype != 0x4E4F534A: raise ValueError("Missing JSON chunk")
     doc = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
-    boff = 20 + jlen
-    blen, btype = struct.unpack_from("<II", raw, boff)
-    if btype != 0x004E4942:
-        raise ValueError("Missing BIN chunk")
-    return doc, bytearray(raw[boff + 8 : boff + 8 + blen])
+    blen, btype = struct.unpack_from("<II", raw, 20 + jlen)
+    if btype != 0x004E4942: raise ValueError("Missing BIN chunk")
+    return doc, bytearray(raw[28 + jlen : 28 + jlen + blen])
 
 
 def write_glb(path: Path, doc: dict[str, Any], bin_buf: bytearray) -> None:
-    _pad4(bin_buf, 0)
-    doc["buffers"][0]["byteLength"] = len(bin_buf)
-    jb = bytearray(json.dumps(doc, separators=(",", ":")).encode("utf-8"))
-    _pad4(jb, 0x20)
-    out = (
-        struct.pack("<4sII", b"glTF", 2, 28 + len(jb) + len(bin_buf))
-        + struct.pack("<II", len(jb), 0x4E4F534A) + bytes(jb)
-        + struct.pack("<II", len(bin_buf), 0x004E4942) + bytes(bin_buf)
-    )
+    _pad4(bin_buf, 0); doc["buffers"][0]["byteLength"] = len(bin_buf)
+    jb = bytearray(json.dumps(doc, separators=(",", ":")).encode("utf-8")); _pad4(jb, 0x20)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(out)
+    path.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(jb) + len(bin_buf)) + struct.pack("<II", len(jb), 0x4E4F534A) + bytes(jb) + struct.pack("<II", len(bin_buf), 0x004E4942) + bytes(bin_buf))
 
 
 def read_vec_accessor(doc: dict[str, Any], blob: bytearray, acc_idx: int, ncomp: int) -> list[tuple[float, ...]]:
@@ -132,25 +167,17 @@ def compute_smooth_uv(positions: list[tuple[float, ...]], uv_scale: float) -> by
 
 
 def compute_rooster_body_vcol(positions: list[tuple[float, ...]]) -> bytes:
-    """Smooth anatomical vertex tint on Rooster body: dark charcoal-chestnut breast/belly -> mahogany back -> copper-gold neck."""
-    ys = [p[1] for p in positions]
-    zs = [p[2] for p in positions]
-    y_min, y_max = min(ys), max(ys)
-    z_min, z_max = min(zs), max(zs)
-    dy, dz = max(y_max - y_min, 1e-4), max(z_max - z_min, 1e-4)
+    """Smooth glTF Y-up anatomical vertex tint: dark charcoal-chestnut breast/belly -> mahogany back -> copper-gold neck."""
+    ys, zs = [p[1] for p in positions], [p[2] for p in positions]
+    y0, dy, z0, dz = min(ys), max(max(ys) - min(ys), 1e-4), min(zs), max(max(zs) - min(zs), 1e-4)
     buf = bytearray(len(positions) * 12)
     for i, (_, py, pz) in enumerate(positions):
-        zn = (pz - z_min) / dz  # 0=lower belly/thighs, 1=crown/head
-        yn = (py - y_min) / dy  # 0=front/head, 1=tail/rump
-        # Smooth anatomical weights: lower breast/belly dark charcoal-chestnut, upper neck/hackles golden-copper
-        t_low = max(0.0, min(1.0, (0.56 - zn) / 0.30))
-        t_neck = max(0.0, min(1.0, (zn - 0.58) / 0.22)) * max(0.0, min(1.0, (0.64 - yn) / 0.26))
-        r = 0.80 * (1.0 - t_low) + 0.14 * t_low
-        g = 0.50 * (1.0 - t_low) + 0.10 * t_low
-        b = 0.36 * (1.0 - t_low) + 0.09 * t_low
-        r = r * (1.0 - t_neck) + 1.32 * t_neck
-        g = g * (1.0 - t_neck) + 0.88 * t_neck
-        b = b * (1.0 - t_neck) + 0.38 * t_neck
+        yn, zn = (py - y0) / dy, (pz - z0) / dz
+        t_low = max(0.0, min(1.0, (0.50 - yn) / 0.28))
+        t_neck = max(0.0, min(1.0, (yn - 0.54) / 0.22)) * max(0.0, min(1.0, (zn - 0.42) / 0.24))
+        r = (0.80 * (1.0 - t_low) + 0.14 * t_low) * (1.0 - t_neck) + 1.30 * t_neck
+        g = (0.50 * (1.0 - t_low) + 0.10 * t_low) * (1.0 - t_neck) + 0.86 * t_neck
+        b = (0.36 * (1.0 - t_low) + 0.09 * t_low) * (1.0 - t_neck) + 0.38 * t_neck
         struct.pack_into("<3f", buf, i * 12, min(r, 1.35), min(g, 1.15), min(b, 1.0))
     return bytes(buf)
 
@@ -311,7 +338,7 @@ def inject_cooked_materials(in_glb: Path, out_glb: Path, sex: str, work_dir: Pat
             "normalTexture": {"index": tids["normal"], "scale": zcfg["normal_scale"]},
             "occlusionTexture": {"index": tids["orm"], "strength": 0.85},
             "doubleSided": bool(zcfg["double_sided"]),
-            "extras": {"bob_shader": zcfg["archetype"], "bob_mat_cook_zone": zname},
+            "extras": {"bob_shader": zcfg["archetype"], "bob_mat_cook_zone": zname, "bob_material_zone": ZONE_7_MAP[zname]},
         }
         if "sheen" in zcfg:
             uses_sheen = True
@@ -334,57 +361,51 @@ def inject_cooked_materials(in_glb: Path, out_glb: Path, sex: str, work_dir: Pat
         zcfg = zones[zname]
         force_opaque = "wing" in mname.lower()
 
+        new_prims: list[dict[str, Any]] = []
         for prim in mesh.get("primitives", []):
             attrs = prim["attributes"]
             orig_mat_idx = prim.get("material", 0)
             orig_mat = doc["materials"][orig_mat_idx] if orig_mat_idx < len(doc["materials"]) else {}
             is_alpha_mask = (orig_mat.get("alphaMode") == "MASK") and not force_opaque
             attrs.pop("COLOR_0", None)
-
             if not is_alpha_mask:
                 if "TEXCOORD_0" in attrs:
-                    uv_bytes = scale_existing_uv(doc, blob, attrs["TEXCOORD_0"], zcfg["uv_scale"])
-                    count = doc["accessors"][attrs["TEXCOORD_0"]]["count"]
+                    uv_bytes, count = scale_existing_uv(doc, blob, attrs["TEXCOORD_0"], zcfg["uv_scale"]), doc["accessors"][attrs["TEXCOORD_0"]]["count"]
                 else:
                     pos = read_vec_accessor(doc, blob, attrs["POSITION"], 3)
                     uv_bytes, count = compute_smooth_uv(pos, zcfg["uv_scale"]), len(pos)
-                bv_uv = add_view(uv_bytes, 34962)
-                doc["accessors"].append({"bufferView": bv_uv, "componentType": 5126, "count": count, "type": "VEC2"})
+                doc["accessors"].append({"bufferView": add_view(uv_bytes, 34962), "componentType": 5126, "count": count, "type": "VEC2"})
                 attrs["TEXCOORD_0"] = len(doc["accessors"]) - 1
-                if sex == "rooster" and mname == "body":
-                    pos = read_vec_accessor(doc, blob, attrs["POSITION"], 3)
-                    bv_vc = add_view(compute_rooster_body_vcol(pos), 34962)
-                    doc["accessors"].append({"bufferView": bv_vc, "componentType": 5126, "count": len(pos), "type": "VEC3"})
-                    attrs["COLOR_0"] = len(doc["accessors"]) - 1
-                prim["material"] = zone_mat_idx[zname]
+                if mname == "body":
+                    if sex == "rooster":
+                        pos = read_vec_accessor(doc, blob, attrs["POSITION"], 3)
+                        doc["accessors"].append({"bufferView": add_view(compute_rooster_body_vcol(pos), 34962), "componentType": 5126, "count": len(pos), "type": "VEC3"})
+                        attrs["COLOR_0"] = len(doc["accessors"]) - 1
+                    new_prims.extend(split_body_prims(doc, blob, prim, sex, zone_mat_idx, add_view))
+                else:
+                    prim["material"] = zone_mat_idx[zname]
+                    new_prims.append(prim)
             else:
                 key = (zname, orig_mat_idx)
                 if key not in alpha_mat_cache:
                     orig_bct = orig_mat.get("pbrMetallicRoughness", {}).get("baseColorTexture", {})
                     if "index" in orig_bct:
-                        orig_img = doc["images"][doc["textures"][orig_bct["index"]]["source"]]
-                        orig_bv = doc["bufferViews"][orig_img["bufferView"]]
+                        orig_bv = doc["bufferViews"][doc["images"][doc["textures"][orig_bct["index"]]["source"]]["bufferView"]]
                         off = orig_bv.get("byteOffset", 0)
-                        merged = composite_alpha_card(cooked_maps[zname]["albedo"], bytes(blob[off : off + orig_bv["byteLength"]]))
-                        alb_tid = add_png_texture(merged, f"{zname}_cutout_albedo", repeat_sampler)
+                        alb_tid = add_png_texture(composite_alpha_card(cooked_maps[zname]["albedo"], bytes(blob[off : off + orig_bv["byteLength"]])), f"{zname}_cutout_albedo", repeat_sampler)
                     else:
                         alb_tid = zone_tex_ids[zname]["albedo"]
                     tids = zone_tex_ids[zname]
                     doc["materials"].append({
-                        "name": f"{zname}_cards", "alphaMode": "MASK", "alphaCutoff": orig_mat.get("alphaCutoff", 0.42),
-                        "doubleSided": True,
-                        "pbrMetallicRoughness": {
-                            "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
-                            "baseColorTexture": {"index": alb_tid},
-                            "metallicRoughnessTexture": {"index": tids["orm"]},
-                            "metallicFactor": 1.0, "roughnessFactor": 1.0,
-                        },
-                        "normalTexture": {"index": tids["normal"], "scale": 0.35},
-                        "occlusionTexture": {"index": tids["orm"], "strength": 0.60},
-                        "extras": {"bob_shader": zcfg["archetype"], "bob_mat_cook_zone": zname},
+                        "name": f"{zname}_cards", "alphaMode": "MASK", "alphaCutoff": orig_mat.get("alphaCutoff", 0.42), "doubleSided": True,
+                        "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "baseColorTexture": {"index": alb_tid}, "metallicRoughnessTexture": {"index": tids["orm"]}, "metallicFactor": 1.0, "roughnessFactor": 1.0},
+                        "normalTexture": {"index": tids["normal"], "scale": 0.35}, "occlusionTexture": {"index": tids["orm"], "strength": 0.60},
+                        "extras": {"bob_shader": zcfg["archetype"], "bob_mat_cook_zone": zname, "bob_material_zone": ZONE_7_MAP[zname]},
                     })
                     alpha_mat_cache[key] = len(doc["materials"]) - 1
                 prim["material"] = alpha_mat_cache[key]
+                new_prims.append(prim)
+        mesh["primitives"] = new_prims
 
     write_glb(out_glb, doc, blob)
     vdoc, vblob = parse_glb(out_glb)

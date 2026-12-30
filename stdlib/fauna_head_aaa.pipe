@@ -74,17 +74,17 @@ def _bk_y0(a, r=0.0) = _hd_hy(a, r) - _hd_hr(a, r) * (0.86 + 0.14 * a)
 def _bk_z0(a, r=0.0) = _hd_hz(a, r) - _hd_hr(a, r) * (0.14 + 0.04 * a)
 def _bk_len(a, r=0.0) = (0.0106 + 0.0112 * a) * (1.0 + 0.10 * r)
 
-# Upper mandible: stout curved rooster culmen with broad facial base & strong hook (0 thin needle!).
+# Upper mandible: stout curved rooster culmen tapering smoothly into forehead/cere (0 hard step cut!).
 def _bk_upper(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r) * 1.06) = loft(
   [[
     (
-      ((0.0066 + 0.0054 * a) * (1.0 + 0.14 * r) * ((1.0 - k / 18.0) ** 0.58) + 0.00105)
+      ((0.0064 + 0.0050 * a) * (1.0 + 0.14 * r) * (0.82 + 0.18 * min(k / 2.0, 1.0)) * ((1.0 - max(k - 1.0, 0.0) / 17.0) ** 0.58) + 0.0010)
         * cos(radians(360.0 * j / 24))
         * (0.84 if sin(radians(360.0 * j / 24)) > 0.35 else 1.0),
-      y0 + 0.0030 - L * (k / 18.0),
-      z0 + (0.0020 + 0.0022 * a) * (1.0 + 0.12 * r) * (1.0 - k / 18.0)
+      y0 + 0.0052 - (L + 0.0022) * (k / 18.0),
+      z0 + (0.0016 + 0.0018 * a) * (1.0 + 0.12 * r) * (1.0 - k / 18.0)
         - (0.0032 + 0.0108 * a) * (1.0 + 0.18 * r) * ((k / 18.0) ** 1.72)
-        + ((0.0056 + 0.0070 * a) * (1.0 + 0.16 * r) * ((1.0 - k / 18.0) ** 0.58) + 0.00085)
+        + ((0.0054 + 0.0066 * a) * (1.0 + 0.16 * r) * (0.76 + 0.24 * min(k / 2.0, 1.0)) * ((1.0 - max(k - 1.0, 0.0) / 17.0) ** 0.58) + 0.00080)
           * (sin(radians(360.0 * j / 24)) if sin(radians(360.0 * j / 24)) >= 0.0 else 0.18 * sin(radians(360.0 * j / 24)))
     ) for j in range(24)
   ] for k in range(19)],
@@ -186,26 +186,26 @@ def _cb_blade(a, r=0.0, s=_cw_s(a)) = loft(
   closed=false
 )
 
-# Organic pendulous wattles with natural chin fold & smooth rounded lower lobe (0 flat pinch, 0 rigid petal!).
+# Real anatomical pendulous wattles hanging vertically directly beneath lower mandible/chin (thin supple lobes, 0 cheek spoons!).
 def _cb_wattle(a, side, r=0.0, s=_cw_s(a), hy=_hd_hy(a, r), hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = loft(
   [[
     (
-      side * ((0.0044 + 0.0054 * ((k / 20.0) ** 0.80) * (1.0 - 0.18 * (k / 20.0)) + 0.0010 * sin(pi * 1.5 * (k / 20.0))) * (1.0 + 0.24 * r))
-        + (0.0024 * s * (1.0 + 0.30 * r) * (sin(pi * clamp(k / 20.0, 0.01, 0.995)) ** 0.62) * (0.85 + 0.22 * (1.0 - k / 20.0)) + 0.0003 * s) * cos(radians(360.0 * j / 20)),
-      hy - hr * 0.70 + 0.0066 * s * (1.0 + 0.42 * r) * (k / 20.0) + 0.0011 * s * sin(pi * 1.5 * (k / 20.0))
-        + (0.0114 * s * (1.0 + 0.56 * r) * (sin(pi * clamp(k / 20.0, 0.01, 0.995)) ** 0.64) * (0.72 + 0.46 * (k / 20.0)) + 0.0003 * s) * sin(radians(360.0 * j / 20)),
-      hz - hr * 0.42 - (0.025 * s * (1.0 + 1.02 * r)) * (k / 20.0)
+      side * ((0.0014 + 0.0026 * ((k / 20.0) ** 0.78) + 0.0006 * sin(pi * 1.4 * (k / 20.0))) * (1.0 + 0.22 * r))
+        + (0.0013 * s * (1.0 + 0.22 * r) * (sin(pi * clamp(k / 20.0, 0.01, 0.995)) ** 0.58) + 0.00025 * s) * cos(radians(360.0 * j / 20)),
+      hy - hr * 0.92 + 0.0024 * s * (1.0 + 0.28 * r) * (k / 20.0) + 0.0008 * s * sin(pi * 1.4 * (k / 20.0))
+        + (0.0068 * s * (1.0 + 0.54 * r) * (sin(pi * clamp(k / 20.0, 0.01, 0.995)) ** 0.62) * (0.62 + 0.56 * (k / 20.0)) + 0.0003 * s) * sin(radians(360.0 * j / 20)),
+      hz - hr * 0.34 - (0.022 * s * (1.0 + 0.95 * r)) * (k / 20.0)
     ) for j in range(20)
   ] for k in range(21)],
   closed=false
 )
 
-# Soft organic earlobe nestled cleanly below/behind the eye on the cheek.
+# Soft small distinct earlobe nestled neatly behind/below the eye, clearly separated from chin wattles.
 def _cb_ear_face(a, side, r=0.0, s=_cw_s(a), hy=_hd_hy(a, r), hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = (
   sphere(1.0, segs=16, rings=12)
-    | scale(0.0024 * s * (1.0 + 0.28 * r), 0.0056 * s * (1.0 + 0.36 * r), 0.0078 * s * (1.0 + 0.42 * r))
-    | rot(rx=14, ry=side * -18, rz=side * 10)
-    | move(side * (hr * 0.74), hy + hr * 0.14, hz - hr * 0.36)
+    | scale(0.0022 * s * (1.0 + 0.22 * r), 0.0046 * s * (1.0 + 0.30 * r), 0.0060 * s * (1.0 + 0.34 * r))
+    | rot(rx=12, ry=side * -16, rz=side * 8)
+    | move(side * (hr * 0.80), hy + hr * 0.16, hz - hr * 0.32)
 )
 
 # Tiny forehead nub tucked cleanly inside chick brow (age <= 0.12) so part stays watertight & non-empty with 0 visible bump.
