@@ -30,21 +30,21 @@ def _hd_eyeball(a, side, r=0.0, seed=1, er=_hd_eye_r(a, r),
   | move(_hd_eye_x(a, side, r), _hd_eye_y(a, r), _hd_eye_z(a, r))
 )
 
-# Thin sculpted hooded eyelid ring hugging the eyeball cleanly inside the orbital socket (almond aperture, subtle upper brow hood).
+# Smooth sculpted hooded eyelid ring hugging the eyeball cleanly inside the concave orbital socket (ZERO jagged notches!).
 def _hd_lid_ring(a, side, r=0.0, er=_hd_eye_r(a, r),
-  rm=(_hd_eye_r(a, r) * (0.95 + 0.03 * a)),
-  rt=(0.00038 + 0.00092 * a) * (1.0 + 0.14 * r)) = (
+  rm=(_hd_eye_r(a, r) * (0.96 + 0.03 * a)),
+  rt=(0.00042 + 0.00095 * a) * (1.0 + 0.14 * r)) = (
   loft(
     [[
       (
-        (rm + rt * (1.16 if cos(radians(360.0 * j / 8)) > 0.0 else 0.72) * cos(radians(360.0 * j / 8)))
-          * cos(radians(360.0 * k / 18)) * (1.08 + 0.06 * a),
-        -er * (0.30 - 0.02 * a) + rt * (1.02 if sin(radians(360.0 * j / 8)) > 0.0 else 1.75) * sin(radians(360.0 * j / 8))
-          + rt * 0.32 * max(0.0, sin(radians(360.0 * k / 18))),
-        (rm + rt * (1.12 if cos(radians(360.0 * j / 8)) > 0.0 else 0.72) * cos(radians(360.0 * j / 8)))
-          * sin(radians(360.0 * k / 18)) * (0.94 + 0.02 * a)
-      ) for j in range(8)
-    ] for k in range(18)],
+        (rm + rt * (0.96 + 0.22 * cos(radians(360.0 * j / 12))) * cos(radians(360.0 * j / 12)))
+          * cos(radians(360.0 * k / 28)) * (1.08 + 0.05 * a),
+        -er * (0.28 - 0.02 * a) + rt * (1.32 - 0.32 * sin(radians(360.0 * j / 12))) * sin(radians(360.0 * j / 12))
+          + rt * 0.28 * (0.5 + 0.5 * sin(radians(360.0 * k / 28))),
+        (rm + rt * (0.94 + 0.20 * cos(radians(360.0 * j / 12))) * cos(radians(360.0 * j / 12)))
+          * sin(radians(360.0 * k / 28)) * (0.94 + 0.02 * a)
+      ) for j in range(12)
+    ] for k in range(28)],
     closed=true
   )
   | rot(rx=4, ry=0, rz=_hd_eye_yaw(side))
@@ -78,16 +78,16 @@ def _bk_len(a, r=0.0) = (0.0124 + 0.0132 * a) * (1.0 + 0.12 * r)
 def _bk_upper(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r)) = loft(
   [[
     (
-      ((0.0046 + 0.0038 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 12.0) ** 0.66) + 0.00085)
-        * cos(radians(360.0 * j / 14))
-        * (0.86 if sin(radians(360.0 * j / 14)) > 0.35 else 1.0),
-      y0 - L * (k / 12.0),
-      z0 + (0.0014 + 0.0016 * a) * (1.0 + 0.10 * r) * (1.0 - k / 12.0)
-        - (0.0022 + 0.0076 * a) * (1.0 + 0.16 * r) * ((k / 12.0) ** 1.90)
-        + ((0.0039 + 0.0048 * a) * (1.0 + 0.14 * r) * ((1.0 - k / 12.0) ** 0.66) + 0.00068)
-          * (sin(radians(360.0 * j / 14)) if sin(radians(360.0 * j / 14)) >= 0.0 else 0.16 * sin(radians(360.0 * j / 14)))
-    ) for j in range(14)
-  ] for k in range(13)],
+      ((0.0046 + 0.0038 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 16.0) ** 0.66) + 0.00085)
+        * cos(radians(360.0 * j / 20))
+        * (0.86 if sin(radians(360.0 * j / 20)) > 0.35 else 1.0),
+      y0 - L * (k / 16.0),
+      z0 + (0.0014 + 0.0016 * a) * (1.0 + 0.10 * r) * (1.0 - k / 16.0)
+        - (0.0022 + 0.0076 * a) * (1.0 + 0.16 * r) * ((k / 16.0) ** 1.90)
+        + ((0.0039 + 0.0048 * a) * (1.0 + 0.14 * r) * ((1.0 - k / 16.0) ** 0.66) + 0.00068)
+          * (sin(radians(360.0 * j / 20)) if sin(radians(360.0 * j / 20)) >= 0.0 else 0.16 * sin(radians(360.0 * j / 20)))
+    ) for j in range(20)
+  ] for k in range(17)],
   closed=false
 )
 
@@ -95,13 +95,13 @@ def _bk_upper(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r)) = lof
 def _bk_lower(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r) * 0.84) = loft(
   [[
     (
-      ((0.0040 + 0.0032 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 10.0) ** 0.68) + 0.00065) * cos(radians(360.0 * j / 12)),
-      y0 + 0.0012 - L * (k / 10.0),
-      z0 + (0.0008 + 0.0006 * a) - (0.0018 + 0.0052 * a) * (1.0 + 0.14 * r) * ((k / 10.0) ** 1.80)
-        + ((0.0025 + 0.0032 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 10.0) ** 0.68) + 0.00050)
-          * (0.14 * sin(radians(360.0 * j / 12)) if sin(radians(360.0 * j / 12)) >= 0.0 else sin(radians(360.0 * j / 12)))
-    ) for j in range(12)
-  ] for k in range(11)],
+      ((0.0040 + 0.0032 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 12.0) ** 0.68) + 0.00065) * cos(radians(360.0 * j / 16)),
+      y0 + 0.0012 - L * (k / 12.0),
+      z0 + (0.0008 + 0.0006 * a) - (0.0018 + 0.0052 * a) * (1.0 + 0.14 * r) * ((k / 12.0) ** 1.80)
+        + ((0.0025 + 0.0032 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 12.0) ** 0.68) + 0.00050)
+          * (0.14 * sin(radians(360.0 * j / 16)) if sin(radians(360.0 * j / 16)) >= 0.0 else sin(radians(360.0 * j / 16)))
+    ) for j in range(16)
+  ] for k in range(13)],
   closed=false
 )
 
@@ -159,7 +159,7 @@ def _cw_s(a) = clamp((a - 0.08) / 0.92, 0.0, 1.0) ** 1.15
 
 # Crown height curve along comb u in [0..1] (u=0 front above beak, u=1 swept-back rear crown heel).
 def _cb_y(a, u, r=0.0, hy=_hd_hy(a, r), hr=_hd_hr(a, r)) = hy - hr * (0.98 + 0.14 * r) + hr * (1.82 + 0.74 * r) * u
-def _cb_zbot(a, u, r=0.0, hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = hz + hr * (0.28 + 0.28 * sin(pi * clamp(u, 0.02, 0.98)) - 0.16 * u)
+def _cb_zbot(a, u, r=0.0, hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = hz + hr * (0.20 + 0.28 * sin(pi * clamp(u, 0.02, 0.98)) - 0.16 * u)
 # Continuous fleshy single comb with broad rounded organic lobes sweeping gently back (zero thin conical spikes!).
 def _cb_serr(u) = (0.5 + 0.5 * cos(2.0 * pi * (5.5 * u - 0.34))) ** 0.52
 def _cb_env(u) = (sin(pi * clamp(u, 0.008, 0.992)) ** 0.38) * (0.72 + 0.36 * sin(pi * clamp((u - 0.18) / 0.82, 0.0, 1.0)))

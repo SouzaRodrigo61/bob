@@ -7,8 +7,8 @@
 #   pelvis -> thigh_l/r -> drumstick_l/r -> tarsus_l/r -> toes_l/r
 include("stdlib/fauna_aaa.pipe")
 
-# ---- 1. Complete 23-Bone Avian Skeleton (matches fauna_aaa.pipe & fauna_head_aaa.pipe parametric coordinates) ----
-def avian_rig(sex="rooster", age=1.0,
+# ---- 1. Complete 23-Bone Avian Skeleton (matches fauna_aaa.pipe & fauna_head_aaa.pipe; tpose=true aligns open T-Pose wings & pygostyle) ----
+def avian_rig(sex="rooster", age=1.0, tpose=false,
   a=_av_a(age), r=_av_r(_av_a(age), sex), s=_av_leg_s(_av_a(age), _av_r(_av_a(age), sex)),
   z0=_av_hock_z(_av_a(age), _av_r(_av_a(age), sex)),
   hx=_av_hock_x(_av_a(age), 1, _av_r(_av_a(age), sex)),
@@ -17,7 +17,7 @@ def avian_rig(sex="rooster", age=1.0,
   sy=_av_stance_y(_av_a(age), 1, _av_r(_av_a(age), sex)),
   hip_x=(0.014 + 0.030 * _av_a(age)) * (1.0 + 0.08 * _av_r(_av_a(age), sex)),
   hip_y=_av_hock_y(_av_a(age), 1, _av_r(_av_a(age), sex)) - 0.004 - 0.016 * _av_a(age),
-  hip_z=(_av_hock_z(_av_a(age), _av_r(_av_a(age), sex)) - 0.018 * _av_leg_s(_av_a(age), _av_r(_av_a(age), sex))) + (0.024 + 0.080 * _av_a(age)) * (1.0 + 0.12 * _av_r(_av_a(age), sex)),
+  hip_z=(_av_hock_z(_av_a(age), _av_r(_av_a(age), sex)) - 0.014 * _av_leg_s(_av_a(age), _av_r(_av_a(age), sex))) + (0.028 + 0.086 * _av_a(age)) * (1.0 + 0.12 * _av_r(_av_a(age), sex)),
   u0=_wg_u(_av_a(age), 0.8),
   u1=_wg_u(_av_a(age), 6.0),
   u2=_wg_u(_av_a(age), 10.8),
@@ -28,32 +28,37 @@ def avian_rig(sex="rooster", age=1.0,
   ("chest",  "-", (0.0, _nk_y(a, 0.14, r), _nk_z(a, 0.14, r)), "spine"),
   ("neck_1", "-", (0.0, _nk_y(a, 0.56, r), _nk_z(a, 0.56, r)), "chest"),
   ("neck_2", "-", (0.0, _hd_hy(a, r), _hd_hz(a, r)), "neck_1"),
-  ("head",   "-", (0.0, _hd_hy(a, r) - _hd_hr(a, r) * 1.25, _hd_hz(a, r)), "neck_2"),
+  ("head",   "-", (0.0, _hd_hy(a, r) - _hd_hr(a, r) * 1.15, _hd_hz(a, r)), "neck_2"),
   ("jaw",    (0.0, _bk_y0(a, r) + 0.002, _bk_z0(a, r) - 0.001),
-             (0.0, _bk_y0(a, r) - _bk_len(a, r) * 0.80, _bk_z0(a, r) - 0.004), "head"),
+             (0.0, _bk_y0(a, r) - _bk_len(a, r) * 0.62, _bk_z0(a, r) - 0.003), "head"),
   # Tail chain (2 bones)
-  ("tail_1", (0.0, _bd_y(a, 0.12, r), _bd_z(a, 0.12, r)),
-             (0.0, (0.036 + 0.080 * a) * (1.0 + 0.10 * r), z0 + 0.028 + 0.092 * a + 0.016 * r), "pelvis"),
+  ("tail_1", (0.0, _bd_y(a, 0.14, r), _bd_z(a, 0.14, r)),
+             (0.0, (0.036 + 0.072 * a) * (1.0 + 0.10 * r), z0 + 0.026 + 0.088 * a + 0.014 * r), "pelvis"),
   ("tail_2", "-",
-             (0.0, (0.068 + 0.150 * a) * (1.0 + 0.12 * r), z0 + 0.056 + 0.158 * a + 0.045 * r), "tail_1"),
-  # Wings (_l auto-mirrored to _r -> 6 bones)
+             ((0.0, (0.044 + 0.090 * a) * (1.0 + 0.10 * r), z0 + 0.031 + 0.100 * a + 0.012 * r) if tpose
+              else (0.0, (0.068 + 0.150 * a) * (1.0 + 0.12 * r), z0 + 0.056 + 0.158 * a + 0.045 * r)), "tail_1"),
+  # Wings (_l auto-mirrored to _r -> 6 bones; tpose=true runs dead-center along open T-Pose wing!)
   ("wing_shoulder_l",
-   (_bd_rx(a, u0, r) * 0.86, _bd_y(a, u0, r), _wg_zc(a, u0, 0.05, r) + _wg_h(a, 0.05, r) * 0.30),
-   (_bd_rx(a, u1, r) * 1.02 + _wg_thick(a, 0.375, r) * 0.55, _bd_y(a, u1, r), _wg_zc(a, u1, 0.375, r)),
+   ((_wg_tp_x(a, 0.12, 1, r), _wg_tp_y(a, 0.12, r), _wg_tp_z(a, 0.12, r)) if tpose
+    else (_bd_rx(a, u0, r) * 0.86, _bd_y(a, u0, r), _wg_zc(a, u0, 0.05, r) + _wg_h(a, 0.05, r) * 0.30)),
+   ((_wg_tp_x(a, 0.42, 1, r), _wg_tp_y(a, 0.42, r), _wg_tp_z(a, 0.42, r)) if tpose
+    else (_bd_rx(a, u1, r) * 1.02 + _wg_thick(a, 0.375, r) * 0.55, _bd_y(a, u1, r), _wg_zc(a, u1, 0.375, r))),
    "chest"),
   ("wing_elbow_l", "-",
-   (_bd_rx(a, u2, r) * 1.00 + _wg_thick(a, 0.675, r) * 0.55, _bd_y(a, u2, r), _wg_zc(a, u2, 0.675, r) - _wg_h(a, 0.675, r) * 0.14),
+   ((_wg_tp_x(a, 0.72, 1, r), _wg_tp_y(a, 0.72, r), _wg_tp_z(a, 0.72, r)) if tpose
+    else (_bd_rx(a, u2, r) * 1.00 + _wg_thick(a, 0.675, r) * 0.55, _bd_y(a, u2, r), _wg_zc(a, u2, 0.675, r) - _wg_h(a, 0.675, r) * 0.14)),
    "wing_shoulder_l"),
   ("wing_wrist_l", "-",
-   (_bd_rx(a, u3, r) * 0.90 + _wg_thick(a, 1.00, r) * 0.50, _bd_y(a, u3, r) + 0.036 * (0.5 + 0.5 * a) * (1.0 + 0.10 * r), _wg_zc(a, u3, 1.00, r) - _wg_h(a, 1.00, r) * 0.34),
+   ((_wg_tp_x(a, 0.90, 1, r), _wg_tp_y(a, 0.90, r), _wg_tp_z(a, 0.90, r)) if tpose
+    else (_bd_rx(a, u3, r) * 0.90 + _wg_thick(a, 1.00, r) * 0.50, _bd_y(a, u3, r) + 0.036 * (0.5 + 0.5 * a) * (1.0 + 0.10 * r), _wg_zc(a, u3, 1.00, r) - _wg_h(a, 1.00, r) * 0.34)),
    "wing_elbow_l"),
-  # Legs (_l auto-mirrored to _r -> 8 bones)
+  # Legs (_l auto-mirrored to _r -> 8 bones; symmetric Y centers dead-inside BOTH legs!)
   ("thigh_l", (hip_x, hip_y, hip_z),
-              (0.5 * (hip_x + hx), 0.5 * (hip_y + hy) - 0.012 * a, z0 + (0.014 + 0.046 * a) * (1.0 + 0.12 * r)),
+              (0.5 * (hip_x + hx), 0.5 * (hip_y + hy) - 0.008 * a, z0 + (0.014 + 0.046 * a) * (1.0 + 0.12 * r)),
               "pelvis"),
   ("drumstick_l", "-", (hx, hy, z0), "thigh_l"),
-  ("tarsus_l",    "-", (sx, sy - 0.006 * s, 0.018 * s), "drumstick_l"),
-  ("toes_l",      "-", (sx, sy - 0.180 * s, 0.012 * s), "tarsus_l"),
+  ("tarsus_l",    "-", (sx, sy - 0.006 * s, 0.022 * s), "drumstick_l"),
+  ("toes_l",      "-", (sx - 0.038 * s, sy - 0.185 * s, 0.012 * s), "tarsus_l"),
 ])
 
 # ---- 2. Named Reusable Pose Macros (for Onda B Showcase & Onda C Animation Clips) ----
