@@ -372,15 +372,19 @@ def avian_plumage_tpose_wings(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_p
 ]
 
 # Separate per-material 3D plumage layers (long fine dense golden-copper hackles + seamless crown/ear feathers + integrated thigh!).
-def avian_plumage_tbody_hackles(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_pl_r(_pl_a(age), sex),
+def avian_plumage_tbody_hackles(age=1.0, sex="rooster", seed=1, host_body=_pl_torso_emit(_pl_a(age), _pl_r(_pl_a(age), sex)), a=_pl_a(age), r=_pl_r(_pl_a(age), sex),
   sc=(0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)),
   ex=[[_pl_eye_x(_pl_a(age), 1, _pl_r(_pl_a(age), sex)), _pl_eye_y(_pl_a(age), _pl_r(_pl_a(age), sex)), _pl_eye_z(_pl_a(age), _pl_r(_pl_a(age), sex)), _pl_eye_r(_pl_a(age), _pl_r(_pl_a(age), sex)) * 2.05],
       [_pl_eye_x(_pl_a(age), -1, _pl_r(_pl_a(age), sex)), _pl_eye_y(_pl_a(age), _pl_r(_pl_a(age), sex)), _pl_eye_z(_pl_a(age), _pl_r(_pl_a(age), sex)), _pl_eye_r(_pl_a(age), _pl_r(_pl_a(age), sex)) * 2.05],
       [0.0, _pl_hy(_pl_a(age), _pl_r(_pl_a(age), sex)) - _pl_hr(_pl_a(age), _pl_r(_pl_a(age), sex)) * 0.96, _pl_hz(_pl_a(age), _pl_r(_pl_a(age), sex)) - _pl_hr(_pl_a(age), _pl_r(_pl_a(age), sex)) * 0.14, 0.022]],
+  ex_w=[[0.215 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.0, _pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)) + 0.125 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.105 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))],
+        [-0.215 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.0, _pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)) + 0.125 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.105 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))],
+        [0.0, -0.14 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), _pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)) + 0.045 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.072 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))]],
   c_hkl=_pl_coat_card(0.0085 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.046 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 54, tone=("rooster_hackle" if _pl_r(_pl_a(age), sex) > 0.5 else "hackle")),
   c_mid=_pl_coat_card(0.0075 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.036 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 55, tone=("rooster_hackle" if _pl_r(_pl_a(age), sex) > 0.5 else "hackle")),
   c_crn=_pl_coat_card(0.0070 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.016 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 56, tone=("rooster_crown" if _pl_r(_pl_a(age), sex) > 0.5 else "hackle"))) = join([
   _pl_neck_emit(a, r) | inflate(0.0032) | coat(c_hkl, count=1100, flow=(0, 0.24, -0.970), tilt=0.992, taper=0.22, jitter=0.012, layers=1, seed=seed + 141, zmin=_pl_nkz(a, 0.22, r), zmax=_pl_nkz(a, 0.82, r), normal_transfer=0.92, root_ao=0.84, exclude=ex),
+  host_body | inflate(0.0020) | coat(c_hkl, count=1200, flow=(0, 0.70, -0.710), tilt=0.995, taper=0.20, jitter=0.012, layers=1, seed=seed + 146, zmin=_pl_hz0(a, r) + 0.105 * sc, zmax=_pl_nkz(a, 0.28, r), normal_transfer=0.92, root_ao=0.84, exclude=ex_w),
   _pl_neck_emit(a, r) | inflate(0.0020) | coat(c_mid, count=720, flow=(0, 0.28, -0.960), tilt=0.992, taper=0.16, jitter=0.010, layers=1, seed=seed + 142, zmin=_pl_nkz(a, 0.58, r), zmax=_pl_hz(a, r) + 0.004, normal_transfer=0.92, root_ao=0.84, exclude=ex),
   _pl_head_back_emit(a, r) | inflate(0.0014) | coat(c_crn, count=520, flow=(0, 0.48, -0.880), tilt=0.995, taper=0.12, jitter=0.008, layers=1, seed=seed + 143, zmin=_pl_hz(a, r) - 0.012, zmax=_pl_hz(a, r) + 0.036, normal_transfer=0.92, root_ao=0.84, exclude=ex),
 ]) | phys_bind("feather", 0.58, 0.22, 0.04, "chest")
@@ -390,9 +394,13 @@ def avian_plumage_tbody_breast(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_
   _pl_torso_emit(a, r) | coat(c_cnt, count=640, flow=(0, 0.64, -0.77), tilt=0.996, taper=0.12, jitter=0.015, layers=1, seed=seed + 144, zmin=z0 + 0.012, zmax=_pl_nkz(a, 0.14, r), normal_transfer=0.92, root_ao=0.78)
 ) | phys_bind("feather", 0.56, 0.24, 0.05, "spine")
 
-def avian_plumage_tbody_saddle(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_pl_r(_pl_a(age), sex), z0=_pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)),
-  c_sdl=_pl_coat_card(0.010 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.060 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 57, tone=("rooster_wing" if _pl_r(_pl_a(age), sex) > 0.5 else "contour"))) = (
-  join([_pl_saddle_drape_side(a, 1, r), _pl_saddle_drape_side(a, -1, r)]) | coat(c_sdl, count=620, flow=(0, 0.72, -0.69), tilt=0.996, taper=0.20, jitter=0.014, layers=1, seed=seed + 145, zmin=z0 + 0.100, zmax=z0 + 0.25, normal_transfer=0.92, root_ao=0.80)
+def avian_plumage_tbody_saddle(age=1.0, sex="rooster", seed=1, host_body=_pl_torso_emit(_pl_a(age), _pl_r(_pl_a(age), sex)), a=_pl_a(age), r=_pl_r(_pl_a(age), sex), z0=_pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)),
+  sc=(0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)),
+  ex_s=[[0.215 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.0, _pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)) + 0.125 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.105 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))],
+        [-0.215 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.0, _pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)) + 0.125 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.105 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))],
+        [0.0, -0.135 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), _pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)) + 0.045 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.075 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))]],
+  c_sdl=_pl_coat_card(0.012 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.062 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 57, tone=("rooster_wing" if _pl_r(_pl_a(age), sex) > 0.5 else "contour"))) = (
+  host_body | inflate(0.0020) | coat(c_sdl, count=1400, flow=(0, 0.78, -0.62), tilt=0.996, taper=0.20, jitter=0.014, layers=1, seed=seed + 145, zmin=z0 + 0.085 * sc, zmax=z0 + 0.175 * sc, normal_transfer=0.92, root_ao=0.80, exclude=ex_s)
 ) | phys_bind("feather", 0.56, 0.24, 0.05, "spine")
 
 # Soft integrated thigh plumage matching breast/belly (dense, smooth, ZERO patchy holes or black plush pants!).

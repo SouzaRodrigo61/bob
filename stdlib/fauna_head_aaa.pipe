@@ -158,16 +158,16 @@ def avian_beak_lower(age=1.0, sex="hen", seed=1, a=_hd_a(age), r=_hd_r(_hd_a(age
 def _cw_s(a) = clamp((a - 0.08) / 0.92, 0.0, 1.0) ** 1.15
 
 # Crown height curve along comb u in [0..1] (u=0 front above beak, u=1 swept-back rear crown heel).
-def _cb_y(a, u, r=0.0, hy=_hd_hy(a, r), hr=_hd_hr(a, r)) = hy - hr * (0.98 + 0.14 * r) + hr * (1.82 + 0.74 * r) * u
+def _cb_y(a, u, r=0.0, hy=_hd_hy(a, r), hr=_hd_hr(a, r)) = hy - hr * (1.02 + 0.16 * r) + hr * (1.96 + 1.02 * r) * u
 def _cb_zbot(a, u, r=0.0, hz=_hd_hz(a, r), hr=_hd_hr(a, r)) = hz + hr * (0.20 + 0.28 * sin(pi * clamp(u, 0.02, 0.98)) - 0.16 * u)
-# Continuous fleshy single comb with broad rounded organic lobes sweeping gently back (zero thin conical spikes!).
-def _cb_serr(u) = (0.5 + 0.5 * cos(2.0 * pi * (5.5 * u - 0.34))) ** 0.52
-def _cb_env(u) = (sin(pi * clamp(u, 0.008, 0.992)) ** 0.38) * (0.72 + 0.36 * sin(pi * clamp((u - 0.18) / 0.82, 0.0, 1.0)))
-def _cb_h(a, u, r=0.0, s=_cw_s(a)) = (0.021 * s * (1.0 + 0.82 * r)) * _cb_env(u) * (0.68 + 0.32 * _cb_serr(u))
+# Continuous fleshy single comb with 5-6 broad rounded organic lobes sweeping proudly back (zero thin conical spikes!).
+def _cb_serr(u) = (0.5 + 0.5 * cos(2.0 * pi * (5.6 * u - 0.30))) ** 0.62
+def _cb_env(u) = (sin(pi * clamp(u, 0.008, 0.992)) ** 0.36) * (0.74 + 0.36 * sin(pi * clamp((u - 0.16) / 0.84, 0.0, 1.0)))
+def _cb_h(a, u, r=0.0, s=_cw_s(a)) = (0.026 * s * (1.0 + 0.88 * r)) * _cb_env(u) * (0.64 + 0.36 * _cb_serr(u))
 def _cb_tx(a, u, ang, r=0.0, s=_cw_s(a)) = (
-  (0.0064 * s * (1.0 + 0.56 * r)) * (sin(pi * clamp(u, 0.015, 0.985)) ** 0.40)
+  (0.0074 * s * (1.0 + 0.58 * r)) * (sin(pi * clamp(u, 0.015, 0.985)) ** 0.40)
   * (0.74 + 0.26 * ((1.0 - sin(ang)) * 0.5))
-  + 0.0016 * s
+  + 0.0018 * s
 )
 
 # Swept-back thick fleshy 6-lobe single comb blade (C-infinity smooth cross-section, zero internal creases!).

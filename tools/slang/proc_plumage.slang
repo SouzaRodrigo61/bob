@@ -226,11 +226,11 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         float3 interf = 0.5f + 0.5f * cos((6.2831853f * opd) / float3(635.0f, 532.0f, 465.0f) + float3(0.55f, 0.05f, -0.45f));
         if (is_wing) {
             float m_bar = smoothstep(0.28f, 0.38f, hz + warp_n * 0.06f) * smoothstep(0.58f, 0.46f, hz + warp_n * 0.06f);
-            col = lerp(col, float3(0.004f, 0.016f, 0.028f) + interf * float3(0.004f, 0.044f, 0.072f), m_bar);
-            irid_rough = lerp(0.68f, 0.50f, m_bar);
+            col = lerp(col, float3(0.002f, 0.010f, 0.015f) + interf * float3(0.002f, 0.028f, 0.034f), m_bar);
+            irid_rough = lerp(0.66f, 0.42f, m_bar);
         } else {
-            col = (lerp(m.color.xyz, m.secondary.xyz, saturate(0.16f + 0.48f * fc.height)) + interf * float3(0.001f, 0.034f, 0.015f) * broad * (0.42f + 0.58f * fc.barbs)) * lerp(0.12f, 1.0f, broad);
-            irid_rough = lerp(0.52f, 0.34f, broad);
+            col = (lerp(m.color.xyz, m.secondary.xyz, saturate(0.16f + 0.48f * fc.height)) + interf * float3(0.002f, 0.062f, 0.028f) * broad * (0.42f + 0.58f * fc.barbs)) * lerp(0.10f, 1.0f, broad);
+            irid_rough = lerp(0.46f, 0.26f, broad);
         }
     }
 
@@ -238,7 +238,7 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
     float cell_var = lerp(0.86f + 0.28f * fc.cell_id, 1.0f, face_mask);
     o_mat.base = col * (root_ao * cell_var);
     float base_r = irid_rough > 0.0f ? irid_rough : m.pbr.y;
-    o_mat.rough = lerp(clamp(base_r + (0.5f - fc.barbs) * 0.10f - fc.rachis * 0.08f, 0.44f, 0.92f), 0.66f - 0.06f * pap_h, face_mask);
+    o_mat.rough = lerp(clamp(base_r + (0.5f - fc.barbs) * 0.10f - fc.rachis * 0.08f, 0.26f, 0.92f), 0.66f - 0.06f * pap_h, face_mask);
     o_mat.sheen = lerp(-max(m.finish.y, 0.06f), 0.0f, face_mask);
     o_mat.asp = lerp(0.66f, 1.0f, face_mask);
     o_mat.bt = t_flow;

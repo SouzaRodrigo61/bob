@@ -326,19 +326,19 @@ def mat_rooster_lock(m, tone="breast") = m | mat(
          ((0.085, 0.020, 0.003) if tone == "hackle" else
           ((0.068, 0.014, 0.003) if tone == "crown" else
            ((0.058, 0.012, 0.003) if tone == "wing_covert" else
-            ((0.004, 0.016, 0.028) if tone == "wing_bar" else
-             ((0.068, 0.022, 0.005) if tone == "wing_primary" else (0.0006, 0.0014, 0.0010))))))),
+            ((0.002, 0.009, 0.014) if tone == "wing_bar" else
+             ((0.068, 0.022, 0.005) if tone == "wing_primary" else (0.0003, 0.0009, 0.0006))))))),
   color2=((0.030, 0.028, 0.025) if tone == "breast" else
           ((0.40, 0.145, 0.014) if tone == "hackle" else
            ((0.24, 0.064, 0.007) if tone == "crown" else
             ((0.24, 0.052, 0.009) if tone == "wing_covert" else
-             ((0.010, 0.048, 0.078) if tone == "wing_bar" else
-              ((0.28, 0.105, 0.022) if tone == "wing_primary" else (0.0016, 0.011, 0.006))))))),
+             ((0.005, 0.026, 0.036) if tone == "wing_bar" else
+              ((0.28, 0.105, 0.022) if tone == "wing_primary" else (0.0010, 0.014, 0.007))))))),
   scale=(96.0 if (tone == "hackle" or tone == "crown") else (165.0 if tone == "tail" else 88.0)),
   bump=(0.34 if tone == "tail" else 0.40),
-  snow=(3.0 if tone == "tail" else (5.0 if tone == "wing_covert" else (4.0 if tone == "wing_bar" else 0.0))),
-  roughness=(0.42 if tone == "tail" else (0.46 if tone == "wing_bar" else (0.68 if (tone == "hackle" or tone == "crown") else 0.76))),
-  metallic=(0.18 if tone == "tail" else (0.12 if tone == "wing_bar" else 0.0)),
+  snow=(3.0 if tone == "tail" else (4.0 if tone == "wing_bar" else 0.0)),
+  roughness=(0.30 if tone == "tail" else (0.40 if tone == "wing_bar" else (0.68 if (tone == "hackle" or tone == "crown") else 0.76))),
+  metallic=(0.55 if tone == "tail" else (0.24 if tone == "wing_bar" else 0.0)),
   sheen=(0.04 if tone == "tail" else (0.14 if tone == "wing_bar" else 0.06)),
   subsurface=(0.10 if tone == "hackle" else (0.06 if tone == "crown" else 0.02)),
   sss_color=((0.72, 0.28, 0.05) if (tone == "hackle" or tone == "crown") else (0.20, 0.08, 0.04))
