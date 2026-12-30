@@ -48,15 +48,15 @@ static void bridge_eval_stamps_at(
     StructuredBuffer<BiomeContactStamp> stamps, uint stamp_count, float tile_m
 ) {
     float inv_tile = 1.0f / max(tile_m, 0.1f);
-    float2 uv01 = frac(world_pos.xz * inv_tile);
     uint n = min(stamp_count, 32u);
     for (uint i = 0u; i < n; ++i) {
         BiomeContactStamp st = stamps[i];
         if (st.sole_type == SOLE_NONE || st.mass_kg <= 1e-3f) continue;
         float2 d_m = world_pos.xz - st.world_pos.xz;
         if (dot(d_m, d_m) > 0.30f) continue;
+        float2 rel_uv = d_m * inv_tile + float2(0.5f, 0.5f);
         ContactLoad load = { st.mass_kg, st.contact_area_cm2, st.impact_factor, st.sole_type };
-        ds_apply_footprint_aged(m, uv01, dp, load, frac(st.world_pos.xz * inv_tile), st.heading, 1.0f, st.age_s);
+        ds_apply_footprint_aged(m, rel_uv, dp, load, float2(0.5f, 0.5f), st.heading, 1.0f, st.age_s);
     }
 }
 

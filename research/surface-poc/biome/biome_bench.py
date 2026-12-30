@@ -22,6 +22,7 @@ SURFACE_DIR = BIOME_DIR.parent
 ARENA_DIR = SURFACE_DIR / "arena"
 MAT_DIR = SURFACE_DIR / "materials"
 MAT_PIPE_DIR = SURFACE_DIR / "mat_pipe"
+FV4_DIR = SURFACE_DIR / "fv4"
 CACHE_DIR = Path.home() / ".cache" / "bob-biome-bench"
 HOST_BIN = CACHE_DIR / "biome_host"
 HOST_HASH_FILE = CACHE_DIR / "biome_host.sha256"
@@ -67,16 +68,23 @@ def ensure_biome_host() -> bool:
     return True
 
 
-def compile_slang_and_metallibs(build_dir: Path, verify_cross_api: bool = True) -> tuple[Path, Path, Path, Path, Path]:
+def compile_slang_and_metallibs(build_dir: Path, verify_cross_api: bool = True) -> tuple[Path, Path, Path, Path, Path, Path, Path]:
     build_dir.mkdir(parents=True, exist_ok=True)
     sc = _slangc()
-    inc = ["-I", str(SURFACE_DIR), "-I", str(MAT_DIR), "-I", str(MAT_PIPE_DIR), "-I", str(BIOME_DIR)]
-    mods = ["biome_field", "ground_interaction", "grass_gpu", "groundcover_props_gpu", "biome_props_shading"]
+    inc = ["-I", str(SURFACE_DIR), "-I", str(MAT_DIR), "-I", str(MAT_PIPE_DIR), "-I", str(FV4_DIR), "-I", str(BIOME_DIR)]
+    mods: list[tuple[str, Path]] = [
+        ("biome_field", BIOME_DIR / "biome_field.slang"),
+        ("ground_interaction", BIOME_DIR / "ground_interaction.slang"),
+        ("grass_gpu", BIOME_DIR / "grass_gpu.slang"),
+        ("groundcover_props_gpu", BIOME_DIR / "groundcover_props_gpu.slang"),
+        ("biome_props_shading", BIOME_DIR / "biome_props_shading.slang"),
+        ("geology_field", BIOME_DIR / "geology_field.slang"),
+        ("brdf_lut", FV4_DIR / "brdf_lut.slang"),
+    ]
     libs: list[Path] = []
     cmds: list[list[str]] = []
 
-    for m in mods:
-        sl = BIOME_DIR / f"{m}.slang"
+    for m, sl in mods:
         mt, air, lib = build_dir / f"{m}.metal", build_dir / f"{m}.air", build_dir / f"{m}.metallib"
         libs.append(lib)
         cmds += [
@@ -89,37 +97,41 @@ def compile_slang_and_metallibs(build_dir: Path, verify_cross_api: bool = True) 
 
     if verify_cross_api:
         hlsl_entries = [
-            ("biome_field", "cs_bake_surface_clipmap", "compute"),
-            ("ground_interaction", "cs_clear_leaf_indirect", "compute"),
-            ("ground_interaction", "cs_init_loose_leaves", "compute"),
-            ("ground_interaction", "cs_update_loose_leaves", "compute"),
-            ("ground_interaction", "vs_loose_leaf_shadow", "vertex"),
-            ("ground_interaction", "vs_loose_leaf", "vertex"),
-            ("ground_interaction", "fs_loose_leaf", "fragment"),
-            ("grass_gpu", "cs_clear_indirect", "compute"),
-            ("grass_gpu", "cs_scatter_grass", "compute"),
-            ("grass_gpu", "vs_grass_shadow", "vertex"),
-            ("grass_gpu", "vs_grass_blade", "vertex"),
-            ("grass_gpu", "fs_grass_blade", "fragment"),
-            ("grass_gpu", "vs_ground", "vertex"),
-            ("grass_gpu", "fs_ground", "fragment"),
-            ("grass_gpu", "vs_sky", "vertex"),
-            ("grass_gpu", "fs_sky", "fragment"),
-            ("groundcover_props_gpu", "cs_clear_props_indirect", "compute"),
-            ("groundcover_props_gpu", "cs_scatter_props", "compute"),
-            ("groundcover_props_gpu", "vs_prop_shadow", "vertex"),
-            ("groundcover_props_gpu", "vs_prop", "vertex"),
-            ("groundcover_props_gpu", "fs_prop", "fragment"),
-            ("biome_props_shading", "cs_bake_prop_materials", "compute"),
+            (BIOME_DIR / "geology_field.slang", "geology_field", "cs_geo_init_field", "compute"),
+            (BIOME_DIR / "geology_field.slang", "geology_field", "cs_geo_thermal_talus", "compute"),
+            (BIOME_DIR / "geology_field.slang", "geology_field", "cs_geo_finalize_masks", "compute"),
+            (FV4_DIR / "brdf_lut.slang", "brdf_lut", "cs_bake_brdf_lut", "compute"),
+            (BIOME_DIR / "biome_field.slang", "biome_field", "cs_bake_surface_clipmap", "compute"),
+            (BIOME_DIR / "ground_interaction.slang", "ground_interaction", "cs_clear_leaf_indirect", "compute"),
+            (BIOME_DIR / "ground_interaction.slang", "ground_interaction", "cs_init_loose_leaves", "compute"),
+            (BIOME_DIR / "ground_interaction.slang", "ground_interaction", "cs_update_loose_leaves", "compute"),
+            (BIOME_DIR / "ground_interaction.slang", "ground_interaction", "vs_loose_leaf_shadow", "vertex"),
+            (BIOME_DIR / "ground_interaction.slang", "ground_interaction", "vs_loose_leaf", "vertex"),
+            (BIOME_DIR / "ground_interaction.slang", "ground_interaction", "fs_loose_leaf", "fragment"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "cs_clear_indirect", "compute"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "cs_scatter_grass", "compute"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "vs_grass_shadow", "vertex"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "vs_grass_blade", "vertex"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "fs_grass_blade", "fragment"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "vs_ground", "vertex"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "fs_ground", "fragment"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "vs_sky", "vertex"),
+            (BIOME_DIR / "grass_gpu.slang", "grass_gpu", "fs_sky", "fragment"),
+            (BIOME_DIR / "groundcover_props_gpu.slang", "groundcover_props_gpu", "cs_clear_props_indirect", "compute"),
+            (BIOME_DIR / "groundcover_props_gpu.slang", "groundcover_props_gpu", "cs_scatter_props", "compute"),
+            (BIOME_DIR / "groundcover_props_gpu.slang", "groundcover_props_gpu", "vs_prop_shadow", "vertex"),
+            (BIOME_DIR / "groundcover_props_gpu.slang", "groundcover_props_gpu", "vs_prop", "vertex"),
+            (BIOME_DIR / "groundcover_props_gpu.slang", "groundcover_props_gpu", "fs_prop", "fragment"),
+            (BIOME_DIR / "biome_props_shading.slang", "biome_props_shading", "cs_bake_prop_materials", "compute"),
         ]
-        for m, entry, stage in hlsl_entries:
-            cmds.append([sc, str(BIOME_DIR / f"{m}.slang"), *inc, "-target", "hlsl", "-entry", entry, "-stage", stage, "-o", str(build_dir / f"{m}_{entry}.hlsl")])
+        for sl_path, m, entry, stage in hlsl_entries:
+            cmds.append([sc, str(sl_path), *inc, "-target", "hlsl", "-entry", entry, "-stage", stage, "-o", str(build_dir / f"{m}_{entry}.hlsl")])
 
     for cmd in cmds:
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"Shader build failed ({' '.join(cmd)}):\n{r.stderr}\n{r.stdout}")
-    return libs[0], libs[1], libs[2], libs[3], libs[4]
+    return libs[0], libs[1], libs[2], libs[3], libs[4], libs[5], libs[6]
 
 
 def run_vps_judge(image_path: Path, prompt: str, reference: Path | None = None) -> dict[str, Any]:
@@ -151,7 +163,7 @@ def run_vps_judge(image_path: Path, prompt: str, reference: Path | None = None) 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Bob Biome GPU Onda 4 1080p Metal Benchmark (Data-Driven BiomeRecipe)")
     ap.add_argument("--biome", choices=["forest", "alpine"], default="forest")
-    ap.add_argument("--out", type=Path, default=Path("/tmp/bob-runs/biome-w4/final"))
+    ap.add_argument("--out", type=Path, default=Path("/tmp/bob-runs/biome-w5a/final"))
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--wetness", type=float, default=0.62)
     ap.add_argument("--puddle", type=float, default=0.42)
@@ -164,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     host_rebuilt = ensure_biome_host()
     t_cmp = time.perf_counter()
-    field_lib, leaves_lib, grass_lib, props_lib, prop_mat_lib = compile_slang_and_metallibs(args.out / "build", verify_cross_api=not args.skip_cross_api)
+    field_lib, leaves_lib, grass_lib, props_lib, prop_mat_lib, geo_lib, brdf_lib = compile_slang_and_metallibs(args.out / "build", verify_cross_api=not args.skip_cross_api)
     compile_s = time.perf_counter() - t_cmp
 
     r_host = subprocess.run(
@@ -176,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
             "--props-lib", str(props_lib),
             "--leaves-lib", str(leaves_lib),
             "--prop-mat-lib", str(prop_mat_lib),
+            "--geo-lib", str(geo_lib),
+            "--brdf-lib", str(brdf_lib),
             "--out", str(args.out),
             "--seed", str(args.seed),
             "--wetness", str(args.wetness),
@@ -189,23 +203,22 @@ def main(argv: list[str] | None = None) -> int:
     metrics = json.loads((args.out / f"biome_metrics_{args.biome}.json").read_text(encoding="utf-8"))
     if args.biome == "alpine":
         shots = {
-            "pass_g_alpine_oblique": str((args.out / "pass_g_alpine_oblique.png").resolve()),
-            "pass_g_alpine_panorama_200m": str((args.out / "pass_g_alpine_panorama_200m.png").resolve()),
+            "pass_h_alpine_fv4": str((args.out / "pass_h_alpine_fv4.png").resolve()),
+            "pass_h_closeup_skirt_blend": str((args.out / "pass_h_closeup_skirt_blend.png").resolve()),
         }
         vps_targets = {
-            "pass_g_alpine_oblique": (
-                "Photorealistic high-altitude alpine mountain ridge trail with exposed cleaved gray granite rock faces, wind-sculpted alpine snow accumulating only on horizontal ledges and boulder tops (never on vertical cliffs), rocky dirt-gravel trail with meltwater edges, sparse golden dry alpine grass tufts growing only on exposed soil/gravel (never piercing rock or snow), snow-capped granite boulders, weathered dry branches, and crisp boot footprints stamped in the snow under clear alpine daylight",
+            "pass_h_alpine_fv4": (
+                "Photorealistic high-altitude alpine mountain ridge trail with exposed stratified cleaved gray granite rock faces (zero UV stretching), thermal talus scree aprons at cliff bases, wind-sculpted alpine snow accumulating strictly on horizontal ledges and boulder tops (never on steep walls), worn rocky gravel trail with meltwater edges, sparse golden dry alpine grass tufts growing only on exposed soil/gravel (never piercing rock or snow), snow-capped granite boulders seamlessly blended into snow and soil at their base, and crisp boot footprints stamped in the snow under clear alpine daylight",
                 None,
             ),
         }
     else:
         shots = {
-            "pass_g_forest_recipe": str((args.out / "pass_g_forest_recipe.png").resolve()),
-            "pass_g_forest_panorama_200m": str((args.out / "pass_g_forest_panorama_200m.png").resolve()),
+            "pass_h_forest_fv4": str((args.out / "pass_h_forest_fv4.png").resolve()),
         }
         vps_targets = {
-            "pass_g_forest_recipe": (
-                "Photorealistic medieval forest cobblestone trail biome with moss-topped fallen logs, cleaved granite boulders with lichen and moss, 3-profile grass tufts with golden dry stalks, lanceolate olive forest ferns with dry outer fronds, V-folded clover mats, campanulate mushrooms near logs, sunlit wildflower clusters, and golden-hour forest light",
+            "pass_h_forest_fv4": (
+                "Photorealistic medieval forest cobblestone trail biome with moss-topped fallen logs, cleaved granite boulders seamlessly blended into soil and moss at their base, 3-profile grass tufts with golden dry stalks, lanceolate olive forest ferns with dry outer fronds, V-folded clover mats, campanulate mushrooms near logs, sunlit wildflower clusters, and golden-hour forest light",
                 args.reference,
             ),
         }
