@@ -338,18 +338,18 @@ def _wg_core(a, side, r=0.0) = loft(
   closed=false
 )
 
-# Double-curved conformal spoon/shell wing core strictly OUTSIDE torso (+10..15mm positive radial clearance, 0 torso poke-through).
+# Double-curved conformal spoon/shell wing core aligned high on upper-mid flank (+12..16mm outside torso, 0 poke-through).
 def _wg_core_slim(a, side, r=0.0) = loft(
   [[
     (
-      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 12.0), r) + (0.010 + 0.004 * (1.0 - k / 12.0)) * (0.5 + 0.5 * a)
+      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 12.0), r) + (0.012 + 0.004 * (1.0 - k / 12.0)) * (0.5 + 0.5 * a)
               + _wg_thick(a, k / 12.0, r) * (0.35 + 0.35 * max(0.0, cos(radians(360.0 * j / 16)))) * (1.0 - 0.25 * (k / 12.0)))
-        * cos(radians(-10.0 + 32.0 * sin(radians(360.0 * j / 16)))),
+        * cos(radians(14.0 + 30.0 * sin(radians(360.0 * j / 16)))),
       _bd_y(a, _wg_u(a, 16.0 * k / 12.0), r),
       _bd_z(a, _wg_u(a, 16.0 * k / 12.0), r)
-        + ((_bd_rz_top(a, _wg_u(a, 16.0 * k / 12.0), r) if sin(radians(-10.0 + 32.0 * sin(radians(360.0 * j / 16)))) >= 0.0
+        + ((_bd_rz_top(a, _wg_u(a, 16.0 * k / 12.0), r) if sin(radians(14.0 + 30.0 * sin(radians(360.0 * j / 16)))) >= 0.0
             else _bd_rz_bot(a, _wg_u(a, 16.0 * k / 12.0), r))
-           + (0.010 + 0.004 * (1.0 - k / 12.0)) * (0.5 + 0.5 * a)) * sin(radians(-10.0 + 32.0 * sin(radians(360.0 * j / 16))))
+           + (0.012 + 0.004 * (1.0 - k / 12.0)) * (0.5 + 0.5 * a)) * sin(radians(14.0 + 30.0 * sin(radians(360.0 * j / 16))))
     ) for j in range(16)
   ] for k in range(13)],
   closed=false

@@ -218,20 +218,20 @@ def _pl_wing_feather(a, side, r, t, row_z, x_out, pitch, yaw_in, card, roll=78.0
 def _pl_wmat(m, a, r, r_kind, h_tone, sd) = ((m | mat_rooster_lock(r_kind)) if r > 0.5 else (m | mat_avian_plumage_card(a, res=128, seed=sd, tone=h_tone)))
 
 def _pl_wing_seg_sh(a, side, r, sc, c_cov) = _pl_wmat(join(
-  [_pl_shell_feather(a, side, r, 0.78 - 0.30 * (k / 9.0), 0.62 - 0.30 * (k / 9.0), 34.0 - 12.0 * (k / 9.0), 22.0 - 14.0 * (k / 9.0), 11.5, (0.0115 + 0.0035 * (k / 9.0)) * sc, (0.0145 + 0.0035 * (k / 9.0)) * sc, 0.0028 * sc) for k in range(10)]
-  + [_pl_shell_feather(a, side, r, 0.76 - 0.34 * (k / 10.0), 0.56 - 0.34 * (k / 10.0), 18.0 - 12.0 * (k / 10.0), 6.0 - 14.0 * (k / 10.0), 12.5, (0.0130 + 0.0032 * (k / 10.0)) * sc, (0.0160 + 0.0032 * (k / 10.0)) * sc, 0.0030 * sc) for k in range(11)]
-  + [_pl_shell_feather(a, side, r, 0.74 - 0.38 * (k / 10.0), 0.50 - 0.38 * (k / 10.0), 4.0 - 12.0 * (k / 10.0), -8.0 - 12.0 * (k / 10.0), 13.0, (0.0142 + 0.0030 * (k / 10.0)) * sc, (0.0172 + 0.0030 * (k / 10.0)) * sc, 0.0030 * sc) for k in range(11)]
+  [_pl_shell_feather(a, side, r, 0.80 - 0.32 * (k / 9.0), 0.62 - 0.32 * (k / 9.0), 58.0 - 12.0 * (k / 9.0), 46.0 - 14.0 * (k / 9.0), 14.0, (0.0160 + 0.0035 * (k / 9.0)) * sc, (0.0195 + 0.0035 * (k / 9.0)) * sc, 0.0030 * sc) for k in range(10)]
+  + [_pl_shell_feather(a, side, r, 0.78 - 0.34 * (k / 10.0), 0.56 - 0.34 * (k / 10.0), 42.0 - 12.0 * (k / 10.0), 30.0 - 14.0 * (k / 10.0), 15.0, (0.0190 + 0.0032 * (k / 10.0)) * sc, (0.0225 + 0.0032 * (k / 10.0)) * sc, 0.0032 * sc) for k in range(11)]
+  + [_pl_shell_feather(a, side, r, 0.76 - 0.38 * (k / 10.0), 0.50 - 0.38 * (k / 10.0), 26.0 - 12.0 * (k / 10.0), 14.0 - 12.0 * (k / 10.0), 15.5, (0.0215 + 0.0030 * (k / 10.0)) * sc, (0.0248 + 0.0030 * (k / 10.0)) * sc, 0.0032 * sc) for k in range(11)]
 ), a, r, "wing_covert", "wing_covert", 51)
 
 def _pl_wing_seg_el(a, side, r, sc, c_bar) = _pl_wmat(join(
-  [_pl_shell_feather(a, side, r, 0.66 - 0.36 * (k / 10.0), 0.36 - 0.32 * (k / 10.0), -4.0 - 12.0 * (k / 10.0), -18.0 - 12.0 * (k / 10.0), 13.5, 0.0150 * sc, 0.0185 * sc, 0.0030 * sc) for k in range(11)]
-  + [_pl_shell_feather(a, side, r, 0.62 - 0.38 * (k / 10.0), 0.28 - 0.26 * (k / 10.0), -16.0 - 10.0 * (k / 10.0), -30.0 - 10.0 * (k / 10.0), 13.5, 0.0142 * sc, 0.0176 * sc, 0.0028 * sc) for k in range(11)]
-  + [_pl_shell_feather(a, side, r, 0.56 - 0.34 * (k / 9.0), 0.20 - 0.18 * (k / 9.0), -26.0 - 8.0 * (k / 9.0), -38.0 - 8.0 * (k / 9.0), 12.5, 0.0132 * sc, 0.0164 * sc, 0.0026 * sc) for k in range(10)]
+  [_pl_shell_feather(a, side, r, 0.68 - 0.36 * (k / 10.0), 0.36 - 0.32 * (k / 10.0), 18.0 - 12.0 * (k / 10.0), 4.0 - 12.0 * (k / 10.0), 15.5, 0.0220 * sc, 0.0252 * sc, 0.0032 * sc) for k in range(11)]
+  + [_pl_shell_feather(a, side, r, 0.64 - 0.38 * (k / 10.0), 0.28 - 0.26 * (k / 10.0), 6.0 - 10.0 * (k / 10.0), -8.0 - 10.0 * (k / 10.0), 15.0, 0.0205 * sc, 0.0238 * sc, 0.0030 * sc) for k in range(11)]
+  + [_pl_shell_feather(a, side, r, 0.58 - 0.34 * (k / 9.0), 0.20 - 0.18 * (k / 9.0), -4.0 - 8.0 * (k / 9.0), -16.0 - 8.0 * (k / 9.0), 14.0, 0.0185 * sc, 0.0215 * sc, 0.0028 * sc) for k in range(10)]
 ), a, r, "wing_bar", "contour", 52)
 
 def _pl_wing_seg_wr(a, side, r, sc, c_pri) = _pl_wmat(join(
-  [_pl_shell_feather(a, side, r, 0.44 - 0.28 * (k / 9.0), 0.12 - 0.10 * (k / 9.0), -10.0 - 14.0 * (k / 9.0), -22.0 - 12.0 * (k / 9.0), 12.0 - 2.0 * (k / 9.0), 0.0140 * sc, 0.0172 * sc, 0.0026 * sc) for k in range(10)]
-  + [_pl_shell_feather(a, side, r, 0.38 - 0.24 * (k / 9.0), 0.06 - 0.04 * (k / 9.0), -22.0 - 12.0 * (k / 9.0), -32.0 - 10.0 * (k / 9.0), 11.5 - 2.5 * (k / 9.0), 0.0130 * sc, 0.0160 * sc, 0.0024 * sc) for k in range(10)]
+  [_pl_shell_feather(a, side, r, 0.46 - 0.28 * (k / 9.0), 0.12 - 0.10 * (k / 9.0), 10.0 - 12.0 * (k / 9.0), -2.0 - 10.0 * (k / 9.0), 12.0 - 2.0 * (k / 9.0), 0.0155 * sc, 0.0185 * sc, 0.0026 * sc) for k in range(10)]
+  + [_pl_shell_feather(a, side, r, 0.40 - 0.24 * (k / 9.0), 0.06 - 0.04 * (k / 9.0), -2.0 - 10.0 * (k / 9.0), -12.0 - 8.0 * (k / 9.0), 11.5 - 2.5 * (k / 9.0), 0.0144 * sc, 0.0172 * sc, 0.0024 * sc) for k in range(10)]
 ), a, r, "wing_primary", "wing_primary", 53)
 
 def _pl_w_cov(a, r, sc, seed) = (_pl_wing_lock(0.0225 * sc, 0.058 * sc, 0.0038, 2.50) | mat_rooster_lock("wing_covert")) if r > 0.5 else (_pl_wing_lock(0.0220 * sc, 0.056 * sc, 0.0036, 2.50) | mat_avian_plumage_card(a, res=128, seed=seed + 51, tone="wing_covert"))
