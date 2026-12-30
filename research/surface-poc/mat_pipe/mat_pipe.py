@@ -95,35 +95,28 @@ class MatPipeRecipe:
     env: dict[str, Any] = field(default_factory=lambda: {"wind_exposure": 1.0})
     acoustic: dict[str, Any] = field(default_factory=lambda: {"surface": "stone", "wear_rate": 0.1})
     physical: dict[str, Any] = field(default_factory=dict)
+    zones: dict[str, Any] | None = None
     _acoustic_explicit: bool = False
 
 
 def compute_pressure_kpa(mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35) -> float:
     return (max(mass_kg, 0.0) * 9.81 * max(impact_factor, 0.0)) / (max(contact_area_cm2, 1.0) * 1e-4) / 1000.0
-
-
 def compute_temporal_decay(age_s: float, recovery_rate: float) -> float:
     return math.exp(-max(age_s, 0.0) * max(recovery_rate, 0.0) * 0.25)
-
-
 def compute_sinkage_mm(contract: dict[str, Any], mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35, age_s: float = 0.0) -> tuple[float, float]:
     """Exact CPU mirror of ds_compute_sinkage_mm + temporal recovery decay."""
     d, w = contract["deform"], contract["weather"]
-    if d["regime"] == "rigid" or d["plasticity"] <= 1e-6 or d["max_indent_mm"] <= 1e-6:
-        return 0.0, 0.0
+    if d["regime"] == "rigid" or d["plasticity"] <= 1e-6 or d["max_indent_mm"] <= 1e-6: return 0.0, 0.0
     p_kpa = compute_pressure_kpa(mass_kg, contact_area_cm2, impact_factor)
     wp = max(0.0, min(1.0, w["wetness"])) * max(0.0, min(1.0, w["porosity"]))
     porous_soil = d["regime"] in ("granular", "cohesive")
     eff_yield = d["yield_stress_kpa"] * (max(1.0 - 0.68 * wp, 0.25) if porous_soil else 1.0)
     eff_stiff = max(d["stiffness_kpa"] * (max(1.0 - 0.60 * wp, 0.28) if porous_soil else 1.0), 1.0)
-    if p_kpa <= eff_yield:
-        return 0.0, 0.0
+    if p_kpa <= eff_yield: return 0.0, 0.0
     n_exp = 0.92 if d["regime"] == "granular" else (0.72 if d["regime"] == "elastic" else 0.85)
     raw_mm = 19.0 * (((p_kpa - eff_yield) / eff_stiff) ** n_exp) * max(0.0, min(1.0, d["plasticity"]))
-    decay = compute_temporal_decay(age_s, d["recovery_rate"])
-    sink = min(d["max_indent_mm"], raw_mm) * decay
-    rim = sink * max(0.0, min(0.65, d["rim_volume_ratio"]))
-    return round(sink, 4), round(rim, 4)
+    sink = min(d["max_indent_mm"], raw_mm) * compute_temporal_decay(age_s, d["recovery_rate"])
+    return round(sink, 4), round(sink * max(0.0, min(0.65, d["rim_volume_ratio"])), 4)
 
 
 def _strip_comments(text: str) -> str:
@@ -143,10 +136,12 @@ def _strip_comments(text: str) -> str:
 
 
 def _split_args(arg_str: str) -> list[str]:
-    parts, cur, in_str = [], [], False
+    parts, cur, in_str, depth = [], [], False, 0
     for ch in arg_str:
         if ch == '"': in_str = not in_str; cur.append(ch)
-        elif ch == "," and not in_str:
+        elif not in_str and ch == "(": depth += 1; cur.append(ch)
+        elif not in_str and ch == ")": depth = max(depth - 1, 0); cur.append(ch)
+        elif ch == "," and not in_str and depth == 0:
             if (tok := "".join(cur).strip()): parts.append(tok)
             cur = []
         else: cur.append(ch)
@@ -159,29 +154,33 @@ def _parse_value(tok: str) -> Any:
     if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"': return tok[1:-1]
     if _HEX_RE.match(tok): return tok.lower()
     if tok in ("true", "false"): return tok == "true"
+    if _CALL_RE.match(tok): return _parse_stage(tok)
     try: return int(tok)
     except ValueError:
         try: return float(tok)
         except ValueError as exc: raise ValueError(f"Invalid literal in .mat.pipe: {tok!r}") from exc
 
-
 def _parse_stage(stage_str: str) -> tuple[str, list[Any], dict[str, Any]]:
     m = _CALL_RE.match(stage_str.strip())
     if not m: raise ValueError(f"Malformed pipeline stage: {stage_str!r}")
-    fn, raw_args = m.group(1), m.group(2).strip()
-    pos, kw = [], {}
+    fn, raw_args = m.group(1), m.group(2).strip(); pos, kw = [], {}
     for part in (_split_args(raw_args) if raw_args else []):
-        if "=" in part and not (part.startswith('"') and part.endswith('"')):
+        eq, lp = part.find("="), part.find("(")
+        if eq > 0 and not (part.startswith('"') and part.endswith('"')) and (lp < 0 or eq < lp):
             k, v = part.split("=", 1); kw[k.strip()] = _parse_value(v)
         else: pos.append(_parse_value(part))
     return fn, pos, kw
 
+def _build_zone(pos: list[Any], kw: dict[str, Any], idx: int) -> dict[str, Any]:
+    if not pos or not isinstance(pos[0], str): raise ValueError("zone() requires a string zone name")
+    arch = kw.get("archetype", pos[1] if len(pos) > 1 else None)
+    if not isinstance(arch, str): raise ValueError(f"zone({pos[0]!r}) requires archetype")
+    return {"name": pos[0], "archetype": arch, "tint": kw.get("tint", "#ffffff"), "scale": float(kw.get("scale", 1.0)), "rough_bias": float(kw.get("rough_bias", 0.0)), "piloerection": float(kw.get("piloerection", 0.0)), "style": float(kw.get("style", 0.0)), "seed_offset": int(kw.get("seed_offset", 131 * (idx + 1)))}
 
 def parse_mat_pipe(text: str) -> MatPipeRecipe:
     cleaned = _strip_comments(text)
     if not cleaned: raise ValueError("Empty .mat.pipe source")
-    name, base, overlay = None, None, None
-    rec = MatPipeRecipe(name="", base={})
+    name, base, overlay = None, None, None; rec = MatPipeRecipe(name="", base={})
     for st in [s.strip() for s in cleaned.split("|>") if s.strip()]:
         fn, pos, kw = _parse_stage(st)
         if fn == "material":
@@ -201,15 +200,21 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
                 if k in ("regime", "stamp"): rec.deform[k] = str(v)
                 elif k == "rim_push_mm": rec.deform["rim_volume_ratio"] = min(0.85, float(v) / max(float(kw.get("max_indent_mm", 50.0)), 1.0))
                 else: rec.deform[k] = float(v)
-        elif fn == "particles":
-            for k, v in kw.items(): rec.particles[k] = str(v) if k == "kind" else float(v)
+        elif fn == "particles": rec.particles.update({k: (str(v) if k == "kind" else float(v)) for k, v in kw.items()})
         elif fn == "cloth": rec.cloth.update({k: float(v) for k, v in kw.items()})
         elif fn == "eco": rec.eco.update({k: float(v) for k, v in kw.items()})
-        elif fn == "acoustic":
-            rec._acoustic_explicit = True
-            for k, v in kw.items(): rec.acoustic[k] = str(v) if k == "surface" else float(v)
-        elif fn == "physical":
-            for k, v in kw.items(): rec.physical[k] = str(v) if k == "acoustic" else float(v)
+        elif fn == "acoustic": rec._acoustic_explicit = True; rec.acoustic.update({k: (str(v) if k == "surface" else float(v)) for k, v in kw.items()})
+        elif fn == "physical": rec.physical.update({k: (str(v) if k == "acoustic" else float(v)) for k, v in kw.items()})
+        elif fn in ("zones", "zone"):
+            z_cfg = rec.zones or {"transition_width": 0.06, "organic_noise_amp": 0.035, "items": []}
+            if fn == "zone": z_cfg["items"].append(_build_zone(pos, kw, len(z_cfg["items"])))
+            else:
+                if "transition_width" in kw: z_cfg["transition_width"] = float(kw["transition_width"])
+                if "organic_noise_amp" in kw: z_cfg["organic_noise_amp"] = float(kw["organic_noise_amp"])
+                for item in pos:
+                    if not (isinstance(item, tuple) and len(item) == 3 and item[0] == "zone"): raise ValueError(f"zones() requires zone(...) items, got {item!r}")
+                    z_cfg["items"].append(_build_zone(item[1], item[2], len(z_cfg["items"])))
+            rec.zones = z_cfg
         else: raise ValueError(f"Unknown .mat.pipe stage: {fn!r}")
     if not name: raise ValueError('Missing material("...") header')
     if not base: raise ValueError('Missing base("...") stage')
@@ -218,18 +223,13 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
         rec.deform["stamp"] = "mud_showcase" if ("carroca" in name or "trilha" in name) else "boot"
     return rec
 
-
 def _check_unit(val: float, label: str) -> None:
     if not (0.0 <= val <= 1.0): raise ValueError(f"{label} must be in [0, 1], got {val}")
-
-
 def _hex_to_rgb01(hex_str: str) -> tuple[float, float, float]:
     m = _HEX_RE.match(hex_str)
     if not m: raise ValueError(f"Invalid hex color: {hex_str!r}")
     v = int(m.group(1), 16)
     return ((v >> 16) & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, (v & 0xFF) / 255.0
-
-
 def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     if not re.match(r"^[a-z0-9_]+$", recipe.name): raise ValueError(f"Invalid material name {recipe.name!r}")
     b_arch = recipe.base["archetype"]
@@ -238,21 +238,17 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     if not (0.0 < recipe.base["scale"] <= 16.0): raise ValueError(f"base.scale out of range: {recipe.base['scale']}")
     if not (-0.5 <= recipe.base["rough_bias"] <= 0.5): raise ValueError(f"base.rough_bias out of range: {recipe.base['rough_bias']}")
     if recipe.overlay:
-        if recipe.overlay["archetype"] not in ARCHETYPES: raise ValueError(f"Unknown overlay archetype: {recipe.overlay['archetype']!r}")
-        if recipe.overlay["mask"] not in VALID_MASKS: raise ValueError(f"Invalid overlay.mask: {recipe.overlay['mask']!r}")
-        _check_unit(recipe.overlay["coverage"], "overlay.coverage")
-        if not (0.0 <= recipe.overlay["rim_mm"] <= 25.0): raise ValueError(f"overlay.rim_mm out of range: {recipe.overlay['rim_mm']}")
-        _hex_to_rgb01(recipe.overlay["tint"])
+        ov = recipe.overlay
+        if ov["archetype"] not in ARCHETYPES: raise ValueError(f"Unknown overlay archetype: {ov['archetype']!r}")
+        if ov["mask"] not in VALID_MASKS: raise ValueError(f"Invalid overlay.mask: {ov['mask']!r}")
+        _check_unit(ov["coverage"], "overlay.coverage"); _hex_to_rgb01(ov["tint"])
+        if not (0.0 <= ov["rim_mm"] <= 25.0): raise ValueError(f"overlay.rim_mm out of range: {ov['rim_mm']}")
     w, d, pt, cl, ec, ac = recipe.weather, recipe.deform, recipe.particles, recipe.cloth, recipe.eco, recipe.acoustic
     for k in ("wetness", "puddle", "porosity"): _check_unit(w[k], f"weather.{k}")
     if d["regime"] not in REGIMES: raise ValueError(f"Invalid deform.regime: {d['regime']!r}")
-    if d["yield_stress_kpa"] <= 0.0: raise ValueError(f"deform.yield_stress_kpa must be > 0: {d['yield_stress_kpa']}")
-    if d["stiffness_kpa"] <= 0.0: raise ValueError(f"deform.stiffness_kpa must be > 0: {d['stiffness_kpa']}")
-    _check_unit(d["plasticity"], "deform.plasticity"); _check_unit(d["recovery_rate"], "deform.recovery_rate")
-    _check_unit(d["rim_volume_ratio"], "deform.rim_volume_ratio")
-    if not (0.0 <= d["max_indent_mm"] <= 150.0): raise ValueError(f"deform.max_indent_mm out of range: {d['max_indent_mm']}")
-    if not (0.35 <= d["compact_darken"] <= 1.0): raise ValueError(f"deform.compact_darken out of range: {d['compact_darken']}")
-    if not (20.0 <= d["angle_of_repose_deg"] <= 90.0): raise ValueError(f"deform.angle_of_repose_deg out of range [20, 90]: {d['angle_of_repose_deg']}")
+    if d["yield_stress_kpa"] <= 0.0 or d["stiffness_kpa"] <= 0.0: raise ValueError("deform yield_stress_kpa/stiffness_kpa must be > 0")
+    for k in ("plasticity", "recovery_rate", "rim_volume_ratio"): _check_unit(d[k], f"deform.{k}")
+    if not (0.0 <= d["max_indent_mm"] <= 150.0) or not (0.35 <= d["compact_darken"] <= 1.0) or not (20.0 <= d["angle_of_repose_deg"] <= 90.0): raise ValueError("deform bounds out of range")
     if d["stamp"] not in STAMP_MODES: raise ValueError(f"Invalid deform.stamp: {d['stamp']!r}")
     _check_unit(pt["loose_grain"], "particles.loose_grain"); _check_unit(pt["wind_drift"], "particles.wind_drift")
     for k in ("bend_stiffness", "stretch", "air_drag", "fuzz_sheen"): _check_unit(cl[k], f"cloth.{k}")
@@ -263,37 +259,31 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     _check_unit(recipe.env["wind_exposure"], "env.wind_exposure")
     if ac["surface"] not in VALID_ACOUSTIC: raise ValueError(f"Invalid acoustic.surface: {ac['surface']!r}")
     _check_unit(ac["wear_rate"], "acoustic.wear_rate")
-
     phys_def = ARCHETYPE_PHYSICAL_DEFAULTS[b_arch].to_dict()
-    if (unknown_phys := set(recipe.physical.keys()) - set(phys_def.keys())):
-        raise ValueError(f"Unknown physical() fields: {sorted(unknown_phys)}")
+    if (unknown_phys := set(recipe.physical.keys()) - set(phys_def.keys())): raise ValueError(f"Unknown physical() fields: {sorted(unknown_phys)}")
     phys = {**phys_def, **recipe.physical}
     if "acoustic" not in recipe.physical and recipe._acoustic_explicit: phys["acoustic"] = ac["surface"]
-    if not (0.0 <= phys["friction"] <= 2.0): raise ValueError(f"physical.friction out of range [0, 2]: {phys['friction']}")
-    if not (0.0 < phys["density_kg_m3"] <= 25000.0): raise ValueError(f"physical.density_kg_m3 out of range (0, 25000]: {phys['density_kg_m3']}")
+    if not (0.0 <= phys["friction"] <= 2.0) or not (0.0 < phys["density_kg_m3"] <= 25000.0): raise ValueError("physical friction/density out of range")
     for k in ("elasticity", "flammability", "bend_stiffness", "stretch_resistance"): _check_unit(phys[k], f"physical.{k}")
     if phys["acoustic"] not in VALID_ACOUSTIC: raise ValueError(f"Invalid physical.acoustic: {phys['acoustic']!r}")
     if not recipe._acoustic_explicit and "acoustic" in recipe.physical: ac = {**ac, "surface": phys["acoustic"]}
-
+    if recipe.zones:
+        tw, amp, items = recipe.zones["transition_width"], recipe.zones["organic_noise_amp"], recipe.zones["items"]
+        if not (0.005 <= tw <= 0.45) or not (0.0 <= amp <= 0.25) or len(items) < 2: raise ValueError("Invalid zones() params or <2 zones")
+        seen_z: set[str] = set()
+        for z in items:
+            if not re.match(r"^[a-z0-9_]+$", z["name"]) or z["name"] in seen_z or z["archetype"] not in ARCHETYPES: raise ValueError(f"Invalid zone: {z['name']!r}")
+            seen_z.add(z["name"]); _hex_to_rgb01(z["tint"])
+            if not (0.0 < z["scale"] <= 16.0) or not (-0.5 <= z["rough_bias"] <= 0.5): raise ValueError(f"zone scale/rough out of range: {z['name']!r}")
+            _check_unit(z["piloerection"], "zone.piloerection"); _check_unit(z["style"], "zone.style")
     effective_loose = round(pt["loose_grain"] * (1.0 - 0.85 * w["wetness"]), 6)
     is_deformable = d["regime"] != "rigid" and d["plasticity"] > 0.0 and d["max_indent_mm"] > 0.0
-    contract = {
-        "schema": "bob.material_dynamic_contract.v1", "name": recipe.name,
-        "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None,
-        "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose},
-        "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env),
-        "acoustic": dict(ac), "physical": phys,
-    }
-    sink_30, _ = compute_sinkage_mm(contract, 30.0, 220.0, 1.35)
-    sink_110, rim_110 = compute_sinkage_mm(contract, 110.0, 220.0, 1.35)
-    b_meta = ARCHETYPES[b_arch]
-    h_min = b_meta["h_min"] - (d["max_indent_mm"] if is_deformable else 0.0)
-    h_max = b_meta["h_max"] + (d["max_indent_mm"] * d["rim_volume_ratio"] if is_deformable else 0.0) + (recipe.overlay["rim_mm"] if recipe.overlay else 0.0)
-    contract["derived"] = {
-        "is_deformable": is_deformable, "h_min_mm": round(h_min, 3), "h_max_mm": round(h_max, 3),
-        "effective_loose": effective_loose, "puddle_accumulates_in_deform": bool(is_deformable and w["puddle"] > 0.0),
-        "sinkage_30kg_mm": sink_30, "sinkage_110kg_mm": sink_110, "rim_110kg_mm": rim_110,
-    }
+    contract = {"schema": "bob.material_dynamic_contract.v1", "name": recipe.name, "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None, "zones": ({"transition_width": recipe.zones["transition_width"], "organic_noise_amp": recipe.zones["organic_noise_amp"], "items": [dict(z) for z in recipe.zones["items"]]} if recipe.zones else None), "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose}, "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac), "physical": phys}
+    sink_30, _ = compute_sinkage_mm(contract, 30.0, 220.0, 1.35); sink_110, rim_110 = compute_sinkage_mm(contract, 110.0, 220.0, 1.35)
+    z_arches = [z["archetype"] for z in recipe.zones["items"]] if recipe.zones else [b_arch]
+    h_min = min(ARCHETYPES[a]["h_min"] for a in z_arches) - (d["max_indent_mm"] if is_deformable else 0.0)
+    h_max = max(ARCHETYPES[a]["h_max"] for a in z_arches) + (d["max_indent_mm"] * d["rim_volume_ratio"] if is_deformable else 0.0) + (recipe.overlay["rim_mm"] if recipe.overlay else 0.0)
+    contract["derived"] = {"is_deformable": is_deformable, "h_min_mm": round(h_min, 3), "h_max_mm": round(h_max, 3), "effective_loose": effective_loose, "puddle_accumulates_in_deform": bool(is_deformable and w["puddle"] > 0.0), "sinkage_30kg_mm": sink_30, "sinkage_110kg_mm": sink_110, "rim_110kg_mm": rim_110}
     return contract
 
 
@@ -333,7 +323,9 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
     h_min, h_span = contract["derived"]["h_min_mm"], max(contract["derived"]["h_max_mm"] - contract["derived"]["h_min_mm"], 1.0)
 
     lines = [f"// Auto-generated by mat_pipe.py for {recipe.name} (MIT)", "#define MAT_PIPE_NO_STANDALONE_ENTRY", '#include "material_kit.slang"']
-    for arch in dict.fromkeys(a for a in (b_arch, o_arch) if a):
+    z_items = recipe.zones["items"] if recipe.zones else []
+    all_arches = dict.fromkeys([*(z["archetype"] for z in z_items), b_arch, *([o_arch] if o_arch else [])])
+    for arch in all_arches:
         meta = ARCHETYPES[arch]
         k = meta["kind"]
         lines.append(f'#include "{meta["slang"]}"' if k == "kit" else ("import mp_ff_bridge;" if k == "ff_bridge" else f"import materials.{arch};"))
@@ -341,14 +333,47 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
     if use_deform or o_arch or use_wind_sand: lines.append('#include "mat_pipe/deform_stamp.slang"')
 
     b_seed = recipe.base["seed"]
-    lines += ["", "MaterialEvalOut evalMatPipeRecipe(float2 uv01, MaterialEcoTraits eco) {", f"    float2 uv_b = frac(uv01 * {recipe.base['scale']:.4f}f);"]
-    lines += _emit_sample_block("m", b_arch, "uv_b", f"{b_seed}u + eco.seed")
-    if use_wind_sand:
-        lines.append(f"    ds_apply_wind_exposure_sand(m, uv_b, {recipe.env['wind_exposure']:.4f}f, {b_seed}u + eco.seed);")
-    if (tg := _tint_gain(recipe.base["tint"])):
-        lines.append(f"    m.albedo = clamp(m.albedo * float3({tg[0]:.4f}f, {tg[1]:.4f}f, {tg[2]:.4f}f), float3(0.02f), float3(0.95f));")
-    if abs(recipe.base["rough_bias"]) > 1e-5:
-        lines.append(f"    m.roughness = clamp(m.roughness + ({recipe.base['rough_bias']:.4f}f), 0.04f, 1.0f);")
+    if z_items:
+        lines += ["", "MaterialEvalOut evalMatPipeZone(int zi, float2 uv01, MaterialEcoTraits eco) {"]
+        for idx, z in enumerate(z_items):
+            cond = "if" if idx == 0 else ("else if" if idx < len(z_items) - 1 else "else")
+            lines.append(f"    {cond} (zi == {idx}) {{" if cond != "else" else "    else {")
+            lines.append(f"        MaterialEcoTraits ze = eco; ze.wear = {z['style']:.4f}f; float2 uz = frac(uv01 * {z['scale']:.4f}f);")
+            lines += ["    " + ln.replace(", eco);", ", ze);") for ln in _emit_sample_block("zm", z["archetype"], "uz", f"{b_seed + z['seed_offset']}u + eco.seed")]
+            if (ztg := _tint_gain(z["tint"])):
+                lines.append(f"        zm.albedo = clamp(zm.albedo * float3({ztg[0]:.4f}f, {ztg[1]:.4f}f, {ztg[2]:.4f}f), float3(0.02f), float3(0.95f));")
+            if abs(z["rough_bias"]) > 1e-5:
+                lines.append(f"        zm.roughness = clamp(zm.roughness + ({z['rough_bias']:.4f}f), 0.04f, 1.0f);")
+            if z["piloerection"] > 1e-5:
+                lines.append(f"        zm.height_mm *= {1.0 + 0.16 * z['piloerection']:.4f}f; zm.roughness = clamp(zm.roughness - {0.04 * z['piloerection']:.4f}f, 0.04f, 1.0f);")
+            lines.append("        return mk_clamp_pbr(zm); }")
+        lines.append("}")
+        nz = len(z_items)
+        tw_b = min(max(recipe.zones["transition_width"] * nz, 0.12), 0.92)
+        amp = recipe.zones["organic_noise_amp"]
+        lines += [
+            "", "MaterialEvalOut evalMatPipeRecipe(float2 uv01, MaterialEcoTraits eco) {",
+            f"    float zn = (mk_fbm_tile(uv01, int2(4, 4), 3, 0.5f, {b_seed + 311}u) * 0.65f + mk_fbm_tile(uv01, int2(14, 14), 3, 0.55f, {b_seed + 521}u) * 0.35f - 0.5f) * {2.0 * amp:.4f}f;",
+            f"    float zp = clamp(uv01.y + zn, 0.0f, 0.9999f) * {float(nz):.4f}f - 0.5f;",
+            f"    int z0 = clamp(int(floor(zp)), 0, {nz - 1}); int z1 = min(z0 + 1, {nz - 1});",
+            f"    float w_uv = smoothstep({0.5 - tw_b * 0.5:.4f}f, {0.5 + tw_b * 0.5:.4f}f, saturate(zp - float(z0)));",
+            "    MaterialEvalOut m = evalMatPipeZone(z0, uv01, eco);",
+            f"    if (z1 != z0 && w_uv > 1e-4f) {{ MaterialEvalOut m1 = evalMatPipeZone(z1, uv01, eco);",
+            f"        float h_diff = clamp((m1.height_mm - m.height_mm) / {h_span:.2f}f, -1.0f, 1.0f) * 0.32f;",
+            f"        float h_mic = (mk_fbm_tile(uv01, int2(28, 28), 2, 0.5f, {b_seed + 733}u) - 0.5f) * {2.4 * amp:.4f}f;",
+            "        float bz = smoothstep(0.0f, 1.0f, saturate(w_uv + clamp(h_diff + h_mic, -0.35f, 0.35f) * (4.0f * w_uv * (1.0f - w_uv))));",
+            "        m.height_mm = lerp(m.height_mm, m1.height_mm, bz); m.albedo = lerp(m.albedo, m1.albedo, bz); m.roughness = lerp(m.roughness, m1.roughness, bz);",
+            "        m.metallic = lerp(m.metallic, m1.metallic, bz); m.ao = lerp(m.ao, m1.ao, bz); m.cavity = lerp(m.cavity, m1.cavity, bz); m.porosity = lerp(m.porosity, m1.porosity, bz); }",
+        ]
+    else:
+        lines += ["", "MaterialEvalOut evalMatPipeRecipe(float2 uv01, MaterialEcoTraits eco) {", f"    float2 uv_b = frac(uv01 * {recipe.base['scale']:.4f}f);"]
+        lines += _emit_sample_block("m", b_arch, "uv_b", f"{b_seed}u + eco.seed")
+        if use_wind_sand:
+            lines.append(f"    ds_apply_wind_exposure_sand(m, uv_b, {recipe.env['wind_exposure']:.4f}f, {b_seed}u + eco.seed);")
+        if (tg := _tint_gain(recipe.base["tint"])):
+            lines.append(f"    m.albedo = clamp(m.albedo * float3({tg[0]:.4f}f, {tg[1]:.4f}f, {tg[2]:.4f}f), float3(0.02f), float3(0.95f));")
+        if abs(recipe.base["rough_bias"]) > 1e-5:
+            lines.append(f"    m.roughness = clamp(m.roughness + ({recipe.base['rough_bias']:.4f}f), 0.04f, 1.0f);")
 
     if recipe.overlay and o_arch:
         ov = recipe.overlay
@@ -363,56 +388,40 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
         lines.append(f"    ds_height_blend_overlay(m, mo, {m_expr}, {h_min:.2f}f, {h_span:.2f}f, {ov['rim_mm']:.3f}f);")
 
     if use_deform:
-        lines += [
-            f"    DeformParams dp = ds_default_params({b_seed}u);",
-            f"    dp.regime = {REGIMES[d['regime']]}u; dp.yield_stress_kpa = {d['yield_stress_kpa']:.2f}f; dp.stiffness_kpa = {d['stiffness_kpa']:.2f}f; dp.plasticity = {d['plasticity']:.4f}f;",
-            f"    dp.recovery_rate = {d['recovery_rate']:.4f}f; dp.max_indent_mm = {d['max_indent_mm']:.3f}f; dp.rim_volume_ratio = {d['rim_volume_ratio']:.4f}f; dp.compact_darken = {d['compact_darken']:.4f}f; dp.angle_of_repose_deg = {d['angle_of_repose_deg']:.2f}f;",
-            f"    dp.wetness = {w['wetness']:.4f}f; dp.porosity = {w['porosity']:.4f}f; dp.stamp_mode = {STAMP_MODES[d['stamp']]}u; dp.track_gauge = {d['track_gauge']:.4f}f;",
-            "    ds_apply_deform(m, uv01, dp);",
-        ]
-
+        lines += [f"    DeformParams dp = ds_default_params({b_seed}u);",
+                  f"    dp.regime = {REGIMES[d['regime']]}u; dp.yield_stress_kpa = {d['yield_stress_kpa']:.2f}f; dp.stiffness_kpa = {d['stiffness_kpa']:.2f}f; dp.plasticity = {d['plasticity']:.4f}f;",
+                  f"    dp.recovery_rate = {d['recovery_rate']:.4f}f; dp.max_indent_mm = {d['max_indent_mm']:.3f}f; dp.rim_volume_ratio = {d['rim_volume_ratio']:.4f}f; dp.compact_darken = {d['compact_darken']:.4f}f; dp.angle_of_repose_deg = {d['angle_of_repose_deg']:.2f}f;",
+                  f"    dp.wetness = {w['wetness']:.4f}f; dp.porosity = {w['porosity']:.4f}f; dp.stamp_mode = {STAMP_MODES[d['stamp']]}u; dp.track_gauge = {d['track_gauge']:.4f}f;",
+                  "    ds_apply_deform(m, uv01, dp);"]
     if use_wet:
-        lines += [
-            f"    WetnessParams wp = defaultWetnessParams(); wp.wetness = {w['wetness']:.4f}f; wp.puddle_level = {w['puddle']:.4f}f; wp.porosity = {w['porosity']:.4f}f; wp.height_span_mm = {h_span:.2f}f;",
-            f"    WetnessSample ws = {{ m.albedo, m.roughness, float3(0.0f, 1.0f, 0.0f), m.metallic, saturate((m.height_mm - ({h_min:.2f}f)) / {h_span:.2f}f), m.ao, 0.04f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }};",
-            "    sw_apply_wetness_puddle(ws, wp, float3(uv01.x * eco.scale_m, 0.0f, uv01.y * eco.scale_m), float3(0.0f, 1.0f, 0.0f));",
-            "    m.albedo = ws.albedo; m.roughness = ws.roughness; m.ao = ws.ao;",
-        ]
+        lines += [f"    WetnessParams wp = defaultWetnessParams(); wp.wetness = {w['wetness']:.4f}f; wp.puddle_level = {w['puddle']:.4f}f; wp.porosity = {w['porosity']:.4f}f; wp.height_span_mm = {h_span:.2f}f;",
+                  f"    WetnessSample ws = {{ m.albedo, m.roughness, float3(0.0f, 1.0f, 0.0f), m.metallic, saturate((m.height_mm - ({h_min:.2f}f)) / {h_span:.2f}f), m.ao, 0.04f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }};",
+                  "    sw_apply_wetness_puddle(ws, wp, float3(uv01.x * eco.scale_m, 0.0f, uv01.y * eco.scale_m), float3(0.0f, 1.0f, 0.0f));",
+                  "    m.albedo = ws.albedo; m.roughness = ws.roughness; m.ao = ws.ao;"]
     lines += [f"    m.porosity = {w['porosity']:.4f}f;", "    return mk_clamp_pbr(m);", "}"]
     return "\n".join(lines) + "\n"
-
 
 def write_wrapper_files(recipe: MatPipeRecipe, contract: dict[str, Any], slang_path: Path) -> None:
     slang_path.parent.mkdir(parents=True, exist_ok=True)
     slang_path.write_text(emit_slang_wrapper(recipe, contract), encoding="utf-8")
-    arches = {recipe.base["archetype"], *([recipe.overlay["archetype"]] if recipe.overlay else [])}
-    if "forest_floor_leaf_litter" in arches:
-        (slang_path.parent / "mp_ff_bridge.slang").write_text(FF_BRIDGE_SLANG, encoding="utf-8")
-
+    arches = {recipe.base["archetype"], *([recipe.overlay["archetype"]] if recipe.overlay else []), *([z["archetype"] for z in recipe.zones["items"]] if recipe.zones else [])}
+    if "forest_floor_leaf_litter" in arches: (slang_path.parent / "mp_ff_bridge.slang").write_text(FF_BRIDGE_SLANG, encoding="utf-8")
 
 def render_recipe(recipe_path: Path, out_dir: Path, skip_vps: bool = True, stamp_override: str | None = None) -> dict[str, Any]:
     t0 = time.perf_counter()
     recipe = parse_mat_pipe(recipe_path.read_text(encoding="utf-8"))
-    if stamp_override is not None:
-        recipe.deform["stamp"] = stamp_override
+    if stamp_override is not None: recipe.deform["stamp"] = stamp_override
     contract = validate_recipe(recipe)
     out_dir.mkdir(parents=True, exist_ok=True)
     contract_path, slang_path = out_dir / f"{recipe.name}.contract.json", out_dir / f"{recipe.name}.wrapper.slang"
     contract_path.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
     write_wrapper_files(recipe, contract, slang_path)
-
-    cmd = [
-        sys.executable, str(MAT_BENCH_PY),
-        "--slang", str(slang_path), "--entry", "evalMatPipeRecipe", "--out", str(out_dir),
-        "--seed", str(recipe.base["seed"]), "--h-min-mm", str(contract["derived"]["h_min_mm"]),
-        "--h-max-mm", str(contract["derived"]["h_max_mm"]), "--wetness", str(recipe.weather["wetness"]),
-    ] + (["--skip-vps"] if skip_vps else [])
+    cmd = [sys.executable, str(MAT_BENCH_PY), "--slang", str(slang_path), "--entry", "evalMatPipeRecipe", "--out", str(out_dir), "--seed", str(recipe.base["seed"]), "--h-min-mm", str(contract["derived"]["h_min_mm"]), "--h-max-mm", str(contract["derived"]["h_max_mm"]), "--wetness", str(recipe.weather["wetness"])] + (["--skip-vps"] if skip_vps else [])
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0: raise RuntimeError(f"mat_bench.py failed for {recipe.name}:\n{r.stderr}\n{r.stdout}")
     bench = json.loads(r.stdout)
     bench.update({"recipe": recipe.name, "total_wall_time_s": round(time.perf_counter() - t0, 3), "contract_path": str(contract_path), "wrapper_slang_path": str(slang_path), "derived": contract["derived"]})
     return bench
-
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Bob .mat.pipe Industrial Compiler")
@@ -427,16 +436,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.out: args.out.parent.mkdir(parents=True, exist_ok=True); args.out.write_text(txt, encoding="utf-8")
         else: print(txt, end="")
     elif args.cmd == "emit":
-        rec = parse_mat_pipe(args.recipe.read_text(encoding="utf-8"))
-        write_wrapper_files(rec, validate_recipe(rec), args.out)
-    elif args.cmd == "render":
-        print(json.dumps(render_recipe(args.recipe, args.out, skip_vps=not args.with_vps, stamp_override=args.stamp), indent=2))
+        rec = parse_mat_pipe(args.recipe.read_text(encoding="utf-8")); write_wrapper_files(rec, validate_recipe(rec), args.out)
+    elif args.cmd == "render": print(json.dumps(render_recipe(args.recipe, args.out, skip_vps=not args.with_vps, stamp_override=args.stamp), indent=2))
     elif args.cmd == "validate":
         files = sorted(args.target.rglob("*.mat.pipe")) if args.target.is_dir() else [args.target]
         for f in files: validate_recipe(parse_mat_pipe(f.read_text(encoding="utf-8")))
         print(json.dumps({"validated": len(files), "status": "ok"}))
     return 0
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == "__main__": raise SystemExit(main())
