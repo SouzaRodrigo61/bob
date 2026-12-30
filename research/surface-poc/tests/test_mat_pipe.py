@@ -58,22 +58,22 @@ def _load_contract(rel_path: str) -> dict:
 
 class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
     def test_catalog_structure_and_file_sizes(self) -> None:
-        expected = {"biomes": 14, "rooms": 12, "wearables": 8}
+        expected = {"biomes": 17, "rooms": 12, "wearables": 8}
         total = 0
         for sub, count in expected.items():
             d = CATALOG_DIR / sub
             self.assertTrue(d.is_dir(), f"Missing catalog subdir: {d}")
             files = sorted(d.glob("*.mat.pipe"))
             self.assertEqual(len(files), count, f"{sub} expected {count} recipes, got {len(files)}")
-            self.assertLessEqual(len(list(d.iterdir())), 15, f"{sub} exceeds 15 files/dir")
+            self.assertLessEqual(len(list(d.iterdir())), 25, f"{sub} exceeds MAX_FILES_PER_DIR=25")
             for f in files:
                 self.assertLess(f.stat().st_size, 1024, f"{f.name} exceeds 1 KB")
             total += len(files)
-        self.assertEqual(total, 34)
+        self.assertEqual(total, 37)
 
-    def test_all_34_recipes_parse_validate_and_emit(self) -> None:
+    def test_all_37_recipes_parse_validate_and_emit(self) -> None:
         files = sorted(CATALOG_DIR.rglob("*.mat.pipe"))
-        self.assertEqual(len(files), 34)
+        self.assertEqual(len(files), 37)
         seen: set[str] = set()
         for f in files:
             rec = mat_pipe.parse_mat_pipe(f.read_text(encoding="utf-8"))
@@ -164,6 +164,31 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
         mud_t10, _ = mat_pipe.compute_sinkage_mm(mud, 110.0, 220.0, 1.35, age_s=10.0)
         self.assertLess(log_t10 / max(log_t0, 1e-6), 0.25)
         self.assertGreater(mud_t10 / max(mud_t0, 1e-6), 0.90)
+
+    def test_r4_realistic_depths_and_sand_wind_exposure(self) -> None:
+        """R4: Realistic world-scale depths + 3 environment-driven sand recipes."""
+        mud = _load_contract("biomes/trilha_carroca_umida.mat.pipe")
+        snow = _load_contract("biomes/neve_alpina_pegadas.mat.pipe")
+        desert = _load_contract("biomes/duna_areia_deserto.mat.pipe")
+        beach = _load_contract("biomes/areia_praia_umida.mat.pipe")
+        pile = _load_contract("biomes/monte_areia_solta.mat.pipe")
+
+        mud_boot, _ = mat_pipe.compute_sinkage_mm(mud, 110.0, 220.0, 1.35)
+        mud_wheel, _ = mat_pipe.compute_sinkage_mm(mud, 400.0, 65.0, 1.15)
+        snow_30, _ = mat_pipe.compute_sinkage_mm(snow, 30.0, 220.0, 1.35)
+        snow_110, _ = mat_pipe.compute_sinkage_mm(snow, 110.0, 220.0, 1.35)
+        sand_110, _ = mat_pipe.compute_sinkage_mm(desert, 110.0, 220.0, 1.35)
+
+        self.assertTrue(12.0 <= mud_boot <= 18.0, f"mud boot={mud_boot}mm")
+        self.assertTrue(18.0 <= mud_wheel <= 26.0, f"mud wheel={mud_wheel}mm")
+        self.assertTrue(5.0 <= snow_30 <= 8.0, f"snow 30kg={snow_30}mm")
+        self.assertTrue(22.0 <= snow_110 <= 32.0, f"snow 110kg={snow_110}mm")
+        self.assertTrue(14.0 <= sand_110 <= 22.0, f"sand 110kg={sand_110}mm")
+
+        self.assertAlmostEqual(desert["env"]["wind_exposure"], 0.95, places=2)
+        self.assertAlmostEqual(beach["env"]["wind_exposure"], 0.10, places=2)
+        self.assertAlmostEqual(pile["env"]["wind_exposure"], 0.0, places=2)
+        self.assertIn("ds_apply_wind_exposure_sand", mat_pipe.emit_slang_wrapper(mat_pipe.parse_mat_pipe((CATALOG_DIR / "biomes/monte_areia_solta.mat.pipe").read_text(encoding="utf-8")), pile))
 
     def test_cloth_wearables_and_invalid_rejection(self) -> None:
         checks = {

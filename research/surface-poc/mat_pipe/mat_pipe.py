@@ -58,6 +58,7 @@ class MatPipeRecipe:
     particles: dict[str, Any] = field(default_factory=lambda: {"loose_grain": 0.0, "kind": "none", "wind_drift": 0.0})
     cloth: dict[str, Any] = field(default_factory=lambda: {"bend_stiffness": 0.0, "stretch": 0.0, "density_gsm": 0.0, "air_drag": 0.0, "fuzz_sheen": 0.0})
     eco: dict[str, Any] = field(default_factory=lambda: {"fertility": 0.0, "crevice_growth": 0.0, "root_tint": 0.0, "moisture_bias": 0.0})
+    env: dict[str, Any] = field(default_factory=lambda: {"wind_exposure": 1.0})
     acoustic: dict[str, Any] = field(default_factory=lambda: {"surface": "stone", "wear_rate": 0.1})
 
 
@@ -82,10 +83,10 @@ def compute_sinkage_mm(contract: dict[str, Any], mass_kg: float, contact_area_cm
     if p_kpa <= eff_yield:
         return 0.0, 0.0
     n_exp = 0.92 if d["regime"] == "granular" else (0.72 if d["regime"] == "elastic" else 0.85)
-    raw_mm = 42.0 * (((p_kpa - eff_yield) / eff_stiff) ** n_exp) * max(0.0, min(1.0, d["plasticity"]))
+    raw_mm = 19.0 * (((p_kpa - eff_yield) / eff_stiff) ** n_exp) * max(0.0, min(1.0, d["plasticity"]))
     decay = compute_temporal_decay(age_s, d["recovery_rate"])
     sink = min(d["max_indent_mm"], raw_mm) * decay
-    rim = sink * max(0.0, min(0.85, d["rim_volume_ratio"]))
+    rim = sink * max(0.0, min(0.65, d["rim_volume_ratio"]))
     return round(sink, 4), round(rim, 4)
 
 
@@ -153,6 +154,8 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
         elif fn == "base":
             if not pos or not isinstance(pos[0], str): raise ValueError("base() requires an archetype name")
             base = {"archetype": pos[0], "tint": kw.get("tint", "#ffffff"), "scale": float(kw.get("scale", 1.0)), "rough_bias": float(kw.get("rough_bias", 0.0)), "seed": int(kw.get("seed", 42))}
+            if "wind_exposure" in kw: rec.env["wind_exposure"] = float(kw["wind_exposure"])
+        elif fn == "env": rec.env.update({k: float(v) for k, v in kw.items()})
         elif fn == "overlay":
             if not pos or not isinstance(pos[0], str): raise ValueError("overlay() requires an archetype name")
             overlay = {"archetype": pos[0], "mask": str(kw.get("mask", "cavity+noise")), "coverage": float(kw.get("coverage", 0.30)), "rim_mm": float(kw.get("rim_mm", 2.0)), "tint": kw.get("tint", "#ffffff"), "scale": float(kw.get("scale", 1.0))}
@@ -218,6 +221,7 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     is_cloth = any(cl[k] > 0.0 for k in ("bend_stiffness", "stretch", "density_gsm", "air_drag", "fuzz_sheen"))
     if is_cloth and cl["density_gsm"] <= 0.0: raise ValueError("cloth.density_gsm must be > 0 when cloth is active")
     for k in ("fertility", "crevice_growth", "root_tint", "moisture_bias"): _check_unit(ec[k], f"eco.{k}")
+    _check_unit(recipe.env["wind_exposure"], "env.wind_exposure")
     if ac["surface"] not in VALID_ACOUSTIC: raise ValueError(f"Invalid acoustic.surface: {ac['surface']!r}")
     _check_unit(ac["wear_rate"], "acoustic.wear_rate")
 
@@ -227,7 +231,7 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
         "schema": "bob.material_dynamic_contract.v1", "name": recipe.name,
         "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None,
         "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose},
-        "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "acoustic": dict(ac),
+        "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac),
     }
     sink_30, _ = compute_sinkage_mm(contract, 30.0, 220.0, 1.35)
     sink_110, rim_110 = compute_sinkage_mm(contract, 110.0, 220.0, 1.35)
@@ -273,6 +277,7 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
     b_arch, o_arch = recipe.base["archetype"], (recipe.overlay["archetype"] if recipe.overlay else None)
     d, w = recipe.deform, recipe.weather
     use_deform = d["stamp"] != "none" and (contract["derived"]["is_deformable"] or d["regime"] == "rigid")
+    use_wind_sand = b_arch == "dry_sand_dune" and recipe.env["wind_exposure"] < 0.999
     use_wet = w["wetness"] > 0.0 or w["puddle"] > 0.0
     h_min, h_span = contract["derived"]["h_min_mm"], max(contract["derived"]["h_max_mm"] - contract["derived"]["h_min_mm"], 1.0)
 
@@ -281,11 +286,13 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
         k = ARCHETYPES[arch]["kind"]
         lines.append(f'#include "materials/{arch}.slang"' if k == "kit" else ("import mp_ff_bridge;" if k == "ff_bridge" else f"import materials.{arch};"))
     if use_wet: lines.append("import surface_wetness;")
-    if use_deform or o_arch: lines.append('#include "mat_pipe/deform_stamp.slang"')
+    if use_deform or o_arch or use_wind_sand: lines.append('#include "mat_pipe/deform_stamp.slang"')
 
     b_seed = recipe.base["seed"]
     lines += ["", "MaterialEvalOut evalMatPipeRecipe(float2 uv01, MaterialEcoTraits eco) {", f"    float2 uv_b = frac(uv01 * {recipe.base['scale']:.4f}f);"]
     lines += _emit_sample_block("m", b_arch, "uv_b", f"{b_seed}u + eco.seed")
+    if use_wind_sand:
+        lines.append(f"    ds_apply_wind_exposure_sand(m, uv_b, {recipe.env['wind_exposure']:.4f}f, {b_seed}u + eco.seed);")
     if (tg := _tint_gain(recipe.base["tint"])):
         lines.append(f"    m.albedo = clamp(m.albedo * float3({tg[0]:.4f}f, {tg[1]:.4f}f, {tg[2]:.4f}f), float3(0.02f), float3(0.95f));")
     if abs(recipe.base["rough_bias"]) > 1e-5:
