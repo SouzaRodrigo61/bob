@@ -189,7 +189,7 @@ def pose_attack_leap(rig, move=(0.0, 0.0, 0.0), yaw=0.0) = pose(
   toes_r=(24.0, 0.0, 0.0),
 )
 
-# ---- 3. Full Rigged Avian Assembly (29 skinned parts, bind LAST on every part, 0 L/R bleed, 0 wing-tearing) ----
+# ---- 3. Full Rigged Avian Assembly (28 skinned parts, bind LAST on every part, 0 L/R bleed, 0 wing-tearing) ----
 # Returned indices:
 #   0: body, 1: wing_core_l, 2: wing_core_r, 3: tail_core,
 #   4..8: leg_l (core, scutes, lips, creases, claws),
@@ -255,13 +255,14 @@ def pose_tpose_fold_wings(rig, move=(0.0, 0.0, 0.0), yaw=0.0) = pose(
 
 def avian_tbody_rigged(p, sex="rooster", age=1.0, seed=17, folded_wings=false,
   a=_av_a(age), r=_av_r(_av_a(age), sex),
-  _bd=avian_torso_neck(age=_av_a(age), sex=sex, tpose=true),
+  _bd=avian_torso_neck(age=_av_a(age), sex=sex, tpose=(false if folded_wings else true), hi_res=true),
   _ll=avian_leg(age=age, side=1, sex=sex, seed=seed + 37, styled=false),
   _lr=avian_leg(age=age, side=-1, sex=sex, seed=seed, styled=false),
   _ey=avian_eyes(age=age, sex=sex, seed=seed),
   _wg=(avian_plumage_wing_segments_pair(age=age, sex=sex, seed=seed) if folded_wings else avian_plumage_tpose_wings(age=age, sex=sex, seed=seed)),
-  _b_body=["pelvis", "spine", "chest", "neck_1", "neck_2", "head", "thigh_l", "drumstick_l", "thigh_r", "drumstick_r",
-           "wing_shoulder_l", "wing_elbow_l", "wing_wrist_l", "wing_shoulder_r", "wing_elbow_r", "wing_wrist_r"],
+  _b_body=(["pelvis", "spine", "chest", "neck_1", "neck_2", "head", "thigh_l", "drumstick_l", "thigh_r", "drumstick_r"] if folded_wings else
+           ["pelvis", "spine", "chest", "neck_1", "neck_2", "head", "thigh_l", "drumstick_l", "thigh_r", "drumstick_r",
+            "wing_shoulder_l", "wing_elbow_l", "wing_wrist_l", "wing_shoulder_r", "wing_elbow_r", "wing_wrist_r"]),
   _b_ll=["tarsus_l", "toes_l"], _b_lr=["tarsus_r", "toes_r"],
   _b_neck=["chest", "neck_1", "neck_2"], _b_sd=["pelvis", "spine"], _b_tail=["tail_1", "tail_2"]) = [
   _bd | _mat_avian_body(a, r, seed=seed + 101, kind=0) | bind(p, _b_body),
@@ -284,11 +285,11 @@ def avian_tbody_rigged(p, sex="rooster", age=1.0, seed=17, folded_wings=false,
   avian_plumage_tbody_breast(age=age, sex=sex, seed=seed) | bind(p, _b_sd),
   avian_plumage_tbody_saddle(age=age, sex=sex, seed=seed, host_body=_bd) | bind(p, _b_sd),
   avian_plumage_tbody_down(age=age, sex=sex, seed=seed) | bind(p, ["pelvis", "thigh_l", "drumstick_l", "thigh_r", "drumstick_r"]),
-  _wg[0] | bind(p, ("spine" if folded_wings else "wing_shoulder_l")),
-  _wg[1] | bind(p, ("spine" if folded_wings else "wing_elbow_l")),
-  _wg[2] | bind(p, ("spine" if folded_wings else "wing_wrist_l")),
-  _wg[3] | bind(p, ("spine" if folded_wings else "wing_shoulder_r")),
-  _wg[4] | bind(p, ("spine" if folded_wings else "wing_elbow_r")),
-  _wg[5] | bind(p, ("spine" if folded_wings else "wing_wrist_r")),
+  _wg[0] | bind(p, "wing_shoulder_l"),
+  _wg[1] | bind(p, "wing_elbow_l"),
+  _wg[2] | bind(p, "wing_wrist_l"),
+  _wg[3] | bind(p, "wing_shoulder_r"),
+  _wg[4] | bind(p, "wing_elbow_r"),
+  _wg[5] | bind(p, "wing_wrist_r"),
   avian_plumage_tail_rig(age=age, sex=sex, seed=seed) | bind(p, _b_tail),
 ]
