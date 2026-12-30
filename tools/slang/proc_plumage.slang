@@ -120,7 +120,7 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
 
     float3 col = lerp(m.color.xyz, m.secondary.xyz, saturate(0.18f + 0.56f * fc.height + 0.26f * fc.edge_rim));
     float face_mask = 0.0f, down_mask = 0.0f;
-    float4 pap0 = pl_noise3(local * 920.0f), pap1 = pl_noise3(local * 1840.0f + float3(5.3f, 2.1f, 8.7f));
+    float4 pap0 = pl_noise3(local * 2400.0f), pap1 = pl_noise3(local * 4800.0f + float3(5.3f, 2.1f, 8.7f));
     float pap_h = smoothstep(0.22f, 0.80f, 0.56f * pap0.w + 0.44f * pap1.w);
     float3 pap_g = pap0.xyz * 0.25f + pap1.xyz * 0.35f;
     float kk = fl_kajiya_kay_sheen(t_flow, unit(float3(0.26f, 0.34f, 0.90f)), 0.52f);
@@ -143,7 +143,7 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         col = lerp(col, c_hackle * 0.88f, pl_height_blend(fc.height, fc.height + 0.08f, smoothstep(0.74f, 0.88f, hz + warp_n * 0.08f), 0.18f));
         float3 c_thigh = lerp(float3(0.012f, 0.009f, 0.007f), float3(0.032f, 0.022f, 0.014f), fine_n) + dp_charlie_sheen_fuzz(saturate(abs(n.x)), 0.82f, float3(0.035f, 0.022f, 0.012f));
         col = lerp(col, c_thigh, down_mask * 0.72f);
-        col = lerp(col, lerp(float3(0.180f, 0.009f, 0.008f), float3(0.410f, 0.023f, 0.019f), pap_h), face_mask);
+        col = lerp(col, lerp(float3(0.115f, 0.0055f, 0.0070f), float3(0.255f, 0.0140f, 0.0165f), pap_h), face_mask);
     } else if (tract_mode >= 1.5f && tract_mode < 2.5f) {
         // Hen body: warm russet-chestnut barred contour + soft downy belly + crimson face
         float3 c_torso = lerp(float3(0.052f, 0.016f, 0.005f), float3(0.195f, 0.068f, 0.018f), saturate(fc.height * 0.85f + 0.20f * fc.edge_rim));
@@ -159,7 +159,7 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
     float root_ao = lerp(lerp(0.54f, 1.04f, saturate(fc.height * 0.85f + 0.15f * fine_n)), 0.76f + 0.24f * pap_h, face_mask);
     o_mat.base = col * (root_ao * lerp(0.86f + 0.28f * fc.cell_id, 1.0f, face_mask));
     float r_f = clamp(m.pbr.y + (0.5f - fc.barbs) * 0.10f - fc.rachis * 0.08f + down_mask * 0.14f, 0.26f, 0.92f);
-    o_mat.rough = lerp(r_f, 0.56f - 0.12f * pap_h, face_mask);
+    o_mat.rough = lerp(r_f, 0.66f - 0.08f * pap_h, face_mask);
     o_mat.sheen = lerp(-max(m.finish.y, 0.08f), 0.0f, face_mask);
     o_mat.asp = lerp(0.66f, 1.0f, face_mask);
     o_mat.bt = t_flow;

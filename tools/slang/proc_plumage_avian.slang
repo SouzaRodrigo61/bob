@@ -150,20 +150,20 @@ public void eval_avian_comb_skin(RawMat m, float3 local, inout float3 n, float f
     float valley = saturate((1.0f - smoothstep(0.06f, 0.46f, pap)) * 0.90f + crease * 0.58f);
 
     bool is_chick = m.color.y > 0.30f;
-    float3 c_crev = is_chick ? float3(0.42f, 0.22f, 0.18f) : float3(0.036f, 0.0018f, 0.0018f);
-    float3 c_mid  = is_chick ? float3(0.76f, 0.46f, 0.38f) : float3(0.240f, 0.0110f, 0.0100f);
-    float3 c_crn  = is_chick ? float3(0.88f, 0.62f, 0.54f) : float3(0.420f, 0.0240f, 0.0200f);
-    float3 c_tip  = is_chick ? float3(0.94f, 0.74f, 0.66f) : float3(0.500f, 0.0440f, 0.0360f);
+    float3 c_crev = is_chick ? float3(0.42f, 0.22f, 0.18f) : float3(0.024f, 0.0012f, 0.0015f);
+    float3 c_mid  = is_chick ? float3(0.76f, 0.46f, 0.38f) : float3(0.145f, 0.0065f, 0.0085f);
+    float3 c_crn  = is_chick ? float3(0.88f, 0.62f, 0.54f) : float3(0.265f, 0.0145f, 0.0175f);
+    float3 c_tip  = is_chick ? float3(0.94f, 0.74f, 0.66f) : float3(0.310f, 0.0240f, 0.0260f);
     float3 alb = lerp(c_crev, c_mid, smoothstep(0.04f, 0.50f, pap));
     alb = lerp(alb, c_crn, crown * 0.86f);
-    alb = lerp(alb, c_tip, smoothstep(0.70f, 0.96f, pap) * (0.20f + 0.18f * macro_sw) * 0.32f);
+    alb = lerp(alb, c_tip, smoothstep(0.72f, 0.96f, pap) * (0.18f + 0.16f * macro_sw) * 0.28f);
     alb = lerp(alb, c_mid * 0.58f, smoothstep(0.46f, 0.82f, vasc_m) * 0.35f);
     alb *= lerp(0.86f, 1.14f, macro_sw) * lerp(0.86f, 1.14f, c_var) * lerp(0.90f, 1.10f, mic.w);
-    alb += (is_chick ? float3(0.02f, 0.01f, 0.008f) : float3(0.024f, 0.002f, 0.0018f)) * valley;
-    float ao = clamp(1.0f - valley * 0.44f - crease * 0.22f, 0.34f, 1.0f);
+    alb += (is_chick ? float3(0.02f, 0.01f, 0.008f) : float3(0.018f, 0.0012f, 0.0014f)) * valley;
+    float ao = clamp(1.0f - valley * 0.42f - crease * 0.22f, 0.36f, 1.0f);
 
     o_mat.base = alb * ao;
-    o_mat.rough = clamp(lerp(lerp(0.50f, 0.42f, crown), lerp(0.60f, 0.70f, crease), smoothstep(0.18f, 0.80f, valley)), 0.42f, 0.70f);
+    o_mat.rough = clamp(lerp(lerp(0.64f, 0.58f, crown), lerp(0.68f, 0.74f, crease), smoothstep(0.18f, 0.80f, valley)), 0.58f, 0.74f);
     o_mat.metallic = 0.0f; o_mat.sheen = 0.0f; o_mat.asp = 1.0f; o_mat.bt = t_v;
     if (bump > 0.0f) {
         float aa = saturate(1.0f - fp * sc * 0.28f);
@@ -200,9 +200,9 @@ public void eval_avian_beak_horn(RawMat m, float3 local, inout float3 n, float f
     float scratch = smoothstep(0.76f, 0.96f, sc_raw) * wear * (0.45f + 0.55f * tip_zone);
     float sc_lip = smoothstep(0.64f, 0.78f, sc_raw) * (1.0f - scratch) * wear * tip_zone;
 
-    float3 c_base = max3(m.color.xyz) > 1e-4f ? m.color.xyz : float3(0.118f, 0.068f, 0.030f);
-    float3 c_tip  = max3(m.secondary.xyz) > 1e-4f ? m.secondary.xyz : float3(0.810f, 0.645f, 0.335f);
-    float3 c_mid  = lerp(c_base, c_tip, 0.58f) * float3(1.06f, 0.96f, 0.76f);
+    float3 c_base = max3(m.color.xyz) > 1e-4f ? m.color.xyz : float3(0.075f, 0.068f, 0.062f);
+    float3 c_tip  = max3(m.secondary.xyz) > 1e-4f ? m.secondary.xyz : float3(0.400f, 0.340f, 0.260f);
+    float3 c_mid  = lerp(c_base, c_tip, 0.54f);
     float3 alb = lerp(lerp(c_mid, c_tip, saturate(0.35f + 0.55f * (1.0f - base_mask))), c_base, base_mask * 0.86f);
     alb *= lerp(0.78f, 1.22f, fiber) * lerp(0.90f, 1.10f, mic.w);
     alb = lerp(alb, c_tip * 1.08f, saturate(lam_lip * 0.42f + sc_lip * 0.52f));
@@ -210,7 +210,7 @@ public void eval_avian_beak_horn(RawMat m, float3 local, inout float3 n, float f
     float ao = clamp(1.0f - scratch * 0.52f - (1.0f - fiber) * 0.16f, 0.28f, 1.0f);
 
     o_mat.base = alb * ao;
-    float r_body = clamp(lerp(0.26f, 0.44f, saturate(base_mask * 0.40f + (1.0f - fiber) * 0.45f)), 0.26f, 0.44f);
+    float r_body = clamp(lerp(0.38f, 0.48f, saturate(base_mask * 0.40f + (1.0f - fiber) * 0.45f)), 0.38f, 0.48f);
     o_mat.rough = lerp(r_body, lerp(0.56f, 0.72f, scratch), smoothstep(0.08f, 0.52f, max(scratch, lam_lip * 0.55f)));
     o_mat.metallic = 0.0f; o_mat.sheen = 0.0f; o_mat.asp = 1.0f; o_mat.bt = t_v;
     if (bump > 0.0f) {
