@@ -127,17 +127,15 @@ static inline GrassFrameUniforms make_frame_uniforms(
     };
     simd::float4 r0 = row(0), r1 = row(1), r3 = row(3);
 
-    float snow_f = recipe.particle_col_snow.w;
-    simd::float3 sun_d = simd::normalize(simd::make_float3(0.56f, 0.28f, -0.78f) * (1.0f - snow_f) +
-                                         simd::make_float3(0.62f, 0.38f, -0.68f) * snow_f);
+    simd::float3 sun_d = simd::normalize(simd::make_float3(recipe.sun_dir_exp.x, recipe.sun_dir_exp.y, recipe.sun_dir_exp.z));
     simd::float3 shd_ctr = simd::make_float3(eye.x * 0.35f, eye.y * 0.25f, eye.z - 4.5f);
     simd::float3 lr, lu, lf;
     simd::float4x4 LV = make_look_at(shd_ctr + sun_d * 18.0f, shd_ctr, simd::make_float3(0, 1, 0), lr, lu, lf);
-    simd::float4x4 LP = make_ortho(-9.0f, 9.0f, -9.0f, 9.0f, 1.0f, 42.0f);
+    simd::float4x4 LP = make_ortho(-11.0f, 11.0f, -11.0f, 11.0f, 1.0f, 46.0f);
 
     float fog_d = (fog_override >= 0.0f) ? fog_override : recipe.fog_col_density.w;
-    float exp_v = 1.42f * (1.0f - snow_f) + 1.06f * snow_f;
-    float amb_v = 0.38f * (1.0f - snow_f) + 0.56f * snow_f;
+    float exp_v = recipe.sun_dir_exp.w;
+    float amb_v = recipe.water_env_cfg.z;
 
     GrassFrameUniforms g = {};
     g.view_proj        = VP;
@@ -239,7 +237,7 @@ struct BiomeBenchResult {
     double bake_ms;
     std::vector<double> gnd, shd, gcs, gdrw, pcs, pdrw, lphys, tot;
     uint32_t blades_lod0, blades_lod1, blades_lod2, props_total, near_phys_props, vis_leaves;
-    uint32_t props_by_arch[8];
+    uint32_t props_by_arch[12];
 };
 
 static inline void write_biome_metrics_json(const std::string& path, const BiomeBenchResult& r) {
@@ -264,7 +262,9 @@ static inline void write_biome_metrics_json(const std::string& path, const Biome
         << "    \"fern\": " << r.props_by_arch[0] << ", \"clover\": " << r.props_by_arch[1]
         << ", \"mushroom\": " << r.props_by_arch[2] << ", \"wildflower\": " << r.props_by_arch[3] << ",\n"
         << "    \"twig\": " << r.props_by_arch[4] << ", \"pebble\": " << r.props_by_arch[5]
-        << ", \"fallen_log\": " << r.props_by_arch[6] << ", \"boulder\": " << r.props_by_arch[7] << "\n"
+        << ", \"fallen_log\": " << r.props_by_arch[6] << ", \"boulder\": " << r.props_by_arch[7] << ",\n"
+        << "    \"rock_stratified\": " << r.props_by_arch[8] << ", \"rock_basalt_col\": " << r.props_by_arch[9]
+        << ", \"rock_river_cobble\": " << r.props_by_arch[10] << ", \"rock_talus_slab\": " << r.props_by_arch[11] << "\n"
         << "  },\n"
         << "  \"loose_leaves_total\": " << kLeafCount << ", \"loose_leaves_visible\": " << r.vis_leaves << "\n"
         << "}\n";

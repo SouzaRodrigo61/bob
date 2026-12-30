@@ -116,17 +116,43 @@ public float geo_eval_macro_height(
         float glacial_step = geo_strata_step(cliff_r * 2.35f, max(gp.strata_freq * 0.65f, 0.5f), 0.28f);
         extra_h = crag_m * max(ridge_extra, 0.45f) * (lerp(cliff_r * 2.25f, glacial_step, 0.28f) + (ledge_r - 0.45f) * 0.72f);
     } else if (arch == GEO_ARCH_CANYON) {
-        float wall_m = smoothstep(1.4f, 6.0f, out_path_dist);
-        float raw_c  = wall_m * (3.2f * geo_fbm2(xz * 0.12f + float2(2.1f, -1.7f), seed ^ 0xC4A70Au) + 1.4f);
-        extra_h = geo_strata_step(raw_c, max(gp.strata_freq, 0.8f), 0.16f) * relief_scale;
+        // Dramatic stratified sedimentary cliff rising on left/center-left + 33-deg talus apron sloping right + distant mesas
+        float cliff_line = -1.25f + 0.85f * sin(xz.y * 0.14f + 0.4f) + (geo_fbm2(xz * 0.22f, seed ^ 0xC4A70Au) - 0.5f) * 1.65f;
+        float into_cliff = max(cliff_line - xz.x, 0.0f);
+        float buttress   = 0.72f + 0.56f * geo_ridged2(xz * 0.18f + float2(1.7f, -2.3f), seed ^ 0xC4A71Bu);
+        // Steep stepped cliff face + gradual 33-deg talus apron transitioning into flat arid canyon wash
+        float apron_h = smoothstep(0.0f, 4.8f, max(cliff_line + 3.8f - xz.x, 0.0f)) * 1.55f;
+        float wall_raw = smoothstep(0.0f, 3.6f, into_cliff) * (5.6f * buttress) + smoothstep(3.2f, 11.0f, into_cliff) * 3.8f;
+        float cliff_h = geo_strata_step(wall_raw, max(gp.strata_freq * 0.75f, 1.0f), 0.13f);
+        // Distant sunlit mesas across the canyon wash on the far right/back (organic non-periodic contours)
+        float mesa_m = smoothstep(14.0f, 36.0f, xz.x - cliff_line) + smoothstep(-28.0f, -65.0f, xz.y) * 0.85f;
+        float mesa_h = saturate(mesa_m) * (5.8f + 7.2f * geo_fbm2(xz * 0.032f + float2(1.3f, -2.1f), seed ^ 0xC4A72Cu));
+        float wash_und = (geo_fbm2(xz * 0.48f, seed ^ 0xC4A73Du) - 0.5f) * 0.18f;
+        return 0.10f + wash_und + apron_h + cliff_h + mesa_h;
     } else if (arch == GEO_ARCH_VOLCANIC) {
-        float shield_m = smoothstep(1.8f, 9.0f, out_path_dist);
-        float basalt_r = geo_ridged2(xz * 0.19f + float2(-2.3f, 3.1f), seed ^ 0xB45A17u);
-        extra_h = shield_m * geo_strata_step(basalt_r * 2.6f, 1.25f, 0.18f) * relief_scale;
+        // Dramatic dark volcanic columnar basalt escarpment rising on right/center-right + scree apron left + misty hills far left
+        float cliff_line = 0.85f + 0.75f * sin(xz.y * 0.16f - 0.5f) + (geo_fbm2(xz * 0.24f, seed ^ 0xB45A17u) - 0.5f) * 1.35f;
+        float into_cliff = max(xz.x - cliff_line, 0.0f);
+        float col_tier   = 0.78f + 0.48f * geo_ridged2(xz * 0.22f + float2(-2.1f, 3.3f), seed ^ 0xB45A28u);
+        float apron_h    = smoothstep(0.0f, 4.6f, max(xz.x - (cliff_line - 3.6f), 0.0f)) * 1.42f;
+        float esc_raw    = smoothstep(0.0f, 3.4f, into_cliff) * (4.8f * col_tier) + smoothstep(3.0f, 12.0f, into_cliff) * 3.4f;
+        float esc_h      = geo_strata_step(esc_raw, 1.15f, 0.15f);
+        // Distant rolling dark highland ridges in the left/far background (smooth non-stepped horizon)
+        float bg_m       = smoothstep(-14.0f, -55.0f, xz.x) * 0.72f + smoothstep(-26.0f, -78.0f, xz.y) * 0.65f;
+        float bg_h       = saturate(bg_m) * (2.2f + 4.8f * geo_fbm2(xz * 0.024f + float2(4.1f, -1.9f), seed ^ 0xB45A39u));
+        float ash_und    = (geo_fbm2(xz * 0.55f, seed ^ 0xB45A4Au) - 0.5f) * 0.16f;
+        return 0.08f + ash_und + apron_h + esc_h + bg_h;
     } else if (arch == GEO_ARCH_RIVER_COAST) {
-        float terrace = smoothstep(1.6f, 5.2f, out_path_dist);
-        float bar = geo_fbm2(xz * 0.32f + float2(4.1f, -1.2f), seed ^ 0x81FE8Cu);
-        extra_h = (geo_strata_step(terrace * 1.4f, 1.6f, 0.22f) + (bar - 0.5f) * 0.35f) * relief_scale - out_path_mask * 0.14f;
+        // Shallow forest riverbed on left (y < water_level = 0.04m) -> cobble shoreline -> earthen mossy forest bank on right/back
+        float shore_x = -0.35f + 0.72f * sin(xz.y * 0.22f + 0.35f) + (geo_fbm2(xz * 0.35f, seed ^ 0x81FE8Cu) - 0.5f) * 0.85f;
+        float d_shore = xz.x - shore_x; // negative = riverbed (water), positive = bank
+        float bed_dip = -0.24f * smoothstep(0.10f, -2.40f, d_shore);
+        float cob_bar = 0.22f * smoothstep(-0.35f, 1.35f, d_shore);
+        float bank_rise = smoothstep(0.85f, 3.60f, d_shore) * (1.28f + 0.75f * geo_fbm2(xz * 0.26f, seed ^ 0x81FE9Du));
+        float far_hills = smoothstep(4.5f, 32.0f, d_shore) * (2.4f + 5.2f * geo_fbm2(xz * 0.038f, seed ^ 0x81FEAEu))
+                        + smoothstep(-14.0f, -55.0f, xz.y) * (1.8f + 3.6f * geo_fbm2(xz * 0.045f, seed ^ 0x81FEBFu));
+        float micro_u = (geo_fbm2(xz * 0.82f, seed ^ 0x81FEC0u) - 0.5f) * 0.085f;
+        return 0.02f + bed_dip + cob_bar + bank_rise + far_hills + micro_u;
     } else if (arch == GEO_ARCH_ERG_DESERT) {
         float2 dune_uv = float2(xz.x * 0.86f - xz.y * 0.50f, xz.x * 0.50f + xz.y * 0.86f);
         float warp_d = geo_fbm2(dune_uv * 0.08f, seed ^ 0xD00EA1u) * 3.5f;
@@ -161,8 +187,8 @@ public void cs_geo_init_field(
     float3 n_geo = normalize(float3(-(hx - h0) / eps, 1.0f, -(hz - h0) / eps));
     float slope = saturate(1.0f - n_geo.y);
     // Initial loose scree supply only on steep cliffs (> cliff_threshold ~ 45 deg), 0 on flat ridges!
-    float cliff_shed = smoothstep(recipe.geology.cliff_threshold * 0.65f, recipe.geology.cliff_threshold * 1.25f, slope);
-    outState[tid.xy] = float4(h0, cliff_shed * 0.18f, 0.0f, slope);
+    float cliff_shed = smoothstep(recipe.geology.cliff_threshold * 0.55f, recipe.geology.cliff_threshold * 1.15f, slope);
+    outState[tid.xy] = float4(h0, cliff_shed * 0.38f, 0.0f, slope);
 }
 
 // Thermal erosion / talus diffusion pass (dispatch 10 ping-pong iterations at startup!)
@@ -196,15 +222,15 @@ public void cs_geo_thermal_talus(
         float dh = h_cur - h_nb;
         // Outflow if we are steeper than angle of repose AND have talus/cliff supply
         if (dh > talus_repose) {
-            float excess = (dh - talus_repose) * 0.22f;
-            float avail  = cur.g + smoothstep(recipe.geology.cliff_threshold * 0.70f, recipe.geology.cliff_threshold * 1.25f, cur.a) * 0.06f;
+            float excess = (dh - talus_repose) * 0.34f;
+            float avail  = cur.g + smoothstep(recipe.geology.cliff_threshold * 0.65f, recipe.geology.cliff_threshold * 1.20f, cur.a) * 0.10f;
             out_flux += min(excess, avail * 0.25f);
         }
         // Inflow from higher neighbor exceeding repose angle
         float dh_in = h_nb - h_cur;
         if (dh_in > talus_repose) {
-            float excess_in = (dh_in - talus_repose) * 0.22f;
-            float avail_in  = nb.g + smoothstep(recipe.geology.cliff_threshold * 0.70f, recipe.geology.cliff_threshold * 1.25f, nb.a) * 0.06f;
+            float excess_in = (dh_in - talus_repose) * 0.34f;
+            float avail_in  = nb.g + smoothstep(recipe.geology.cliff_threshold * 0.65f, recipe.geology.cliff_threshold * 1.20f, nb.a) * 0.10f;
             in_flux += min(excess_in, avail_in * 0.25f);
         }
         if (nb.r > cur.r + 0.002f) {
@@ -243,8 +269,10 @@ public void cs_geo_finalize_masks(
     float4 st = inState.Load(int3(c, 0));
     float2 xz = gp.origin_xz + ((float2(tid.xy) + 0.5f) / float(gp.grid_size)) * gp.span_m;
     float slope = saturate(st.a);
-    // Suppress talus on vertical cliff faces themselves (talus rests at foot of cliff, 15..38 deg!)
-    float talus_mask = saturate(st.g * 2.4f) * (1.0f - smoothstep(0.32f, 0.50f, slope));
+    // Suppress talus on vertical cliff faces themselves (talus rests at foot of cliff, 6..38 deg!)
+    // Foot-of-cliff apron carry extends scree fans realistically across foreground aprons (0 on hilltops!)
+    float foot_apron = smoothstep(0.025f, 0.14f, slope) * (1.0f - smoothstep(0.32f, 0.52f, slope));
+    float talus_mask = saturate(max(st.g * 5.2f, foot_apron * 0.72f)) * (1.0f - smoothstep(0.34f, 0.54f, slope));
     float flow_mask  = saturate(st.b * 1.15f);
     float strata     = geo_eval_strata_phase(float3(xz.x, st.r, xz.y), recipe.geology, gp.seed);
     outGeoMasks[tid.xy] = float4(slope, talus_mask, flow_mask, strata);

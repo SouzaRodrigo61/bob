@@ -428,23 +428,21 @@ public float4 fs_ground(
         dist, inp.world_pos, recipe.particle_col_snow.w, u.wind_fog_cfg.w, u.camera_pos_exp.w,
         recipe, brdf_lut, lin_samp
     );
-    return float4(float3(col), 1.0f);
+    return float4(saturate(float3(col) + (gi_blue_noise(inp.clip_pos.xy) - 0.5f) * (2.8f / 255.0f)), 1.0f);
 }
 
 public struct SkyVSOut { public float4 clip_pos : SV_Position; public float2 ndc : TEXCOORD0; };
 [shader("vertex")]
-public SkyVSOut vs_sky(uint vid : SV_VertexID) {
-    float2 pos = float2((vid == 1u) ? 3.0f : -1.0f, (vid == 2u) ? 3.0f : -1.0f);
-    SkyVSOut o = { float4(pos, 1.0f, 1.0f), pos }; return o;
-}
+public SkyVSOut vs_sky(uint vid : SV_VertexID) { float2 pos = float2((vid == 1u) ? 3.0f : -1.0f, (vid == 2u) ? 3.0f : -1.0f); SkyVSOut o = { float4(pos, 1.0f, 1.0f), pos }; return o; }
 [shader("fragment")]
 public float4 fs_sky(SkyVSOut inp, ConstantBuffer<GrassFrameUniforms> u, ConstantBuffer<BiomeRecipe> recipe) : SV_Target0 {
     float3 d = normalize(u.camera_fwd_time.xyz + u.sky_right_aspect.xyz * (inp.ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w) + u.sky_up_tanfov.xyz * (inp.ndc.y * u.sky_up_tanfov.w));
     half3 L = half3(normalize(u.light_dir_sun.xyz)), sky = lod_sky_eval_h(half3(d), L) * 0.85h;
-    half mist_v = half(0.90f + 0.20f * bf_fbm2(d.xz * 3.5f + float2(1.2f, -2.4f), u.grid_cfg.w ^ 0x5C71u));
-    half haz = exp(-abs(half(d.y)) * 3.6h) * mist_v;
-    half3 sun_haze = lerp(half3(0.86h, 0.65h, 0.42h), half3(0.95h, 0.98h, 1.05h), half(recipe.particle_col_snow.w));
-    half3 warm_haze = lerp(half3(recipe.fog_col_density.rgb) * 1.28h, sun_haze, pow(saturate(dot(half3(d), L)), 2.6h));
-    float3 col = float3(lod_agx_h(lerp(sky, warm_haze, saturate(haz * 0.58h)) * half(u.camera_pos_exp.w))) + (gi_blue_noise(inp.clip_pos.xy) - 0.5f) * (2.6f / 255.0f);
-    return float4(saturate(col), 1.0f);
+    float2 cl_uv = d.xz / max(d.y + 0.10f, 0.10f);
+    float cl_n = bf_fbm2(cl_uv * 0.42f + float2(1.4f, -2.3f), u.grid_cfg.w ^ 0xC100Du) * 0.62f + bf_fbm2(cl_uv * 1.45f + float2(-3.1f, 4.2f), u.grid_cfg.w ^ 0xC101Eu) * 0.38f;
+    float cl = smoothstep(0.28f, 0.68f, cl_n) * smoothstep(0.005f, 0.16f, d.y);
+    sky = lerp(sky, lerp(half3(recipe.fog_col_density.rgb) * 0.92h, half3(recipe.sun_col_intensity.rgb) * 1.25h, half(smoothstep(0.32f, 0.72f, cl_n))), half(cl * 0.85f));
+    half haz = exp(-abs(half(d.y)) * 3.6h) * half(0.90f + 0.20f * bf_fbm2(d.xz * 3.5f + float2(1.2f, -2.4f), u.grid_cfg.w ^ 0x5C71u));
+    half3 warm_haze = lerp(half3(recipe.fog_col_density.rgb) * 1.28h, lerp(half3(0.86h, 0.65h, 0.42h), half3(0.95h, 0.98h, 1.05h), half(recipe.particle_col_snow.w)), pow(saturate(dot(half3(d), L)), 2.6h));
+    return float4(saturate(float3(lod_agx_h(lerp(sky, warm_haze, saturate(haz * 0.58h)) * half(u.camera_pos_exp.w))) + (gi_blue_noise(inp.clip_pos.xy) - 0.5f) * (2.6f / 255.0f)), 1.0f);
 }

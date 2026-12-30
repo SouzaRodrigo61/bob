@@ -125,8 +125,9 @@ int main(int argc, const char** argv) {
 
     // Populate unified 48B ContactStamp buffer BEFORE clipmap bake so ground deformation, foliage bend,
     // and loose leaf/debris wake all read the exact same player footstep trail!
-    simd::float3 heroPlayer = (biomeName == "alpine") ? simd::make_float3(0.42f, 0.25f, -0.55f) : simd::make_float3(0.45f, 0.25f, -0.50f);
-    float heroSide = (biomeName == "alpine") ? 0.52f : 0.75f;
+    BiomeCameraPreset cam = get_biome_camera(biomeName);
+    simd::float3 heroPlayer = cam.hero_player;
+    float heroSide = cam.hero_side;
     uint32_t initStampCnt = build_contact_stamps(heroPlayer, heroSide, (ContactStamp*)stampBuf.contents);
 
     // 1. Bake F_v4 64x64 RG16F BRDF LUT + GeologyField (10-pass thermal talus) + 3-Cascade Surface Clipmap + Prop LUTs
@@ -166,11 +167,11 @@ int main(int argc, const char** argv) {
             [ce setTexture:t0 atIndex:1]; [ce setTexture:t1 atIndex:2];
             [ce dispatchThreads:MTLSizeMake(sz, sz, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         };
+        bakeGeo(farOrig, farSpan);
+        bakeClip(farOrig,  farSpan,  kFarClipSize, farOrig, farSpan, farTex0, farTex1, 0u);
         bakeGeo(clipOrig, clipSpan);
         bakeClip(clipOrig, clipSpan, kClipSize, clipOrig, clipSpan, clipTex0, clipTex1, initStampCnt);
         bakeClip(nearOrig, nearSpan, kClipSize, clipOrig, clipSpan, nearTex0, nearTex1, initStampCnt);
-        bakeGeo(farOrig, farSpan);
-        bakeClip(farOrig,  farSpan,  kFarClipSize, farOrig, farSpan, farTex0, farTex1, 0u);
         [ce setComputePipelineState:psoBakeMat];
         auto bakeMat = [&](uint32_t mid, id<MTLTexture> t0, id<MTLTexture> t1) {
             PropMatBakeParams mp = { kPropMatSize, seed, mid, 0u };
@@ -206,7 +207,7 @@ int main(int argc, const char** argv) {
         [ce setBytes:&recipe length:sizeof(recipe) atIndex:5];
         [ce setBuffer:instBuf offset:0 atIndex:6]; [ce setBuffer:argsBuf offset:0 atIndex:7];
         [ce setTexture:clipTex0 atIndex:0]; [ce setTexture:clipTex1 atIndex:1]; [ce setTexture:farTex0 atIndex:2]; [ce setTexture:farTex1 atIndex:3];
-        [ce setSamplerState:linSamp atIndex:0];
+        [ce setTexture:geoMaskTex atIndex:4]; [ce setSamplerState:linSamp atIndex:0];
         for (const GrassCascadeParams& cc : { c0, c1, c2 }) {
             [ce setBytes:&cc length:sizeof(cc) atIndex:4];
             [ce dispatchThreads:MTLSizeMake(cc.base_cell_dims.z, cc.base_cell_dims.w, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
@@ -227,7 +228,7 @@ int main(int argc, const char** argv) {
         [ce setBytes:&recipe length:sizeof(recipe) atIndex:6];
         [ce setBuffer:propInstBuf offset:0 atIndex:7]; [ce setBuffer:propArgsBuf offset:0 atIndex:8];
         [ce setTexture:clipTex0 atIndex:0]; [ce setTexture:clipTex1 atIndex:1]; [ce setTexture:farTex0 atIndex:2]; [ce setTexture:farTex1 atIndex:3];
-        [ce setSamplerState:linSamp atIndex:0];
+        [ce setTexture:geoMaskTex atIndex:4]; [ce setSamplerState:linSamp atIndex:0];
         for (const PropScatterConfig& pc : { pcNear, pcFar }) {
             [ce setBytes:&pc length:sizeof(pc) atIndex:5];
             [ce dispatchThreads:MTLSizeMake(kPropGridW, kPropGridH, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
@@ -341,12 +342,12 @@ int main(int argc, const char** argv) {
         [re setVertexBytes:&u length:sizeof(u) atIndex:16]; [re setVertexBytes:&lastPropCfg length:sizeof(lastPropCfg) atIndex:17];
         [re setVertexBuffer:propVertBuf offset:0 atIndex:18]; [re setVertexBuffer:propInstBuf offset:0 atIndex:19]; [re setVertexBuffer:stampBuf offset:0 atIndex:20];
         [re setFragmentBytes:&u length:sizeof(u) atIndex:21]; [re setFragmentBytes:&recipe length:sizeof(recipe) atIndex:22];
-        [re setFragmentTexture:shdTex atIndex:4]; [re setFragmentSamplerState:shdSamp atIndex:1];
-        [re setFragmentTexture:barkT0 atIndex:5]; [re setFragmentTexture:barkT1 atIndex:6];
-        [re setFragmentTexture:granT0 atIndex:7]; [re setFragmentTexture:granT1 atIndex:8];
-        [re setFragmentTexture:topT0  atIndex:9]; [re setFragmentTexture:topT1  atIndex:10];
-        [re setFragmentTexture:clipTex0 atIndex:11]; [re setFragmentTexture:clipTex1 atIndex:12];
-        [re setFragmentTexture:farTex0  atIndex:13]; [re setFragmentTexture:farTex1  atIndex:14];
+        [re setFragmentTexture:shdTex atIndex:5]; [re setFragmentSamplerState:shdSamp atIndex:1];
+        [re setFragmentTexture:barkT0 atIndex:6]; [re setFragmentTexture:barkT1 atIndex:7];
+        [re setFragmentTexture:granT0 atIndex:8]; [re setFragmentTexture:granT1 atIndex:9];
+        [re setFragmentTexture:topT0  atIndex:10]; [re setFragmentTexture:topT1  atIndex:11];
+        [re setFragmentTexture:clipTex0 atIndex:12]; [re setFragmentTexture:clipTex1 atIndex:13];
+        [re setFragmentTexture:farTex0  atIndex:14]; [re setFragmentTexture:farTex1  atIndex:15];
         [re setFragmentSamplerState:repSamp atIndex:2]; [re setFragmentSamplerState:linSamp atIndex:3];
         for (uint32_t b = 0; b < kNumPropBuckets; ++b) {
             [re setVertexBytes:&b length:sizeof(b) atIndex:15];
@@ -390,9 +391,8 @@ int main(int argc, const char** argv) {
     };
 
     GrassFrameUniforms u_bench = {}; LeafFrameUniforms lu_bench = {};
+    render_scene(cam.eye, cam.target, cam.fov_deg, 1.35f, heroPlayer, heroSide, cam.fog_override, 14, cam.png_name, &u_bench, &lu_bench);
     if (biomeName == "alpine") {
-        render_scene(simd::make_float3(-1.32f, 2.02f, 3.22f), simd::make_float3(0.52f, -0.78f, -7.80f),
-                     43.0f, 1.35f, heroPlayer, heroSide, 0.0038f, 14, "pass_h_alpine_fv4.png", &u_bench, &lu_bench);
         uint32_t bcounts[kNumPropBuckets] = {};
         auto* pa0 = (DrawIndexedIndirectArgs*)propArgsBuf.contents;
         for (uint32_t b = 0; b < kNumPropBuckets; ++b) bcounts[b] = pa0[b].instanceCount;
@@ -400,15 +400,12 @@ int main(int argc, const char** argv) {
         find_hero_prop((simd::float4*)propInstBuf.contents, bcounts, 7u, simd::make_float3(1.8f, 0.3f, -1.6f), hpos, hsc, hyaw);
         render_scene(hpos + simd::make_float3(-1.35f * hsc, 0.55f * hsc, 1.35f * hsc), hpos + simd::make_float3(0.05f, 0.16f * hsc, -0.10f),
                      38.0f, 1.35f, heroPlayer, heroSide, 0.0030f, 10, "pass_h_closeup_skirt_blend.png");
-    } else {
-        render_scene(simd::make_float3(-0.52f, 1.92f, 3.25f), simd::make_float3(0.35f, -1.05f, -6.50f),
-                     42.0f, 1.35f, heroPlayer, heroSide, 0.0072f, 16, "pass_h_forest_fv4.png", &u_bench, &lu_bench);
     }
 
     auto* ga = (DrawIndirectArgs*)argsBuf.contents;
     uint32_t blades_lod0 = ga[0].instanceCount, blades_lod1 = ga[1].instanceCount, blades_lod2 = ga[2].instanceCount;
     auto* pa = (DrawIndexedIndirectArgs*)propArgsBuf.contents;
-    uint32_t total_props = 0u, props_by_arch[8] = {}, near_phys_props = 0u;
+    uint32_t total_props = 0u, props_by_arch[12] = {}, near_phys_props = 0u;
     auto* pinst = (simd::float4*)propInstBuf.contents;
     for (uint32_t b = 0; b < kNumPropBuckets; ++b) {
         total_props += pa[b].instanceCount; props_by_arch[b / kNumPropLods] += pa[b].instanceCount;
@@ -432,7 +429,7 @@ int main(int argc, const char** argv) {
     }
     BiomeBenchResult br = { dev.name.UTF8String, biomeName, bake_ms, {}, {}, {}, {}, {}, {}, {}, {},
                             blades_lod0, blades_lod1, blades_lod2, total_props, near_phys_props, vis_leaves, {} };
-    for (int i = 0; i < 8; ++i) br.props_by_arch[i] = props_by_arch[i];
+    for (int i = 0; i < 12; ++i) br.props_by_arch[i] = props_by_arch[i];
     for (int f = 0; f < 60; ++f) {
         float t = 1.35f + (float)f * 0.0167f; u_bench.camera_fwd_time.w = t; lu_bench.camera_fwd_time.w = t;
         double mgc = run_grass_compute(u_bench), mpc = run_props_compute(u_bench), mlp = run_leaves_physics(lu_bench);

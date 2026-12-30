@@ -37,23 +37,11 @@ public struct ClipmapBakeParams {
     public float4 geo_origin_span;
 };
 
-static uint bf_pcg(uint v) {
-    uint s = v * 747796405u + 2891336453u;
-    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
-    return (w >> 22u) ^ w;
-}
-
-static float bf_hash21(int2 p, uint seed) {
-    uint h = bf_pcg(asuint(p.x) ^ bf_pcg(asuint(p.y) ^ (seed * 0x9E3779B9u)));
-    return float(h & 0x00FFFFFFu) * (1.0f / 16777216.0f);
-}
-
+static uint bf_pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+static float bf_hash21(int2 p, uint seed) { uint h = bf_pcg(asuint(p.x) ^ bf_pcg(asuint(p.y) ^ (seed * 0x9E3779B9u))); return float(h & 0x00FFFFFFu) * (1.0f / 16777216.0f); }
 static float bf_vnoise2(float2 p, uint seed) {
-    int2 i = int2(floor(p));
-    float2 f = frac(p), u = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
-    float a = bf_hash21(i + int2(0, 0), seed), b = bf_hash21(i + int2(1, 0), seed);
-    float c = bf_hash21(i + int2(0, 1), seed), d = bf_hash21(i + int2(1, 1), seed);
-    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+    int2 i = int2(floor(p)); float2 f = frac(p), u = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
+    return lerp(lerp(bf_hash21(i, seed), bf_hash21(i + int2(1, 0), seed), u.x), lerp(bf_hash21(i + int2(0, 1), seed), bf_hash21(i + int2(1, 1), seed), u.x), u.y);
 }
 
 public float bf_fbm2(float2 p, uint seed) {
@@ -198,6 +186,43 @@ static SlotSample bf_eval_slot_mat(uint mat_id, float2 world_xz, float3 p_mat, f
         s.ao = lerp(0.46f, 1.0f, 1.0f - g.semantic_masks.w * 0.65f);
         s.grad_xz = float3(g.gradient_xyz_mag.x, 0.0f, g.gradient_xyz_mag.z) * 1.15f;
         s.top_mask = 1.0f;
+    } else if (mat_id == BMAT_DRY_SAND) {
+        float2 rot_xz = float2(world_xz.x * 0.80f - world_xz.y * 0.60f, world_xz.x * 0.60f + world_xz.y * 0.80f);
+        float2 s_warp = float2(
+            bf_fbm2(world_xz * 0.13f + float2(2.3f, -3.9f), seed ^ 0x5A01u) - 0.5f,
+            bf_fbm2(world_xz * 0.13f + float2(-4.1f, 2.1f), seed ^ 0x5A02u) - 0.5f
+        ) * 1.45f + warp_m * 1.25f;
+        float2 suv = frac(rot_xz * 0.11f + s_warp);
+        AlpineSnowSample sd = bridge_eval_dry_sand(suv, seed + 103u, 0.55f, saturate(1.0f - bf.normal_geo.y));
+        float macro_d = bf_fbm2(world_xz * 0.28f + float2(4.1f, -2.7f), seed ^ 0x5A0Du);
+        float micro_d = bf_fbm2(world_xz * 6.5f + float2(-1.3f, 3.7f), seed ^ 0x5A0Eu);
+        s.albedo = sd.albedo * float3(0.74f, 0.48f, 0.29f) * (0.86f + 0.18f * macro_d + 0.12f * micro_d);
+        s.roughness = clamp(sd.roughness, 0.80f, 0.96f);
+        s.height01 = saturate((sd.height_mm + 10.0f) / 20.0f + (micro_d - 0.5f) * 0.08f);
+        s.ao = lerp(0.84f, 1.0f, sd.ao);
+        s.grad_xz = sd.grad_xz * 0.85f;
+    } else if (mat_id == BMAT_SANDSTONE) {
+        GraniteParams gp = defaultGraniteParams(seed + 113u);
+        gp.fracture_scale_m = 0.20f; gp.warmth = 0.85f;
+        GraniteSample g = evalGranite(float3(world_xz.x * 0.48f, bf.height_m * 0.65f, world_xz.y * 0.48f), gp);
+        float band = bf_fbm2(float2(bf.height_m * 1.85f, world_xz.x * 0.22f), seed ^ 0x5A05u);
+        s.albedo = g.albedo_linear.rgb * lerp(float3(0.46f, 0.20f, 0.10f), float3(0.76f, 0.44f, 0.23f), band);
+        s.roughness = clamp(g.roughness + 0.06f, 0.72f, 0.96f);
+        s.height01 = saturate((g.height_m + 0.018f) / 0.036f);
+        s.ao = lerp(0.44f, 1.0f, 1.0f - g.semantic_masks.w * 0.65f);
+        s.grad_xz = float3(g.gradient_xyz_mag.x, 0.0f, g.gradient_xyz_mag.z) * 1.25f;
+        s.top_mask = 1.0f;
+    } else if (mat_id == BMAT_BASALT) {
+        GraniteParams gp = defaultGraniteParams(seed + 127u);
+        gp.fracture_scale_m = 0.16f; gp.warmth = 0.15f;
+        GraniteSample g = evalGranite(float3(world_xz.x * 0.58f, bf.height_m * 0.58f, world_xz.y * 0.58f), gp);
+        float ash = bf_fbm2(world_xz * 2.4f + float2(-3.1f, 2.7f), seed ^ 0xB45Au);
+        s.albedo = g.albedo_linear.rgb * lerp(float3(0.11f, 0.115f, 0.125f), float3(0.20f, 0.20f, 0.205f), ash);
+        s.roughness = clamp(g.roughness, 0.62f, 0.95f);
+        s.height01 = saturate((g.height_m + 0.018f) / 0.036f);
+        s.ao = lerp(0.40f, 1.0f, 1.0f - g.semantic_masks.w * 0.68f);
+        s.grad_xz = float3(g.gradient_xyz_mag.x, 0.0f, g.gradient_xyz_mag.z) * 1.35f;
+        s.top_mask = 1.0f;
     } else { // BMAT_ALPINE_SNOW (rotated non-periodic warp + wind-carved sastrugi + crisp crystalline snow micro-grain!)
         float2 rot_xz = float2(world_xz.x * 0.80f - world_xz.y * 0.60f, world_xz.x * 0.60f + world_xz.y * 0.80f);
         float2 snow_warp = float2(
@@ -335,10 +360,11 @@ public SurfaceClipmapSample eval_biome_surface(
     float crev_fert = smoothstep(0.28f, 0.74f, stone_joint) * w_s0 * (r.slot_crevice_growth.z * 0.72f + r.slot_crevice_growth.y * 0.28f);
     float snow_kill = 1.0f - smoothstep(0.20f, 0.44f, w_s2) * snow_f;
     float trail_worn_kill = lerp(1.0f, 1.0f - smoothstep(0.55f, 0.88f, bf.path_mask) * 0.82f, snow_f);
+    float water_kill = (r.water_env_cfg.w > 0.5f) ? smoothstep(r.water_env_cfg.x + 0.10f, r.water_env_cfg.x + 0.34f, bf.height_m) : 1.0f;
     float fertility = saturate(base_fert + crev_fert * 0.98f)
                     * (1.0f - smoothstep(0.10f, 0.26f, stone_top))
                     * (1.0f - smoothstep(0.38f, 0.72f, ws.puddle_mask))
-                    * snow_kill * trail_worn_kill;
+                    * snow_kill * trail_worn_kill * water_kill;
 
     SurfaceClipmapSample out_s = {
         clamp(ws.albedo * lerp(0.48f, 1.0f, ws.ao), float3(0.008f), float3(0.95f)),
@@ -398,6 +424,18 @@ public void cs_bake_surface_clipmap(
     float4 g = geo_mask_tex.SampleLevel(lin_samp, geo_uv, 0.0f);
     GeoMaskSample geo = { saturate(g.r), saturate(g.g), saturate(g.b), frac(g.a) };
     SurfaceClipmapSample s = eval_biome_surface(world_xz, p.seed, p.wetness, p.puddle_level, recipe, geo, contact_stamps, p.stamp_count);
+    // Anti-alias sub-texel gravel/sand albedo AND normals on the 240m far clipmap (prevents Nyquist Moire FFT peaks!)
+    if (p.span_m > 80.0f && recipe.geology.terrain_archetype >= GEO_ARCH_CANYON) {
+        BiomeFieldEval bf_far = eval_biome_field(world_xz, p.seed, recipe);
+        float m1 = bf_fbm2(world_xz * 0.045f + float2(3.1f, -2.7f), p.seed ^ 0xFA81u);
+        float m2 = bf_fbm2(world_xz * 0.12f + float2(-4.3f, 5.1f), p.seed ^ 0xFA82u);
+        float3 far_tint = (recipe.geology.rock_family_id == ROCK_FAM_SANDSTONE) ? float3(0.36f, 0.17f, 0.088f)
+                        : ((recipe.geology.rock_family_id == ROCK_FAM_BASALT)   ? float3(0.085f, 0.095f, 0.105f)
+                                                                               : float3(0.11f, 0.13f, 0.08f));
+        s.albedo = lerp(s.albedo, far_tint * (0.80f + 0.28f * m1 + 0.14f * m2), 0.84f);
+        s.normal = normalize(lerp(s.normal, bf_far.normal_geo, 0.92f));
+        s.roughness = max(s.roughness, 0.86f);
+    }
     out_tex0[tid.xy] = float4(lod_linear_to_srgb(s.albedo), s.roughness);
     out_tex1[tid.xy] = float4(s.height, s.normal.x, s.normal.z, s.fertility);
 }

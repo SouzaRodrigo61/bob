@@ -9,7 +9,7 @@
 #include <simd/simd.h>
 #include <vector>
 
-static constexpr uint32_t kNumPropArchetypes = 8u;
+static constexpr uint32_t kNumPropArchetypes = 12u;
 static constexpr uint32_t kNumPropLods       = 3u;
 static constexpr uint32_t kNumPropBuckets    = kNumPropArchetypes * kNumPropLods;
 
@@ -412,11 +412,12 @@ static void build_pebble(uint32_t lod, std::vector<PropVertex>& vs, std::vector<
 } // namespace propgen
 
 #include "biome_natural_mesh.hpp"
+#include "biome_geology_mesh.hpp"
 
 static inline PropMeshLibrary build_procedural_prop_library() {
     PropMeshLibrary lib;
-    lib.vertices.reserve(16384);
-    lib.indices.reserve(32768);
+    lib.vertices.reserve(24576);
+    lib.indices.reserve(49152);
     for (uint32_t arch = 0; arch < kNumPropArchetypes; ++arch) {
         for (uint32_t lod = 0; lod < kNumPropLods; ++lod) {
             uint32_t b = arch * kNumPropLods + lod;
@@ -431,7 +432,11 @@ static inline PropMeshLibrary build_procedural_prop_library() {
             else if (arch == 4) propgen::build_twig(lod, local_v, local_i);
             else if (arch == 5) propgen::build_pebble(lod, local_v, local_i);
             else if (arch == 6) propgen::build_fallen_log(lod, local_v, local_i);
-            else propgen::build_boulder(lod, local_v, local_i);
+            else if (arch == 7) propgen::build_boulder(lod, local_v, local_i);
+            else if (arch == 8) propgen::build_rock_stratified(lod, local_v, local_i);
+            else if (arch == 9) propgen::build_rock_basalt_col(lod, local_v, local_i);
+            else if (arch == 10) propgen::build_rock_river_cobble(lod, local_v, local_i);
+            else propgen::build_rock_talus_slab(lod, local_v, local_i);
             lib.vertices.insert(lib.vertices.end(), local_v.begin(), local_v.end());
             lib.indices.insert(lib.indices.end(), local_i.begin(), local_i.end());
             lib.ranges[b] = { (uint32_t)local_i.size(), idx_start, base_v, arch };

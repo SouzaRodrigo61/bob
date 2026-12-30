@@ -7,6 +7,7 @@ module biome_props_shading;
 
 import biome_field;
 import biome_recipe;
+import biome_rock_shading;
 import moss_r3_bridge;
 import surface_blend;
 import tree_bark;
@@ -173,7 +174,12 @@ public PropShadeResult eval_prop_surface(
 
     } else if (arch == 5u) {
         float grain = bf_fbm2(world_pos.xz * 28.0f, seed ^ 0x5EBBu);
-        r.albedo = lerp(float3(0.14f, 0.15f, 0.16f), float3(0.20f, 0.18f, 0.14f), tint) * (0.78f + 0.42f * grain);
+        float3 peb_c = (rec.geology.rock_family_id == ROCK_FAM_BASALT)
+            ? lerp(float3(0.032f, 0.035f, 0.040f), float3(0.072f, 0.074f, 0.078f), tint)
+            : ((rec.geology.rock_family_id == ROCK_FAM_SANDSTONE)
+                ? lerp(float3(0.24f, 0.12f, 0.062f), float3(0.42f, 0.24f, 0.12f), tint)
+                : lerp(float3(0.14f, 0.15f, 0.16f), float3(0.20f, 0.18f, 0.14f), tint));
+        r.albedo = peb_c * (0.78f + 0.42f * grain);
         r.albedo = lerp(root_albedo * 0.90f, r.albedo, smoothstep(0.0f, 0.22f, ly + 0.05f));
         r.roughness = clamp(0.68f + (grain - 0.5f) * 0.22f, 0.48f, 0.92f);
 
@@ -213,22 +219,29 @@ public PropShadeResult eval_prop_surface(
         r.roughness = lerp(r.roughness, max(r.roughness * 0.72f, 0.42f), base_damp);
         r.ao_mult = lerp(1.0f, 0.46f, base_damp);
 
+    } else if (arch >= 8u) {
+        GeoRockShade gr = eval_geology_rock_surface(arch, world_pos, N_in, part_uv, tint, rec, gran_t0, gran_t1, rep_samp);
+        r.albedo = gr.albedo; r.roughness = gr.roughness; r.normal_w = gr.normal_w; r.ao_mult = gr.ao_mult;
+        apply_waterline_wetness(r.albedo, r.roughness, world_pos, rec);
     } else {
-        // PROP_BOULDER (arch 7): Triplanar granite + lichen + BiomeRecipe top-coat (moss in Forest, snow on N.y > 0.65 in Alpine!)
+        // PROP_BOULDER (arch 7): Triplanar granite + lichen + BiomeRecipe top-coat (moss in Forest/River, snow in Alpine!)
         float base_damp = 1.0f - smoothstep(0.02f, 0.34f, pv);
         float3 aw = abs(N_in); aw = aw / max(aw.x + aw.y + aw.z, 1e-4f);
         float3 gp_m = world_pos * 1.85f + float3(tint * 1.7f, tint * 0.9f, tint * 2.3f);
         float4 g0 = gran_t0.Sample(rep_samp, gp_m.zy) * aw.x + gran_t0.Sample(rep_samp, gp_m.xz) * aw.y + gran_t0.Sample(rep_samp, gp_m.xy) * aw.z;
         float4 g1 = gran_t1.Sample(rep_samp, gp_m.zy) * aw.x + gran_t1.Sample(rep_samp, gp_m.xz) * aw.y + gran_t1.Sample(rep_samp, gp_m.xy) * aw.z;
-        float3 rock_tint = lerp(lerp(float3(0.74f, 0.72f, 0.68f), float3(0.94f, 0.86f, 0.74f), tint),
-                                lerp(float3(0.62f, 0.66f, 0.72f), float3(0.78f, 0.78f, 0.80f), tint), snow_f);
+        float3 rock_tint = (rec.geology.rock_family_id == ROCK_FAM_BASALT)
+            ? lerp(float3(0.14f, 0.145f, 0.155f), float3(0.24f, 0.245f, 0.25f), tint)
+            : lerp(lerp(float3(0.74f, 0.72f, 0.68f), float3(0.94f, 0.86f, 0.74f), tint),
+                   lerp(float3(0.62f, 0.66f, 0.72f), float3(0.78f, 0.78f, 0.80f), tint), snow_f);
         r.albedo = float3(lod_srgb_to_linear_h(half3(g0.rgb))) * rock_tint;
         r.roughness = g0.a;
         r.normal_w = bps_perturb_normal(N_in, g1.xyz * 2.0f - 1.0f, 0.84f);
 
         float lich_n = bps_fast_noise(world_pos.xz * 5.2f + float2(world_pos.y * 4.5f, tint * 3.7f));
         float lich_m = smoothstep(0.62f, 0.80f, lich_n) * smoothstep(0.15f, 0.65f, N_in.y) * (1.0f - snow_f * 0.65f);
-        r.albedo = lerp(r.albedo, float3(0.28f, 0.31f, 0.23f), lich_m * 0.50f);
+        float3 lich_col = (rec.geology.rock_family_id == ROCK_FAM_BASALT) ? float3(0.10f, 0.115f, 0.088f) : float3(0.28f, 0.31f, 0.23f);
+        r.albedo = lerp(r.albedo, lich_col, lich_m * 0.50f);
         r.roughness = lerp(r.roughness, 0.92f, lich_m * 0.6f);
 
         float top_n = bps_fast_noise(world_pos.xz * 3.6f + float2(-2.4f, tint * 6.1f)) * 0.62f
@@ -237,18 +250,19 @@ public PropShadeResult eval_prop_surface(
         if (top_m > 0.02f) {
             float2 m_uv = world_pos.xz * 2.45f;
             float4 m0 = top_t0.Sample(rep_samp, m_uv), m1 = top_t1.Sample(rep_samp, m_uv);
-            float tuft = bps_fast_noise(world_pos.xz * 28.0f + float2(world_pos.y * 16.0f, tint * 5.0f));
-            float stip = bps_fast_noise(world_pos.xz * 56.0f + float2(-2.9f, world_pos.y * 26.0f));
-            float3 top_col = float3(lod_srgb_to_linear_h(half3(m0.rgb))) * lerp(0.62f + 0.44f * tuft + 0.24f * stip, 1.0f, snow_f);
+            float tuft = bps_fast_noise(world_pos.xz * 34.0f + float2(world_pos.y * 18.0f, tint * 5.0f));
+            float stip = bps_fast_noise(world_pos.xz * 78.0f + float2(-2.9f, world_pos.y * 36.0f));
+            float3 top_col = float3(lod_srgb_to_linear_h(half3(m0.rgb))) * lerp(0.54f + 0.48f * tuft + 0.34f * stip, 1.0f, snow_f);
             r.albedo = lerp(r.albedo, top_col, top_m);
-            r.roughness = lerp(r.roughness, lerp(0.98f, m0.a, snow_f), top_m);
-            float3 mg = float3(m1.x * 2.0f - 1.0f + (stip - 0.5f) * 0.9f, 0.0f, m1.y * 2.0f - 1.0f + (tuft - 0.5f) * 0.9f);
-            r.normal_w = normalize(lerp(r.normal_w, bps_perturb_normal(N_in, mg, 1.15f), top_m));
-            r.sheen_col = moss_charlie_sheen_fuzz(max(dot(r.normal_w, V), 0.05f), 0.92f, float3(0.11f, 0.16f, 0.042f)) * top_m * (1.0f - snow_f);
+            r.roughness = lerp(r.roughness, lerp(0.99f, m0.a, snow_f), top_m);
+            float3 mg = float3(m1.x * 2.0f - 1.0f + (stip - 0.5f) * 1.35f, 0.0f, m1.y * 2.0f - 1.0f + (tuft - 0.5f) * 1.35f);
+            r.normal_w = normalize(lerp(r.normal_w, bps_perturb_normal(N_in, mg, 1.42f), top_m));
+            r.sheen_col = moss_charlie_sheen_fuzz(max(dot(r.normal_w, V), 0.05f), 0.94f, float3(0.16f, 0.23f, 0.058f)) * top_m * (1.0f - snow_f);
         }
         r.albedo *= lerp(1.0f, 0.50f, base_damp);
         r.roughness = lerp(r.roughness, max(r.roughness * 0.70f, 0.40f), base_damp);
         r.ao_mult = lerp(1.0f, 0.46f, base_damp);
+        apply_waterline_wetness(r.albedo, r.roughness, world_pos, rec);
     }
     return r;
 }
@@ -266,7 +280,7 @@ public void apply_ground_skirt_blend(
     Texture2D<float4> far_tex0,  Texture2D<float4> far_tex1,
     SamplerState lin_samp
 ) {
-    if (arch != 5u && arch != 6u && arch != 7u) return;
+    if (arch < 5u) return;
 
     float2 uv_c = (world_pos.xz - clip_origin_span.xy) * clip_origin_span.w;
     bool in_clip = (uv_c.x > 0.01f && uv_c.x < 0.99f && uv_c.y > 0.01f && uv_c.y < 0.99f);
@@ -275,28 +289,33 @@ public void apply_ground_skirt_blend(
         : sample_surface_clipmap(far_tex0, far_tex1, lin_samp, world_pos.xz, far_origin_span.xy, far_origin_span.w, seed, sun_canopy_min);
 
     float h_rel = world_pos.y - gnd.height;
-    if (h_rel >= 0.28f) return;
+    float max_skirt = (arch == 10u) ? 0.032f : 0.24f;
+    if (h_rel >= max_skirt) return;
 
-    // Crisp height-driven erosion blend: rock micro-fissures vs creeping soil/snow/moss/grit
-    // Strictly concentrated in the bottom contact collar (0..16 cm, bounded by h_rel < 0.28m)
-    // so dirt/snow/moss climb into base crevices without smearing blurry clipmap up rock walls!
-    float crev_n  = bps_fast_noise(world_pos.xz * 12.0f + float2(world_pos.y * 14.0f, 1.7f));
-    float micro_n = bps_fast_noise(world_pos.xz * 32.0f + float2(-3.1f, world_pos.y * 22.0f));
-    float h_rock01 = saturate(0.36f + crev_n * 0.44f + micro_n * 0.20f);
-    float h_gnd01  = saturate(0.38f + (1.0f - crev_n) * 0.34f + (1.0f - saturate(h_rel / 0.16f)) * 0.32f);
+    // Sample filtered mip 3.0 of ground albedo to eliminate vertical-barcode UV stretching on steep boulder walls!
+    float2 uv_f = saturate((world_pos.xz - far_origin_span.xy) * far_origin_span.w);
+    float4 t0_filt = in_clip ? clip_tex0.SampleLevel(lin_samp, saturate(uv_c), 3.0f)
+                             : far_tex0.SampleLevel(lin_samp, uv_f, 2.0f);
+    float3 gnd_alb_soft = float3(lod_srgb_to_linear_h(half3(t0_filt.rgb)));
 
-    float skirt_mask = (1.0f - smoothstep(-0.01f, 0.16f, h_rel)) * (1.0f - smoothstep(0.60f, 0.92f, rock_N.y) * 0.45f);
-    float w_skirt = sb_height_blend(h_rock01, h_gnd01, skirt_mask, 0.038f);
+    float skirt_h = (arch == 10u) ? 0.028f : ((arch == 11u) ? 0.08f : 0.14f);
+    float crev_n  = bps_fast_noise(world_pos.xz * 7.5f + float2(world_pos.y * 11.5f, 1.7f));
+    float micro_n = bps_fast_noise(world_pos.xz * 26.0f + float2(-3.1f, world_pos.y * 23.0f));
+    float h_rock01 = saturate(0.38f + crev_n * 0.42f + micro_n * 0.20f);
+    float h_gnd01  = saturate(0.40f + (1.0f - crev_n) * 0.32f + (1.0f - saturate(h_rel / skirt_h)) * 0.30f);
 
-    float grit = 0.80f + 0.40f * micro_n;
-    sr.albedo    = lerp(sr.albedo, gnd.albedo * grit, w_skirt * 0.88f);
-    sr.roughness = lerp(sr.roughness, clamp(gnd.roughness + 0.06f, 0.48f, 0.96f), w_skirt * 0.88f);
+    float skirt_mask = (1.0f - smoothstep(-0.01f, skirt_h, h_rel)) * (1.0f - smoothstep(0.60f, 0.92f, rock_N.y) * 0.45f);
+    float w_skirt = sb_height_blend(h_rock01, h_gnd01, skirt_mask, 0.095f);
 
-    // Physical Normal Blending over [0.0..0.18m] + eroded crease contact AO
-    float n_t = smoothstep(0.0f, 0.18f, max(h_rel, 0.0f));
+    float grit = 0.84f + 0.32f * micro_n;
+    sr.albedo    = lerp(sr.albedo, gnd_alb_soft * grit, w_skirt * 0.84f);
+    sr.roughness = lerp(sr.roughness, clamp(gnd.roughness + 0.06f, 0.48f, 0.96f), w_skirt * 0.84f);
+
+    // Physical Normal Blending over [0.0..0.16m] + soft eroded crease contact AO
+    float n_t = smoothstep(0.0f, 0.16f, max(h_rel, 0.0f));
     float3 blended_N = normalize(lerp(gnd.normal, rock_N, n_t));
-    sr.normal_w = normalize(lerp(sr.normal_w, blended_N, saturate(w_skirt * 0.68f + (1.0f - n_t) * 0.35f)));
+    sr.normal_w = normalize(lerp(sr.normal_w, blended_N, saturate(w_skirt * 0.62f + (1.0f - n_t) * 0.30f)));
 
-    float crease_ao = lerp(0.64f, 1.0f, smoothstep(0.0f, 0.14f, max(h_rel, 0.0f)));
-    sr.ao_mult = lerp(sr.ao_mult * crease_ao, sr.ao_mult * lerp(0.80f, 1.0f, n_t), w_skirt * 0.45f);
+    float crease_ao = lerp(0.82f, 1.0f, smoothstep(0.0f, 0.14f, max(h_rel, 0.0f)));
+    sr.ao_mult = lerp(sr.ao_mult * crease_ao, sr.ao_mult * lerp(0.86f, 1.0f, n_t), w_skirt * 0.50f);
 }

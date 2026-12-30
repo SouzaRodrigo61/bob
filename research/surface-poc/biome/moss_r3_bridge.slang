@@ -1,5 +1,6 @@
 // Thin Slang module bridge isolating material_kit.slang-based F_v3/MatPipe headers
-// (moss_groundcover.slang, alpine_snow.slang, deform_stamp.slang) from forest_floor MaterialEcoTraits.
+// (moss_groundcover.slang, alpine_snow.slang, dry_sand_dune.slang, deform_stamp.slang)
+// from forest_floor MaterialEcoTraits. Zero semantic duplication. MIT/Apache-2.0.
 module moss_r3_bridge;
 
 import biome_recipe;
@@ -7,6 +8,7 @@ import biome_recipe;
 #define MAT_PIPE_NO_STANDALONE_ENTRY
 #include "../materials/moss_groundcover.slang"
 #include "../materials/alpine_snow.slang"
+#include "../materials/dry_sand_dune.slang"
 #include "../mat_pipe/deform_stamp.slang"
 
 public struct AlpineSnowSample {
@@ -24,6 +26,16 @@ public AlpineSnowSample bridge_eval_alpine_snow(float2 uv01, uint seed) {
     float sx = evalAlpineSnow(uv01 + float2(0.008f, 0.0f), eco).height_mm - sn.height_mm;
     float sz = evalAlpineSnow(uv01 + float2(0.0f, 0.008f), eco).height_mm - sn.height_mm;
     AlpineSnowSample o = { sn.albedo, sn.roughness, sn.height_mm, sn.ao, float3(sx, 0.0f, sz) * 0.12f };
+    return o;
+}
+
+public AlpineSnowSample bridge_eval_dry_sand(float2 uv01, uint seed, float wind_exp, float slope_steep) {
+    MaterialEcoTraits eco = mk_default_eco_traits(seed);
+    eco.wetness = 0.0f; eco.wear = 0.15f; eco.dust = 0.45f;
+    MaterialEvalOut sd = evalDrySandDuneEnv(uv01, eco, wind_exp, slope_steep);
+    float sx = evalDrySandDuneEnv(uv01 + float2(0.008f, 0.0f), eco, wind_exp, slope_steep).height_mm - sd.height_mm;
+    float sz = evalDrySandDuneEnv(uv01 + float2(0.0f, 0.008f), eco, wind_exp, slope_steep).height_mm - sd.height_mm;
+    AlpineSnowSample o = { sd.albedo, sd.roughness, sd.height_mm, sd.ao, float3(sx, 0.0f, sz) * 0.22f };
     return o;
 }
 

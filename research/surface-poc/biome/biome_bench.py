@@ -29,12 +29,15 @@ HOST_HASH_FILE = CACHE_DIR / "biome_host.sha256"
 HOST_SRC = BIOME_DIR / "biome_host.mm"
 HOST_HDRS = (
     BIOME_DIR / "biome_recipe.hpp",
+    BIOME_DIR / "biome_presets.hpp",
     BIOME_DIR / "biome_host_math.hpp",
     BIOME_DIR / "biome_props_mesh.hpp",
     BIOME_DIR / "biome_natural_mesh.hpp",
+    BIOME_DIR / "biome_geology_mesh.hpp",
     ARENA_DIR / "arena_image.hpp",
 )
 DEFAULT_REF = Path.home() / ".cache" / "bob-refs" / "biome-north-star" / "layer4_biome_complete.jpg"
+GEO_REF_DIR = Path.home() / ".cache" / "bob-refs" / "geology-north-star"
 
 
 def _slangc() -> str:
@@ -152,6 +155,7 @@ def run_vps_judge(image_path: Path, prompt: str, reference: Path | None = None) 
             "pass": (r.returncode == 0 and int(data.get("hard_gate_exit_code", r.returncode)) == 0),
             "composite_0_10": data.get("composite_0_10"),
             "verdict": data.get("verdict"),
+            "smaug": data.get("smaug"),
             "flags": data.get("deterministic", {}).get("flags") or data.get("blocking_reasons") or [],
             "tiling_peak_ratio": data.get("deterministic", {}).get("tiling_peak_ratio"),
             "summary": data.get("vlm_critic") or data.get("summary"),
@@ -161,15 +165,15 @@ def run_vps_judge(image_path: Path, prompt: str, reference: Path | None = None) 
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Bob Biome GPU Onda 4 1080p Metal Benchmark (Data-Driven BiomeRecipe)")
-    ap.add_argument("--biome", choices=["forest", "alpine"], default="forest")
-    ap.add_argument("--out", type=Path, default=Path("/tmp/bob-runs/biome-w5a/final"))
+    ap = argparse.ArgumentParser(description="Bob Biome GPU Onda 5B 1080p Metal Benchmark (5 Data-Driven Biomes)")
+    ap.add_argument("--biome", choices=["forest", "alpine", "canyon", "volcanic", "riverbank"], default="forest")
+    ap.add_argument("--out", type=Path, default=Path("/tmp/bob-runs/biome-w5b/final"))
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--wetness", type=float, default=0.62)
     ap.add_argument("--puddle", type=float, default=0.42)
     ap.add_argument("--skip-cross-api", action="store_true")
     ap.add_argument("--run-vps", action="store_true")
-    ap.add_argument("--reference", type=Path, default=DEFAULT_REF)
+    ap.add_argument("--reference", type=Path, default=None)
     args = ap.parse_args(argv)
 
     t0 = time.perf_counter()
@@ -209,17 +213,39 @@ def main(argv: list[str] | None = None) -> int:
         vps_targets = {
             "pass_h_alpine_fv4": (
                 "Photorealistic high-altitude alpine mountain ridge trail with exposed stratified cleaved gray granite rock faces (zero UV stretching), thermal talus scree aprons at cliff bases, wind-sculpted alpine snow accumulating strictly on horizontal ledges and boulder tops (never on steep walls), worn rocky gravel trail with meltwater edges, sparse golden dry alpine grass tufts growing only on exposed soil/gravel (never piercing rock or snow), snow-capped granite boulders seamlessly blended into snow and soil at their base, and crisp boot footprints stamped in the snow under clear alpine daylight",
-                None,
+                args.reference,
+            ),
+        }
+    elif args.biome == "canyon":
+        shots = {"pass_i_canyon_strata": str((args.out / "pass_i_canyon_strata.png").resolve())}
+        vps_targets = {
+            "pass_i_canyon_strata": (
+                "Photorealistic arid desert sedimentary canyon cliff wall with inclined alternating hard protruding terracotta sandstone ledges and recessed soft shale bands, orthogonal vertical joints, a 33-degree thermal talus scree apron with angular fractured sandstone slabs physically grading from large boulders near the cliff base to small pebbles and warm sand/gravel on the canyon floor, sparse golden dry grass tufts in sheltered crevices, and warm golden-hour sunlight with hazy distant canyon mesas",
+                args.reference or (GEO_REF_DIR / "canyon_strata.jpg"),
+            ),
+        }
+    elif args.biome == "volcanic":
+        shots = {"pass_i_volcanic_basalt": str((args.out / "pass_i_volcanic_basalt.png").resolve())}
+        vps_targets = {
+            "pass_i_volcanic_basalt": (
+                "Photorealistic volcanic highland escarpment with dark charcoal hexagonal and pentagonal columnar basalt cliff colonnades at stepped heights, clean horizontal cross-fractures and subtle pale lichen on column tops, dark angular volcanic talus slabs and scree apron descending into dark volcanic ash and gravel with sparse olive moss cushions and hardy dry grass tufts, under dramatic low grazing sunlight and cool misty overcast highland sky",
+                args.reference or (GEO_REF_DIR / "volcanic_basalt.jpg"),
+            ),
+        }
+    elif args.biome == "riverbank":
+        shots = {"pass_i_river_bank": str((args.out / "pass_i_river_bank.png").resolve())}
+        vps_targets = {
+            "pass_i_river_bank": (
+                "Photorealistic forest riverbank with shallow crystal-clear reflective translucent water in the foreground revealing submerged river cobbles, dense belt of smooth flattened flow-aligned river cobbles transitioning from dark glossy wet at the waterline to matte dry up the bank, large cleaved granite boulders with velvety olive-green moss caps on top seamlessly embedded into the earthen bank, and lush ferns, clovers, grass, and mossy branches along the upper forest bank in dappled sunlight",
+                args.reference or (GEO_REF_DIR / "river_bank_forest.jpg"),
             ),
         }
     else:
-        shots = {
-            "pass_h_forest_fv4": str((args.out / "pass_h_forest_fv4.png").resolve()),
-        }
+        shots = {"pass_h_forest_fv4": str((args.out / "pass_h_forest_fv4.png").resolve())}
         vps_targets = {
             "pass_h_forest_fv4": (
                 "Photorealistic medieval forest cobblestone trail biome with moss-topped fallen logs, cleaved granite boulders seamlessly blended into soil and moss at their base, 3-profile grass tufts with golden dry stalks, lanceolate olive forest ferns with dry outer fronds, V-folded clover mats, campanulate mushrooms near logs, sunlit wildflower clusters, and golden-hour forest light",
-                args.reference,
+                args.reference or DEFAULT_REF,
             ),
         }
 
