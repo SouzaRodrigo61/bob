@@ -28,11 +28,11 @@ ROOSTER_ZONES: dict[str, dict[str, Any]] = {
     "bico_corneo": {"archetype": "avian_beak_horn", "tint": "#b8904a", "scale": 1.4, "rough_bias": -0.06, "seed": 422, "res": 512, "normal_scale": 1.0, "double_sided": False, "uv_scale": 2.2},
     "pata_podoteca": {"archetype": "avian_podotheca", "tint": "#b58838", "scale": 1.3, "rough_bias": 0.0, "seed": 423, "res": 1024, "normal_scale": 1.35, "double_sided": False, "uv_scale": 2.4},
     "garra_espora": {"archetype": "avian_beak_horn", "tint": "#4a3826", "scale": 1.5, "rough_bias": -0.02, "seed": 424, "res": 512, "normal_scale": 1.0, "double_sided": False, "uv_scale": 8.0},
-    "pescoco_hackles": {"archetype": "avian_hackle_saddle", "tint": "#c45c18", "scale": 1.25, "rough_bias": -0.04, "seed": 425, "res": 1024, "normal_scale": 1.25, "double_sided": True, "uv_scale": 5.5, "sheen": (0.32, [0.92, 0.50, 0.18])},
-    "corpo_peito": {"archetype": "feather_layered", "tint": "#4d170b", "scale": 1.35, "rough_bias": -0.02, "seed": 426, "res": 1024, "normal_scale": 1.25, "double_sided": True, "uv_scale": 2.2, "sheen": (0.24, [0.58, 0.22, 0.12])},
-    "asa_voo": {"archetype": "avian_flight_tail_feather", "tint": "#5c1c0d", "scale": 1.15, "rough_bias": -0.03, "seed": 427, "res": 1024, "normal_scale": 1.30, "double_sided": True, "uv_scale": 1.8, "sheen": (0.28, [0.68, 0.26, 0.14])},
-    "asa_barra": {"archetype": "avian_flight_tail_feather", "tint": "#092126", "scale": 1.15, "rough_bias": -0.10, "seed": 428, "res": 1024, "normal_scale": 1.30, "double_sided": True, "uv_scale": 1.8, "sheen": (0.72, [0.10, 0.52, 0.48])},
-    "cauda_foice": {"archetype": "avian_flight_tail_feather", "tint": "#051611", "scale": 1.05, "rough_bias": -0.12, "seed": 429, "res": 1024, "normal_scale": 1.25, "double_sided": True, "uv_scale": 4.2, "sheen": (0.80, [0.08, 0.56, 0.38])},
+    "pescoco_hackles": {"archetype": "avian_hackle_saddle", "tint": "#d47620", "scale": 0.95, "rough_bias": -0.02, "seed": 425, "res": 1024, "normal_scale": 0.42, "double_sided": True, "uv_scale": 0.55, "grade": ((1.02, 0.72, 0.36), 1.02), "sheen": (0.32, [0.92, 0.58, 0.22])},
+    "corpo_peito": {"archetype": "feather_layered", "tint": "#5c1f0e", "scale": 1.65, "rough_bias": 0.0, "seed": 426, "res": 1024, "normal_scale": 0.90, "double_sided": True, "uv_scale": 6.8, "grade": ((0.76, 0.56, 0.44), 1.12), "sheen": (0.26, [0.46, 0.20, 0.10])},
+    "asa_voo": {"archetype": "avian_flight_tail_feather", "tint": "#5c1c0d", "scale": 1.15, "rough_bias": -0.03, "seed": 427, "res": 1024, "normal_scale": 1.15, "double_sided": True, "uv_scale": 1.6, "grade": ((0.60, 0.40, 0.30), 1.20), "sheen": (0.28, [0.62, 0.24, 0.12])},
+    "asa_barra": {"archetype": "avian_flight_tail_feather", "tint": "#082026", "scale": 1.15, "rough_bias": -0.10, "seed": 428, "res": 1024, "normal_scale": 1.15, "double_sided": True, "uv_scale": 1.6, "grade": ((0.08, 0.18, 0.22), 1.45), "sheen": (0.30, [0.08, 0.42, 0.46])},
+    "cauda_foice": {"archetype": "avian_flight_tail_feather", "tint": "#051410", "scale": 1.05, "rough_bias": -0.12, "seed": 429, "res": 1024, "normal_scale": 1.10, "double_sided": True, "uv_scale": 3.2, "grade": ((0.05, 0.09, 0.08), 1.55), "sheen": (0.28, [0.06, 0.42, 0.28])},
 }
 
 HEN_ZONES: dict[str, dict[str, Any]] = {
@@ -40,10 +40,10 @@ HEN_ZONES: dict[str, dict[str, Any]] = {
     "hen_bico_corneo": {"archetype": "avian_beak_horn", "tint": "#b28c4e", "scale": 1.4, "rough_bias": -0.05, "seed": 522, "res": 512, "normal_scale": 1.0, "double_sided": False, "uv_scale": 2.2},
     "hen_pata_podoteca": {"archetype": "avian_podotheca", "tint": "#b58b3a", "scale": 1.3, "rough_bias": 0.0, "seed": 523, "res": 1024, "normal_scale": 1.35, "double_sided": False, "uv_scale": 2.4},
     "hen_garra": {"archetype": "avian_beak_horn", "tint": "#4a3828", "scale": 1.5, "rough_bias": -0.02, "seed": 524, "res": 512, "normal_scale": 1.0, "double_sided": False, "uv_scale": 8.0},
-    "hen_pescoco_hackles": {"archetype": "avian_hackle_saddle", "tint": "#a85c24", "scale": 1.25, "rough_bias": 0.01, "seed": 525, "res": 1024, "normal_scale": 1.20, "double_sided": True, "uv_scale": 2.0, "sheen": (0.22, [0.82, 0.50, 0.24])},
-    "hen_corpo_peito": {"archetype": "feather_layered", "tint": "#844420", "scale": 1.3, "rough_bias": 0.02, "seed": 526, "res": 1024, "normal_scale": 1.25, "double_sided": True, "uv_scale": 2.2, "sheen": (0.18, [0.74, 0.42, 0.22])},
-    "hen_asa_voo": {"archetype": "avian_flight_tail_feather", "tint": "#763a1a", "scale": 1.15, "rough_bias": 0.01, "seed": 527, "res": 1024, "normal_scale": 1.25, "double_sided": True, "uv_scale": 1.8, "sheen": (0.20, [0.70, 0.38, 0.18])},
-    "hen_cauda": {"archetype": "avian_flight_tail_feather", "tint": "#3e2010", "scale": 1.05, "rough_bias": 0.02, "seed": 528, "res": 1024, "normal_scale": 1.20, "double_sided": True, "uv_scale": 1.8, "sheen": (0.18, [0.46, 0.26, 0.14])},
+    "hen_pescoco_hackles": {"archetype": "feather_layered", "tint": "#a85e2a", "scale": 1.25, "rough_bias": 0.04, "seed": 525, "res": 1024, "normal_scale": 0.55, "double_sided": True, "uv_scale": 4.8, "grade": ((0.90, 0.72, 0.54), 1.05), "sheen": (0.22, [0.84, 0.54, 0.28])},
+    "hen_corpo_peito": {"archetype": "feather_layered", "tint": "#8a4822", "scale": 1.35, "rough_bias": 0.05, "seed": 526, "res": 1024, "normal_scale": 0.55, "double_sided": True, "uv_scale": 5.4, "grade": ((0.84, 0.66, 0.50), 1.06), "sheen": (0.18, [0.76, 0.44, 0.22])},
+    "hen_asa_voo": {"archetype": "avian_flight_tail_feather", "tint": "#763a1a", "scale": 1.15, "rough_bias": 0.02, "seed": 527, "res": 1024, "normal_scale": 1.05, "double_sided": True, "uv_scale": 1.6, "grade": ((0.76, 0.56, 0.42), 1.12), "sheen": (0.20, [0.70, 0.38, 0.18])},
+    "hen_cauda": {"archetype": "avian_flight_tail_feather", "tint": "#3e2010", "scale": 1.05, "rough_bias": 0.02, "seed": 528, "res": 1024, "normal_scale": 1.10, "double_sided": True, "uv_scale": 1.8, "grade": ((0.52, 0.38, 0.28), 1.18), "sheen": (0.18, [0.46, 0.26, 0.14])},
 }
 
 
@@ -61,7 +61,7 @@ def mesh_to_zone(mesh_name: str, sex: str) -> str | None:
         return f"{p}garra" if sex == "hen" else "garra_espora"
     if "leg_" in n:
         return f"{p}pata_podoteca"
-    if "neck_head" in n:
+    if "neck_head" in n or (sex == "rooster" and "plumage_body" in n):
         return f"{p}pescoco_hackles"
     if "tail" in n:
         return "hen_cauda" if sex == "hen" else "cauda_foice"
@@ -117,7 +117,6 @@ def read_vec_accessor(doc: dict[str, Any], blob: bytearray, acc_idx: int, ncomp:
 
 
 def scale_existing_uv(doc: dict[str, Any], blob: bytearray, acc_idx: int, uv_scale: float) -> bytes:
-    """Preserve Bob's smooth continuous unwrap(55) UV0s, scaled cleanly to match shader tile density."""
     uvs = read_vec_accessor(doc, blob, acc_idx, 2)
     buf = bytearray(len(uvs) * 8)
     for i, (u, v) in enumerate(uvs):
@@ -126,18 +125,37 @@ def scale_existing_uv(doc: dict[str, Any], blob: bytearray, acc_idx: int, uv_sca
 
 
 def compute_smooth_uv(positions: list[tuple[float, ...]], uv_scale: float) -> bytes:
-    """Continuous cylindrical/planar UV0 for meshes lacking TEXCOORD_0 (0 hard triplanar seams)."""
-    cx = sum(p[0] for p in positions) / max(len(positions), 1)
-    cy = sum(p[1] for p in positions) / max(len(positions), 1)
     buf = bytearray(len(positions) * 8)
     for i, (px, py, pz) in enumerate(positions):
-        ang = math.atan2(px - cx, py - cy) / (2.0 * math.pi) + 0.5
-        struct.pack_into("<2f", buf, i * 8, ang * uv_scale, pz * uv_scale)
+        struct.pack_into("<2f", buf, i * 8, (px + py) * uv_scale, pz * uv_scale)
+    return bytes(buf)
+
+
+def compute_rooster_body_vcol(positions: list[tuple[float, ...]]) -> bytes:
+    """Smooth anatomical vertex tint on Rooster body: dark charcoal-chestnut breast/belly -> mahogany back -> copper-gold neck."""
+    ys = [p[1] for p in positions]
+    zs = [p[2] for p in positions]
+    y_min, y_max = min(ys), max(ys)
+    z_min, z_max = min(zs), max(zs)
+    dy, dz = max(y_max - y_min, 1e-4), max(z_max - z_min, 1e-4)
+    buf = bytearray(len(positions) * 12)
+    for i, (_, py, pz) in enumerate(positions):
+        zn = (pz - z_min) / dz  # 0=lower belly/thighs, 1=crown/head
+        yn = (py - y_min) / dy  # 0=front/head, 1=tail/rump
+        # Smooth anatomical weights: lower breast/belly dark charcoal-chestnut, upper neck/hackles golden-copper
+        t_low = max(0.0, min(1.0, (0.56 - zn) / 0.30))
+        t_neck = max(0.0, min(1.0, (zn - 0.58) / 0.22)) * max(0.0, min(1.0, (0.64 - yn) / 0.26))
+        r = 0.80 * (1.0 - t_low) + 0.14 * t_low
+        g = 0.50 * (1.0 - t_low) + 0.10 * t_low
+        b = 0.36 * (1.0 - t_low) + 0.09 * t_low
+        r = r * (1.0 - t_neck) + 1.32 * t_neck
+        g = g * (1.0 - t_neck) + 0.88 * t_neck
+        b = b * (1.0 - t_neck) + 0.38 * t_neck
+        struct.pack_into("<3f", buf, i * 12, min(r, 1.35), min(g, 1.15), min(b, 1.0))
     return bytes(buf)
 
 
 def _decode_png_rgba(png: bytes) -> tuple[int, int, bytearray]:
-    """Minimal stdlib PNG decoder (8-bit RGB/RGBA, non-interlaced) -> (w, h, rgba)."""
     if png[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("Invalid PNG signature")
     pos, w, h, ct, idat = 8, 0, 0, 6, bytearray()
@@ -186,7 +204,6 @@ def _decode_png_rgba(png: bytes) -> tuple[int, int, bytearray]:
 
 
 def _encode_png_rgba(w: int, h: int, rgba: bytes | bytearray) -> bytes:
-    """Minimal stdlib 8-bit RGBA PNG encoder."""
     def chunk(tag: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
     raw = bytearray()
@@ -197,23 +214,39 @@ def _encode_png_rgba(w: int, h: int, rgba: bytes | bytearray) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
 
 
-def composite_alpha_albedo(cooked_albedo_png: bytes, orig_rgba_png: bytes) -> bytes:
-    """Combine real Slang cooked RGB albedo with an existing alpha-cutout feather mask."""
+def grade_albedo_png(png: bytes, mul_rgb: tuple[float, float, float], gamma: float = 1.0) -> bytes:
+    """Apply subtle biological color/value grading to Slang-cooked albedo PNG while preserving barb detail."""
+    w, h, rgba = _decode_png_rgba(png)
+    luts = [bytes(min(255, int(round(((i / 255.0) ** gamma) * m * 255.0))) for i in range(256)) for m in mul_rgb]
+    lr, lg, lb = luts
+    for i in range(0, len(rgba), 4):
+        rgba[i] = lr[rgba[i]]
+        rgba[i + 1] = lg[rgba[i + 1]]
+        rgba[i + 2] = lb[rgba[i + 2]]
+    return _encode_png_rgba(w, h, rgba)
+
+
+def composite_alpha_card(cooked_albedo_png: bytes, orig_rgba_png: bytes) -> bytes:
+    """Map a single clean soft feather patch from Slang albedo onto an alpha-cutout card (0 sand/carpet aliasing)."""
     ow, oh, orig = _decode_png_rgba(orig_rgba_png)
     cw, ch, cooked = _decode_png_rgba(cooked_albedo_png)
+    # Crop a 1/4 single-feather patch (center-upper vane) instead of cramming 20 mini-feathers into one card
+    x0, y0, pw, ph = cw // 4, ch // 4, max(cw // 4, 1), max(ch // 4, 1)
     out = bytearray(ow * oh * 4)
     for y in range(oh):
-        sy = (y * ch) // oh
+        sy = y0 + (y * ph) // oh
         for x in range(ow):
-            sx = (x * cw) // ow
+            sx = x0 + (x * pw) // ow
             di, si = (y * ow + x) * 4, (sy * cw + sx) * 4
-            out[di : di + 3] = cooked[si : si + 3]
+            # Blend 65% Slang feather barbs + 35% smooth warm card tint for silky hen plumage
+            out[di] = min(255, int(cooked[si] * 0.65 + orig[di] * 0.55))
+            out[di + 1] = min(255, int(cooked[si + 1] * 0.65 + orig[di + 1] * 0.55))
+            out[di + 2] = min(255, int(cooked[si + 2] * 0.65 + orig[di + 2] * 0.55))
             out[di + 3] = orig[di + 3]
     return _encode_png_rgba(ow, oh, out)
 
 
 def cook_zone_textures(zone_name: str, cfg: dict[str, Any], work_dir: Path) -> dict[str, bytes]:
-    """Run real Metal GPU mat_cook.py on a .mat.pipe recipe and return PNG bytes."""
     recipe_txt = (
         f'material("{zone_name}")\n'
         f'|> base("{cfg["archetype"]}", tint={cfg["tint"]}, scale={cfg["scale"]}, '
@@ -227,7 +260,11 @@ def cook_zone_textures(zone_name: str, cfg: dict[str, Any], work_dir: Path) -> d
     out_dir = work_dir / f"cook_{zone_name}"
     prof = mat_cook.cook_recipe(rpath, out_dir, res=cfg["res"], bc7=False, glb=False, showcase=False)
     print(f"  cooked {zone_name:20s} ({cfg['archetype']:25s}) {cfg['res']}px bake={prof['timing_ms']['bake_ms']:.2f}ms")
-    return {k: (out_dir / f"{k}.png").read_bytes() for k in ("albedo", "normal", "orm")}
+    maps = {k: (out_dir / f"{k}.png").read_bytes() for k in ("albedo", "normal", "orm")}
+    if "grade" in cfg:
+        mul_rgb, gamma = cfg["grade"]
+        maps["albedo"] = grade_albedo_png(maps["albedo"], mul_rgb, gamma)
+    return maps
 
 
 def inject_cooked_materials(in_glb: Path, out_glb: Path, sex: str, work_dir: Path) -> None:
@@ -314,6 +351,11 @@ def inject_cooked_materials(in_glb: Path, out_glb: Path, sex: str, work_dir: Pat
                 bv_uv = add_view(uv_bytes, 34962)
                 doc["accessors"].append({"bufferView": bv_uv, "componentType": 5126, "count": count, "type": "VEC2"})
                 attrs["TEXCOORD_0"] = len(doc["accessors"]) - 1
+                if sex == "rooster" and mname == "body":
+                    pos = read_vec_accessor(doc, blob, attrs["POSITION"], 3)
+                    bv_vc = add_view(compute_rooster_body_vcol(pos), 34962)
+                    doc["accessors"].append({"bufferView": bv_vc, "componentType": 5126, "count": len(pos), "type": "VEC3"})
+                    attrs["COLOR_0"] = len(doc["accessors"]) - 1
                 prim["material"] = zone_mat_idx[zname]
             else:
                 key = (zname, orig_mat_idx)
@@ -323,7 +365,7 @@ def inject_cooked_materials(in_glb: Path, out_glb: Path, sex: str, work_dir: Pat
                         orig_img = doc["images"][doc["textures"][orig_bct["index"]]["source"]]
                         orig_bv = doc["bufferViews"][orig_img["bufferView"]]
                         off = orig_bv.get("byteOffset", 0)
-                        merged = composite_alpha_albedo(cooked_maps[zname]["albedo"], bytes(blob[off : off + orig_bv["byteLength"]]))
+                        merged = composite_alpha_card(cooked_maps[zname]["albedo"], bytes(blob[off : off + orig_bv["byteLength"]]))
                         alb_tid = add_png_texture(merged, f"{zname}_cutout_albedo", repeat_sampler)
                     else:
                         alb_tid = zone_tex_ids[zname]["albedo"]
@@ -337,8 +379,8 @@ def inject_cooked_materials(in_glb: Path, out_glb: Path, sex: str, work_dir: Pat
                             "metallicRoughnessTexture": {"index": tids["orm"]},
                             "metallicFactor": 1.0, "roughnessFactor": 1.0,
                         },
-                        "normalTexture": {"index": tids["normal"], "scale": zcfg["normal_scale"]},
-                        "occlusionTexture": {"index": tids["orm"], "strength": 0.75},
+                        "normalTexture": {"index": tids["normal"], "scale": 0.35},
+                        "occlusionTexture": {"index": tids["orm"], "strength": 0.60},
                         "extras": {"bob_shader": zcfg["archetype"], "bob_mat_cook_zone": zname},
                     })
                     alpha_mat_cache[key] = len(doc["materials"]) - 1

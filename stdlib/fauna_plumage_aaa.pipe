@@ -15,7 +15,7 @@ def _pl_eye_excl(a, r=0.0, er=_hd_eye_r(a, r), hr=_hd_hr(a, r)) = (
     [_hd_eye_x(a, -1, r), _hd_eye_y(a, r), _hd_eye_z(a, r), er * 1.55],
     [hr * 0.68, _hd_hy(a, r) - hr * 0.50, _hd_hz(a, r) - hr * 0.18, hr * (0.38 if r > 0.5 else 0.36)],
     [-hr * 0.68, _hd_hy(a, r) - hr * 0.50, _hd_hz(a, r) - hr * 0.18, hr * (0.38 if r > 0.5 else 0.36)],
-    [0.0, _hd_hy(a, r) - hr * (0.86 + 0.14 * a) - 0.003, _hd_hz(a, r) - hr * 0.14, 0.012 + 0.008 * a],
+    [0.0, _hd_hy(a, r) - hr * (0.86 + 0.14 * a) - 0.003, _hd_hz(a, r) - hr * 0.14, 0.010 + 0.0055 * a],
   ]
 )
 
@@ -35,10 +35,21 @@ def _pl_solid_lock(half_w, len, thick=0.0012, arch=0.26, tip_pow=2.5) = loft(
     ) for j in range(4)
   ] for k in range(5)],
   closed=false
-) | smooth(76)
+) | smooth(76) | unwrap(55)
 
-# Wing-oriented broad 3D sculpted airfoil feather vane (+Y length, -Z dorsal camber -> continuous overlapping wing lamina, 0 thin spikes).
-def _pl_wing_lock(half_w, len, thick=0.0028, tip_pow=2.6) = _pl_solid_lock(half_w, len, thick, 0.14, tip_pow) | rot(-90, 0, 0) | unwrap(55)
+# Wing-oriented smoothly tapered 3D airfoil flight feather (+Y length, rounded/tapered tip, 0 blunt rectangular steps).
+def _pl_wing_lock(half_w, len, thick=0.0028, tip_pow=1.75) = loft(
+  [[
+    (
+      (half_w * clamp((sin(pi * clamp(0.10 + 0.88 * (k / 6.0), 0.02, 0.99)) ** 0.55) * (1.0 - 0.94 * ((k / 6.0) ** tip_pow)), 0.04, 1.0) + 0.0003)
+        * (0.0 if (j == 1 or j == 3) else (-1.0 if j == 0 else 1.0)),
+      -len * (k / 6.0) * sin(0.14 * (k / 6.0) * (k / 6.0)) * 0.65
+        + (thick * (1.0 - 0.76 * (k / 6.0)) + 0.0002) * (1.0 if j == 1 else (-0.48 if j == 3 else -0.14)),
+      len * (k / 6.0) * cos(0.14 * (k / 6.0) * (k / 6.0) * 0.5)
+    ) for j in range(4)
+  ] for k in range(7)],
+  closed=false
+) | smooth(78) | rot(-90, 0, 0) | unwrap(55)
 
 # Solid 3D 16-segment lenticular arching crescent sickle feather (BOTH faces shaded cleanly, ZERO white underside/origami!).
 def _pl_sickle_solid(half_w, len, start_deg=60.0, sweep_deg=155.0, thick=0.0024, a0=radians(start_deg), k=radians(sweep_deg), R=len / max(radians(sweep_deg), 0.1)) = loft(
@@ -183,20 +194,20 @@ def _pl_wing_feather(a, side, r, t, row_z, x_out, pitch, yaw_in, card, roll=76.0
 )
 
 def _pl_wing_seg_sh(a, side, r, sc, c_cov) = join(
-  [_pl_wing_feather(a, side, r, 0.02 + 0.44 * (k / 9.0), 0.50 - 0.14 * (k / 9.0), -0.0028 * sc, -12.0 - 4.0 * (k / 9.0), 4.0 + 2.0 * (k / 9.0), c_cov | scale(1.06, 0.92, 1.0), roll=26.0) for k in range(10)]
-  + [_pl_wing_feather(a, side, r, 0.03 + 0.52 * (k / 10.0), 0.28 - 0.14 * (k / 10.0), -0.0008 * sc, -14.0 - 4.5 * (k / 10.0), 5.0 + 2.0 * (k / 10.0), c_cov | scale(1.12, 1.02, 1.0), roll=48.0) for k in range(11)]
-  + [_pl_wing_feather(a, side, r, 0.05 + 0.56 * (k / 10.0), 0.06 - 0.14 * (k / 10.0), 0.0008 * sc, -16.0 - 5.0 * (k / 10.0), 5.5 + 2.0 * (k / 10.0), c_cov | scale(1.16, 1.08, 1.0), roll=66.0) for k in range(11)]
+  [_pl_wing_feather(a, side, r, 0.02 + 0.44 * (k / 9.0), 0.50 - 0.14 * (k / 9.0), -0.0028 * sc, -12.0 - 4.0 * (k / 9.0), 4.0 + 2.0 * (k / 9.0), c_cov | scale(1.04, 0.76 + 0.24 * (k / 9.0), 1.0), roll=26.0) for k in range(10)]
+  + [_pl_wing_feather(a, side, r, 0.03 + 0.52 * (k / 10.0), 0.28 - 0.14 * (k / 10.0), -0.0008 * sc, -14.0 - 4.5 * (k / 10.0), 5.0 + 2.0 * (k / 10.0), c_cov | scale(1.10, 0.84 + 0.24 * (k / 10.0), 1.0), roll=48.0) for k in range(11)]
+  + [_pl_wing_feather(a, side, r, 0.05 + 0.56 * (k / 10.0), 0.06 - 0.14 * (k / 10.0), 0.0008 * sc, -16.0 - 5.0 * (k / 10.0), 5.5 + 2.0 * (k / 10.0), c_cov | scale(1.14, 0.90 + 0.22 * (k / 10.0), 1.0), roll=66.0) for k in range(11)]
 )
 
 def _pl_wing_seg_el(a, side, r, sc, c_bar) = join(
-  [_pl_wing_feather(a, side, r, 0.12 + 0.58 * (k / 10.0), -0.08 - 0.14 * (k / 10.0), 0.0014 * sc, -18.0 - 5.0 * (k / 10.0), 6.0 + 2.0 * (k / 10.0), c_bar | scale(1.18, 1.08, 1.0), roll=72.0) for k in range(11)]
-  + [_pl_wing_feather(a, side, r, 0.16 + 0.60 * (k / 10.0), -0.26 - 0.14 * (k / 10.0), 0.0006 * sc, -21.0 - 5.5 * (k / 10.0), 6.5 + 2.0 * (k / 10.0), c_bar | scale(1.22, 1.18, 1.0), roll=78.0) for k in range(11)]
-  + [_pl_wing_feather(a, side, r, 0.22 + 0.56 * (k / 9.0), -0.44 - 0.12 * (k / 9.0), -0.0004 * sc, -24.0 - 6.0 * (k / 9.0), 6.0 + 1.5 * (k / 9.0), c_bar | scale(1.20, 1.24, 1.0), roll=82.0) for k in range(10)]
+  [_pl_wing_feather(a, side, r, 0.12 + 0.58 * (k / 10.0), -0.08 - 0.14 * (k / 10.0), 0.0014 * sc, -18.0 - 5.0 * (k / 10.0), 6.0 + 2.0 * (k / 10.0), c_bar | scale(1.16, 0.94 + 0.20 * sin(pi * (k / 10.0)), 1.0), roll=72.0) for k in range(11)]
+  + [_pl_wing_feather(a, side, r, 0.16 + 0.60 * (k / 10.0), -0.26 - 0.14 * (k / 10.0), 0.0006 * sc, -21.0 - 5.5 * (k / 10.0), 6.5 + 2.0 * (k / 10.0), c_bar | scale(1.20, 1.02 + 0.20 * sin(pi * (k / 10.0)), 1.0), roll=78.0) for k in range(11)]
+  + [_pl_wing_feather(a, side, r, 0.22 + 0.56 * (k / 9.0), -0.44 - 0.12 * (k / 9.0), -0.0004 * sc, -24.0 - 6.0 * (k / 9.0), 6.0 + 1.5 * (k / 9.0), c_bar | scale(1.18, 1.06 + 0.22 * sin(pi * (k / 9.0)), 1.0), roll=82.0) for k in range(10)]
 )
 
 def _pl_wing_seg_wr(a, side, r, sc, c_pri) = join(
-  [_pl_wing_feather(a, side, r, 0.42 + 0.50 * (k / 9.0), -0.18 - 0.14 * (k / 9.0), 0.0004 * sc, -20.0 - 6.0 * (k / 9.0), 7.0 + 2.0 * (k / 9.0), c_pri | scale(1.18, 1.08, 1.0), roll=76.0) for k in range(10)]
-  + [_pl_wing_feather(a, side, r, 0.50 + 0.46 * (k / 9.0), -0.38 - 0.14 * (k / 9.0), -0.0006 * sc, -23.0 - 7.0 * (k / 9.0), 3.0 - 2.0 * (k / 9.0), c_pri | scale(1.22, 1.24, 1.0), roll=82.0) for k in range(10)]
+  [_pl_wing_feather(a, side, r, 0.42 + 0.50 * (k / 9.0), -0.18 - 0.14 * (k / 9.0), 0.0004 * sc, -20.0 - 6.0 * (k / 9.0), 7.0 + 2.0 * (k / 9.0), c_pri | scale(1.14 - 0.22 * (k / 9.0), 1.12 - 0.34 * ((k / 9.0) ** 1.4), 1.0), roll=76.0) for k in range(10)]
+  + [_pl_wing_feather(a, side, r, 0.50 + 0.46 * (k / 9.0), -0.38 - 0.14 * (k / 9.0), -0.0006 * sc, -23.0 - 7.0 * (k / 9.0), 3.0 - 2.0 * (k / 9.0), c_pri | scale(1.18 - 0.26 * (k / 9.0), 1.22 - 0.42 * ((k / 9.0) ** 1.4), 1.0), roll=82.0) for k in range(10)]
 )
 
 def _pl_w_cov(a, r, sc, seed) = (_pl_wing_lock(0.0225 * sc, 0.058 * sc, 0.0038, 2.50) | mat_rooster_lock("wing_covert")) if r > 0.5 else (_pl_wing_lock(0.0220 * sc, 0.056 * sc, 0.0036, 2.50) | mat_avian_plumage_card(a, res=128, seed=seed + 51, tone="wing_covert"))

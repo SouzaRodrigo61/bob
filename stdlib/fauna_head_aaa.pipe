@@ -91,14 +91,14 @@ def _bk_upper(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r)) = lof
   closed=false
 )
 
-# Lower mandible clearly articulated & tucked snugly beneath upper mandible (clean closed tomia seam, zero open gap).
+# Lower mandible clearly articulated & tucked snugly beneath upper mandible (clean closed tomia seam, zero chin gap).
 def _bk_lower(a, r=0.0, y0=_bk_y0(a, r), z0=_bk_z0(a, r), L=_bk_len(a, r) * 0.84) = loft(
   [[
     (
-      ((0.0040 + 0.0032 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 12.0) ** 0.68) + 0.00065) * cos(radians(360.0 * j / 16)),
-      y0 + 0.0012 - L * (k / 12.0),
-      z0 + (0.0008 + 0.0006 * a) - (0.0018 + 0.0052 * a) * (1.0 + 0.14 * r) * ((k / 12.0) ** 1.80)
-        + ((0.0025 + 0.0032 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 12.0) ** 0.68) + 0.00050)
+      ((0.0042 + 0.0034 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 12.0) ** 0.66) + 0.00065) * cos(radians(360.0 * j / 16)),
+      y0 + 0.0028 - L * (k / 12.0),
+      z0 + (0.0011 + 0.0008 * a) - (0.0018 + 0.0052 * a) * (1.0 + 0.14 * r) * ((k / 12.0) ** 1.80)
+        + ((0.0027 + 0.0034 * a) * (1.0 + 0.12 * r) * ((1.0 - k / 12.0) ** 0.66) + 0.00050)
           * (0.14 * sin(radians(360.0 * j / 16)) if sin(radians(360.0 * j / 16)) >= 0.0 else sin(radians(360.0 * j / 16)))
     ) for j in range(16)
   ] for k in range(13)],
