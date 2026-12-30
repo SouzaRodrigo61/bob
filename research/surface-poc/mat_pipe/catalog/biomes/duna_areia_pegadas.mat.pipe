@@ -1,7 +1,7 @@
 material("duna_areia_pegadas")
   |> base("dry_sand_dune", tint=#dfc18d, scale=1.0, rough_bias=0.03, seed=37)
   |> weather(wetness=0.0, puddle=0.0, porosity=0.68)
-  |> deform(plasticity=0.80, max_indent_mm=42.0, rim_push_mm=14.0, recovery_rate=0.35, compact_darken=0.84, stamp="footprint")
+  |> deform(regime="granular", yield_stress_kpa=28.0, stiffness_kpa=62.0, plasticity=0.82, max_indent_mm=48.0, rim_volume_ratio=0.35, recovery_rate=0.35, compact_darken=0.84, stamp="boot")
   |> particles(loose_grain=0.95, kind="quartz_sand", wind_drift=0.88)
   |> cloth(bend_stiffness=0.0, stretch=0.0, density_gsm=0.0, air_drag=0.0, fuzz_sheen=0.0)
   |> eco(fertility=0.02, crevice_growth=0.02, root_tint=0.05, moisture_bias=0.02)

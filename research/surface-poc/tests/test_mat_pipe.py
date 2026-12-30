@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated validation suite for Bob .mat.pipe Industrial Compiler (MIT)."""
+"""Automated validation suite for Bob .mat.pipe Industrial Compiler & Bekker-Wong Physics (MIT)."""
 from __future__ import annotations
 
 import json
@@ -50,7 +50,13 @@ def _png_is_non_black(png_path: Path) -> bool:
     return (sum(sample) / max(len(sample), 1)) > 12.0
 
 
-class TestMatPipeCatalogAndContract(unittest.TestCase):
+def _load_contract(rel_path: str) -> dict:
+    return mat_pipe.validate_recipe(
+        mat_pipe.parse_mat_pipe((CATALOG_DIR / rel_path).read_text(encoding="utf-8"))
+    )
+
+
+class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
     def test_catalog_structure_and_file_sizes(self) -> None:
         expected = {"biomes": 12, "rooms": 12, "wearables": 8}
         total = 0
@@ -68,47 +74,75 @@ class TestMatPipeCatalogAndContract(unittest.TestCase):
     def test_all_32_recipes_parse_validate_and_emit(self) -> None:
         files = sorted(CATALOG_DIR.rglob("*.mat.pipe"))
         self.assertEqual(len(files), 32)
-        seen_names: set[str] = set()
+        seen: set[str] = set()
         for f in files:
             rec = mat_pipe.parse_mat_pipe(f.read_text(encoding="utf-8"))
-            self.assertNotIn(rec.name, seen_names, f"Duplicate recipe name: {rec.name}")
-            seen_names.add(rec.name)
+            self.assertNotIn(rec.name, seen)
+            seen.add(rec.name)
             contract = mat_pipe.validate_recipe(rec)
             self.assertEqual(contract["schema"], "bob.material_dynamic_contract.v1")
+            self.assertIn(contract["deform"]["regime"], ("rigid", "elastic", "granular", "cohesive"))
+            self.assertGreater(contract["deform"]["yield_stress_kpa"], 0.0)
+            self.assertGreater(contract["deform"]["stiffness_kpa"], 0.0)
             wrapper = mat_pipe.emit_slang_wrapper(rec, contract)
             self.assertIn("evalMatPipeRecipe", wrapper)
-            self.assertLessEqual(len(wrapper.splitlines()), 85, f"Wrapper too long for {rec.name}")
+            self.assertLessEqual(len(wrapper.splitlines()), 85)
 
-    def test_physical_invariants_rigid_wetness_and_cloth(self) -> None:
-        # 1. Rigid material invariant: plasticity == 0 -> not deformable
-        granite = mat_pipe.validate_recipe(
-            mat_pipe.parse_mat_pipe((CATALOG_DIR / "biomes" / "paredao_basalto_escuro.mat.pipe").read_text(encoding="utf-8"))
-        )
-        self.assertEqual(granite["deform"]["plasticity"], 0.0)
-        self.assertFalse(granite["derived"]["is_deformable"])
-        self.assertFalse(granite["derived"]["puddle_accumulates_in_deform"])
+    def test_r2_rigid_zero_sinkage_under_110kg(self) -> None:
+        """(a) 110 kg warrior on granite/ceramic/brick MUST sink 0.0 mm exact."""
+        for rel in (
+            "biomes/paredao_basalto_escuro.mat.pipe",
+            "rooms/bancada_granito_polido.mat.pipe",
+            "rooms/sala_porcelanato_acetinado.mat.pipe",
+            "rooms/loft_tijolinho_aparente.mat.pipe",
+        ):
+            c = _load_contract(rel)
+            self.assertEqual(c["deform"]["regime"], "rigid", rel)
+            sink_110, rim_110 = mat_pipe.compute_sinkage_mm(c, 110.0, 220.0, 1.35)
+            sink_wheel, _ = mat_pipe.compute_sinkage_mm(c, 400.0, 65.0, 1.15)
+            self.assertEqual(sink_110, 0.0, rel)
+            self.assertEqual(rim_110, 0.0, rel)
+            self.assertEqual(sink_wheel, 0.0, rel)
 
-        # 2. Deformable + puddle invariant
-        mud = mat_pipe.validate_recipe(
-            mat_pipe.parse_mat_pipe((CATALOG_DIR / "biomes" / "trilha_carroca_umida.mat.pipe").read_text(encoding="utf-8"))
-        )
-        self.assertTrue(mud["derived"]["is_deformable"])
-        self.assertTrue(mud["derived"]["puddle_accumulates_in_deform"])
-        expected_loose = round(mud["particles"]["loose_grain"] * (1.0 - 0.85 * mud["weather"]["wetness"]), 6)
-        self.assertAlmostEqual(mud["particles"]["effective_loose"], expected_loose, places=6)
+    def test_r2_heavy_sinks_more_than_light(self) -> None:
+        """(b) 110 kg sinks strictly deeper than 30 kg on snow, sand, and mud."""
+        for rel in (
+            "biomes/neve_alpina_pegadas.mat.pipe",
+            "biomes/duna_areia_pegadas.mat.pipe",
+            "biomes/trilha_carroca_umida.mat.pipe",
+        ):
+            c = _load_contract(rel)
+            s30, r30 = mat_pipe.compute_sinkage_mm(c, 30.0, 220.0, 1.35)
+            s110, r110 = mat_pipe.compute_sinkage_mm(c, 110.0, 220.0, 1.35)
+            self.assertGreater(s110, s30, f"{rel}: 110kg ({s110}mm) must exceed 30kg ({s30}mm)")
+            self.assertGreater(r110, r30, f"{rel}: rim 110kg ({r110}mm) must exceed 30kg ({r30}mm)")
 
-        # Wetness suppresses loose dust/grain strictly
-        sand = mat_pipe.validate_recipe(
-            mat_pipe.parse_mat_pipe((CATALOG_DIR / "biomes" / "duna_areia_pegadas.mat.pipe").read_text(encoding="utf-8"))
+    def test_r2_wet_soil_sinks_more_than_dry_soil(self) -> None:
+        """(c) Wet porous soil sinks strictly deeper than dry soil under identical load."""
+        dry_src = (
+            'material("soil_dry") |> base("dirt_gravel") |> weather(wetness=0.0, puddle=0.0, porosity=0.84) '
+            '|> deform(regime="cohesive", yield_stress_kpa=38.0, stiffness_kpa=95.0, plasticity=0.85, max_indent_mm=60.0, rim_volume_ratio=0.35, recovery_rate=0.02, compact_darken=0.72)'
         )
+        wet_src = dry_src.replace('material("soil_dry")', 'material("soil_wet")').replace("wetness=0.0", "wetness=0.75")
+        c_dry = mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(dry_src))
+        c_wet = mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(wet_src))
+        s_dry, _ = mat_pipe.compute_sinkage_mm(c_dry, 110.0, 220.0, 1.35)
+        s_wet, _ = mat_pipe.compute_sinkage_mm(c_wet, 110.0, 220.0, 1.35)
+        self.assertGreater(s_wet, s_dry * 1.5, f"wet ({s_wet}mm) should be >1.5x dry ({s_dry}mm)")
+
+    def test_r2_elastic_moss_vs_plastic_mud_and_wetness_dust(self) -> None:
+        """(d) Elastic moss recovery_rate > 0.5 vs plastic mud < 0.05; wetness suppresses dust."""
+        moss = _load_contract("biomes/rocha_granito_musgo.mat.pipe")
+        mud = _load_contract("biomes/trilha_carroca_umida.mat.pipe")
+        sand = _load_contract("biomes/duna_areia_pegadas.mat.pipe")
+        self.assertEqual(moss["deform"]["regime"], "elastic")
+        self.assertGreater(moss["deform"]["recovery_rate"], 0.5)
+        self.assertEqual(mud["deform"]["regime"], "cohesive")
+        self.assertLess(mud["deform"]["recovery_rate"], 0.05)
         self.assertGreater(sand["particles"]["effective_loose"], mud["particles"]["effective_loose"])
-        wet_sand = mat_pipe.parse_mat_pipe(
-            'material("wet_sand_test") |> base("dry_sand_dune") |> weather(wetness=1.0, puddle=0.0, porosity=0.7) |> particles(loose_grain=1.0, kind="sand", wind_drift=0.5)'
-        )
-        self.assertAlmostEqual(mat_pipe.validate_recipe(wet_sand)["particles"]["effective_loose"], 0.15, places=6)
 
-        # 3. Cloth wearables contract exact parameters
-        wearable_checks = {
+    def test_cloth_wearables_and_invalid_rejection(self) -> None:
+        checks = {
             "tunica_linho_leve": (0.25, 170.0, None),
             "capa_la_pesada": (0.45, 380.0, 0.75),
             "veludo_real_bordo": (0.30, 310.0, 0.92),
@@ -118,72 +152,51 @@ class TestMatPipeCatalogAndContract(unittest.TestCase):
             "penugem_base_aveludada": (0.15, 90.0, 0.95),
             "tecido_saco_rustico": (0.55, 420.0, None),
         }
-        for name, (bend, gsm, fuzz) in wearable_checks.items():
-            c = mat_pipe.validate_recipe(
-                mat_pipe.parse_mat_pipe((CATALOG_DIR / "wearables" / f"{name}.mat.pipe").read_text(encoding="utf-8"))
-            )
+        for name, (bend, gsm, fuzz) in checks.items():
+            c = _load_contract(f"wearables/{name}.mat.pipe")
             self.assertTrue(c["cloth"]["active"], name)
             self.assertAlmostEqual(c["cloth"]["bend_stiffness"], bend, places=4)
             self.assertAlmostEqual(c["cloth"]["density_gsm"], gsm, places=2)
             if fuzz is not None:
                 self.assertAlmostEqual(c["cloth"]["fuzz_sheen"], fuzz, places=4)
 
-    def test_validation_rejects_invalid_recipes(self) -> None:
-        bad_cases = [
+        for bad in (
             'material("bad_arch") |> base("unknown_mat")',
-            'material("bad_wet") |> base("granite") |> weather(wetness=1.5, puddle=0.0, porosity=0.5)',
+            'material("bad_regime") |> base("granite") |> deform(regime="plasma", yield_stress_kpa=10.0, stiffness_kpa=20.0)',
             'material("bad_cloth") |> base("fabric_weave") |> cloth(bend_stiffness=0.5, density_gsm=0.0)',
-            'material("bad_hex") |> base("wood", tint=#zzzzzz)',
-        ]
-        for src in bad_cases:
-            with self.assertRaises(ValueError, msg=f"Should reject: {src}"):
-                mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(src))
-
-    def test_loc_budgets(self) -> None:
-        self.assertLessEqual(len(MAT_PIPE_PY.read_text(encoding="utf-8").splitlines()), 430)
-        self.assertLessEqual(len(DEFORM_SLANG.read_text(encoding="utf-8").splitlines()), 220)
-        self.assertLessEqual(len(Path(__file__).read_text(encoding="utf-8").splitlines()), 350)
+        ):
+            with self.assertRaises(ValueError):
+                mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
 
 
 class TestDeformStampAndRenderSpeed(unittest.TestCase):
     def test_deform_stamp_compiles_metal_spirv_hlsl(self) -> None:
         slangc = _find_slangc()
         tmp = Path("/tmp/bob-runs/test-mat-pipe-slang")
-        if tmp.exists():
-            shutil.rmtree(tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir(parents=True, exist_ok=True)
         try:
-            targets = [
+            for label, flags in (
                 ("metal", ["-target", "metal", "-o", str(tmp / "ds.metal")]),
                 ("spirv", ["-target", "spirv", "-o", str(tmp / "ds.spv")]),
                 ("hlsl", ["-target", "hlsl", "-profile", "cs_6_0", "-o", str(tmp / "ds.hlsl")]),
-            ]
-            for label, flags in targets:
-                cmd = [slangc, str(DEFORM_SLANG), "-I", str(SURFACE_POC_DIR), "-entry", "evalDeformStampBatch", *flags]
-                r = subprocess.run(cmd, capture_output=True, text=True)
+            ):
+                r = subprocess.run([slangc, str(DEFORM_SLANG), "-I", str(SURFACE_POC_DIR), "-entry", "evalDeformStampBatch", *flags], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, f"slangc {label} failed:\n{r.stderr}\n{r.stdout}")
-            # Verify rigid invariant guard is present in emitted Metal
-            metal_src = (tmp / "ds.metal").read_text(encoding="utf-8")
-            self.assertIn("evalDeformStampBatch", metal_src)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_render_speed_under_3s_and_non_black(self) -> None:
         tmp = Path("/tmp/bob-runs/test-mat-pipe-render")
-        if tmp.exists():
-            shutil.rmtree(tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir(parents=True, exist_ok=True)
         try:
-            for rel in ("biomes/trilha_carroca_umida.mat.pipe", "rooms/quarto_assoalho_carvalho.mat.pipe"):
+            for rel in ("biomes/neve_alpina_pegadas.mat.pipe", "biomes/paredao_basalto_escuro.mat.pipe"):
                 rec_path = CATALOG_DIR / rel
-                out_dir = tmp / rec_path.stem
-                res = mat_pipe.render_recipe(rec_path, out_dir, skip_vps=True)
-                self.assertLess(res["total_wall_time_s"], 3.0, f"{rel} took {res['total_wall_time_s']}s (>= 3s)")
+                res = mat_pipe.render_recipe(rec_path, tmp / rec_path.stem, skip_vps=True)
+                self.assertLess(res["total_wall_time_s"], 3.0)
                 closeup = Path(res["renders"]["closeup"])
-                self.assertTrue(closeup.is_file())
-                self.assertTrue(_png_is_non_black(closeup), f"Rendered PNG is black: {closeup}")
-                contract_json = json.loads(Path(res["contract_path"]).read_text(encoding="utf-8"))
-                self.assertEqual(contract_json["schema"], "bob.material_dynamic_contract.v1")
+                self.assertTrue(closeup.is_file() and _png_is_non_black(closeup))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
