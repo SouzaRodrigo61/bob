@@ -30,20 +30,20 @@ def _hd_eyeball(a, side, r=0.0, seed=1, er=_hd_eye_r(a, r),
   | move(_hd_eye_x(a, side, r), _hd_eye_y(a, r), _hd_eye_z(a, r))
 )
 
-# Smooth sculpted hooded eyelid ring hugging the eyeball cleanly inside the concave orbital socket (ZERO jagged notches!).
+# Smooth sculpted hooded eyelid ring hugging the eyeball cleanly inside the concave orbital socket (softly blended into cheek!).
 def _hd_lid_ring(a, side, r=0.0, er=_hd_eye_r(a, r),
-  rm=(_hd_eye_r(a, r) * (0.96 + 0.03 * a)),
-  rt=(0.00042 + 0.00095 * a) * (1.0 + 0.14 * r)) = (
+  rm=(_hd_eye_r(a, r) * (0.95 + 0.03 * a)),
+  rt=(0.00038 + 0.00086 * a) * (1.0 + 0.12 * r)) = (
   loft(
     [[
       (
-        (rm + rt * (0.96 + 0.22 * cos(radians(360.0 * j / 12))) * cos(radians(360.0 * j / 12)))
-          * cos(radians(360.0 * k / 28)) * (1.08 + 0.05 * a),
-        -er * (0.28 - 0.02 * a) + rt * (1.32 - 0.32 * sin(radians(360.0 * j / 12))) * sin(radians(360.0 * j / 12))
-          + rt * 0.28 * (0.5 + 0.5 * sin(radians(360.0 * k / 28))),
-        (rm + rt * (0.94 + 0.20 * cos(radians(360.0 * j / 12))) * cos(radians(360.0 * j / 12)))
+        (rm + rt * (0.92 + 0.18 * cos(radians(360.0 * j / 14))) * cos(radians(360.0 * j / 14)))
+          * cos(radians(360.0 * k / 28)) * (1.07 + 0.05 * a),
+        -er * (0.34 - 0.02 * a) + rt * (1.28 - 0.28 * sin(radians(360.0 * j / 14))) * sin(radians(360.0 * j / 14))
+          + rt * 0.24 * (0.5 + 0.5 * sin(radians(360.0 * k / 28))),
+        (rm + rt * (0.90 + 0.16 * cos(radians(360.0 * j / 14))) * cos(radians(360.0 * j / 14)))
           * sin(radians(360.0 * k / 28)) * (0.94 + 0.02 * a)
-      ) for j in range(12)
+      ) for j in range(14)
     ] for k in range(28)],
     closed=true
   )
@@ -170,15 +170,15 @@ def _cb_tx(a, u, ang, r=0.0, s=_cw_s(a)) = (
   + 0.0014 * s
 )
 
-# Swept-back thick fleshy 6-lobe single comb blade (rounded organic lobes leaning softly back, smooth j=16 cross-section).
+# Swept-back thick fleshy 6-lobe single comb blade (C-infinity smooth cross-section, zero internal creases!).
 def _cb_blade(a, r=0.0, s=_cw_s(a)) = loft(
   [[
     (
-      0.0008 * s * (1.0 + 0.4 * r) * sin(pi * 1.4 * (k / 48.0)) * (0.35 + 0.65 * max(0.0, sin(radians(360.0 * j / 16))))
-        + _cb_tx(a, k / 48.0, radians(360.0 * j / 16), r, s) * cos(radians(360.0 * j / 16)),
-      _cb_y(a, k / 48.0, r) + 0.0058 * s * (1.0 + 0.95 * r) * max(0.0, sin(radians(360.0 * j / 16))) * (0.55 + 0.45 * _cb_serr(k / 48.0)),
-      _cb_zbot(a, k / 48.0, r) + _cb_h(a, k / 48.0, r, s) * (0.5 + 0.5 * sin(radians(360.0 * j / 16)))
-    ) for j in range(16)
+      0.0006 * s * (1.0 + 0.35 * r) * sin(pi * 1.3 * (k / 48.0)) * (0.5 + 0.5 * sin(radians(360.0 * j / 18)))
+        + _cb_tx(a, k / 48.0, radians(360.0 * j / 18), r, s) * cos(radians(360.0 * j / 18)),
+      _cb_y(a, k / 48.0, r) + 0.0052 * s * (1.0 + 0.90 * r) * (0.5 + 0.5 * sin(radians(360.0 * j / 18))) * (0.58 + 0.42 * _cb_serr(k / 48.0)),
+      _cb_zbot(a, k / 48.0, r) + _cb_h(a, k / 48.0, r, s) * (0.5 + 0.5 * sin(radians(360.0 * j / 18)))
+    ) for j in range(18)
   ] for k in range(49)],
   closed=false
 )

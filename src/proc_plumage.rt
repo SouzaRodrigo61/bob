@@ -5,7 +5,7 @@ use crate::conv::{Strict, ToF64};
 use crate::math::*;
 use crate::mesh::Material;
 
-#[inline(always)]
+#[inline(never)]
 fn sstep(e0: Real, e1: Real, x: Real) -> Real {
     let d = e1 - e0;
     let t = if d.abs() < rl(1e-12) { rl(0.0) } else { clamp((x - e0) / d, rl(0.0), rl(1.0)) };
@@ -222,17 +222,16 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
     let pap_h = sstep(rl(0.18), rl(0.84), rl(0.56) * p0v + rl(0.44) * p1v);
     let pap_g = p0g.mul(rl(0.55)).add(p1g.mul(rl(0.85)));
     if tract_mode > rl(0.5) && tract_mode < rl(1.5) {
-        let mut c_breast = vf(0.006, 0.007, 0.009).lerp(vf(0.020, 0.022, 0.026), fc.height);
-        c_breast = c_breast.lerp(vf(0.072, 0.028, 0.008), fc.edge_rim * rl(0.42));
-        let c_back = vf(0.036, 0.007, 0.002).lerp(vf(0.155, 0.036, 0.006), clamp(fc.height + rl(0.16) * fc.edge_rim, rl(0.0), rl(1.0)));
-        let c_hackle = vf(0.052, 0.010, 0.002).lerp(vf(0.245, 0.072, 0.007), clamp(rl(0.20) + rl(0.58) * fc.barbs + rl(0.22) * fc.rachis, rl(0.0), rl(1.0)));
-        let c_crown = vf(0.042, 0.008, 0.002).lerp(vf(0.140, 0.032, 0.005), fc.height);
-        let m_back = sstep(rl(-0.06), rl(0.36), hy + warp_n * rl(0.20)) * sstep(rl(0.24), rl(0.52), hz + warp_n * rl(0.14));
-        let m_hackle = sstep(rl(0.40), rl(0.64), hz + warp_n * rl(0.16)) * sstep(rl(0.30), rl(-0.08), hy + warp_n * rl(0.18));
-        face_mask = sstep(rl(0.75), rl(0.83), hz) * sstep(rl(0.92), rl(0.85), hz) * sstep(rl(-0.24), rl(-0.37), hy);
-        col = c_breast.lerp(c_back, pl_height_blend(fc.height, fc.height * rl(0.95) + rl(0.08), m_back, rl(0.22)));
-        col = col.lerp(c_hackle, pl_height_blend(fc.height, fc.height + rl(0.14), m_hackle, rl(0.20)));
-        col = col.lerp(c_crown, pl_height_blend(fc.height, fc.height + rl(0.08), sstep(rl(0.74), rl(0.88), hz + warp_n * rl(0.08)), rl(0.18)));
+        let c_breast = vf(0.006, 0.007, 0.009).lerp(vf(0.020, 0.022, 0.026), fc.height).lerp(vf(0.072, 0.028, 0.008), fc.edge_rim * rl(0.42));
+        let c_back = vf(0.036, 0.007, 0.002).lerp(vf(0.165, 0.038, 0.006), clamp(fc.height + rl(0.16) * fc.edge_rim, rl(0.0), rl(1.0)));
+        let c_hackle = vf(0.085, 0.022, 0.003).lerp(vf(0.360, 0.125, 0.012), clamp(rl(0.20) + rl(0.58) * fc.barbs + rl(0.22) * fc.rachis, rl(0.0), rl(1.0)));
+        let m_back = sstep(rl(-0.06), rl(0.34), hy + warp_n * rl(0.18)) * sstep(rl(0.24), rl(0.50), hz + warp_n * rl(0.12));
+        let m_hackle = sstep(rl(0.40), rl(0.64), hz + warp_n * rl(0.16)) * sstep(rl(0.28), rl(-0.08), hy + warp_n * rl(0.18));
+        let m_wing = sstep(rl(0.44), rl(0.54), local.x.abs() / half_h) * sstep(rl(0.26), rl(0.38), hz);
+        face_mask = sstep(rl(0.76), rl(0.85), hz) * sstep(rl(0.99), rl(0.92), hz) * sstep(rl(-0.18), rl(-0.32), hy);
+        col = c_breast.lerp(c_back, pl_height_blend(fc.height, fc.height * rl(0.95) + rl(0.08), fmax(m_back, m_wing), rl(0.22)));
+        col = col.lerp(c_hackle, pl_height_blend(fc.height, fc.height + rl(0.14), fmax(m_hackle, m_back * sstep(rl(0.12), rl(0.38), hy)), rl(0.20)));
+        col = col.lerp(c_back.mul(rl(0.92)), pl_height_blend(fc.height, fc.height + rl(0.08), sstep(rl(0.74), rl(0.88), hz + warp_n * rl(0.08)), rl(0.18)));
         col = col.lerp(vf(0.052, 0.0030, 0.0030).lerp(vf(0.145, 0.0062, 0.0060), pap_h), face_mask);
     } else if tract_mode >= rl(1.5) && tract_mode < rl(2.5) {
         let c_torso = vf(0.048, 0.014, 0.005).lerp(vf(0.175, 0.058, 0.016), clamp(fc.height * rl(0.85) + rl(0.20) * fc.edge_rim, rl(0.0), rl(1.0)));

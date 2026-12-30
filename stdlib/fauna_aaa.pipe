@@ -13,7 +13,7 @@ include("stdlib/fauna_plumage_aaa.pipe")
 def _av_a(age) = clamp(age, 0.0, 1.0)
 def _av_r(a, sex="hen") = (1.0 if sex == "rooster" else 0.0) * clamp((a - 0.25) / 0.75, 0.0, 1.0)
 def _av_leg_s(a, r=0.0) = (0.115 + 0.205 * a) * (1.0 + 0.16 * r)
-def _av_stance_x(a, r=0.0) = (0.0135 + 0.0255 * a) * (1.0 + 0.14 * r)
+def _av_stance_x(a, r=0.0) = (0.0155 + 0.0320 * a) * (1.0 + 0.16 * r)
 def _av_stance_y(a, side, r=0.0) = 0.006
 def _av_leg_yaw(side) = -side * 7.0
 def _av_hock_x(a, side, r=0.0, s=_av_leg_s(a, r), ang=radians(_av_leg_yaw(side))) = (
@@ -106,7 +106,7 @@ def _lg_place(m, a, side, r=0.0, s=_av_leg_s(a, r)) = m | scale(s, s, s) | rot(0
 def avian_leg(age=1.0, side=1, sex="hen", seed=1, styled=true,
   a=_av_a(age), r=_av_r(_av_a(age), sex), s=_av_leg_s(_av_a(age), _av_r(_av_a(age), sex)), sg=(1.0 if side >= 0 else -1.0),
   mx0=-sg * 0.002, my0=-0.018, mx1=-sg * 0.018, my1=-0.228, mb=-sg * 0.009,
-  ix0=-sg * 0.016, iy0=-0.014, ix1=-sg * 0.124, iy1=-0.140, ib=sg * 0.007,
+  ix0=-sg * 0.015, iy0=-0.014, ix1=-sg * 0.106, iy1=-0.144, ib=sg * 0.006,
   ox0=sg * 0.016, oy0=-0.013, ox1=sg * 0.134, oy1=-0.148, ob=-sg * 0.008,
   hx0=-sg * 0.005, hy0=0.014, hx1=-sg * 0.032, hy1=0.118, hb=sg * 0.005,
   bn=("leg_r" if side >= 0 else "leg_l"),
@@ -270,7 +270,7 @@ def _th_loft(a, side, r=0.0, hx=_av_hock_x(a, side, r), hy=_av_hock_y(a, side, r
 
 # Open T-Pose avian wing (humerus -> elbow/forearm -> wrist/hand + anterior patagium) fused continuously into torso along +/-X.
 def _wg_tp_x(a, t, side, r=0.0, rx=_bd_rx(a, 0.70, r)) = (
-  side * (rx * 0.52 + (rx * 0.48 + (0.095 + 0.195 * a) * (1.0 + 0.13 * r)) * t)
+  side * (rx * 0.52 + (rx * 0.48 + (0.075 + 0.145 * a) * (1.0 + 0.12 * r)) * t)
 )
 def _wg_tp_y(a, t, r=0.0, y0=_bd_y(a, 0.70, r)) = (
   y0 + (0.006 + 0.022 * a) * (1.0 + 0.10 * r) * sin(pi * clamp(t * 1.05, 0.0, 1.0))
@@ -315,7 +315,7 @@ def avian_torso_neck(age=1.0, sex="hen", tpose=false, a=_av_a(age), r=_av_r(_av_
     | smooth_add(_bd_head_loft(a, r), 0.007 + 0.010 * a, voxel_size=vx)
     | smooth_add(join([_th_loft(a, 1, r), _th_loft(a, -1, r)]), 0.006 + 0.013 * a, voxel_size=vx)
     | smooth_mesh(iters=8, lambda=0.5, mu=-0.53)
-    | decimate(faces=(1200 if a < 0.30 else 2800))
+    | decimate(faces=(1050 if a < 0.30 else 2200))
   )
 ) | smooth(68) | unwrap(55) | phys_bind("soft", 0.72, 0.22, 0.35 + 1.45 * a + 0.45 * r, "spine")
 
