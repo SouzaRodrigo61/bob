@@ -275,9 +275,10 @@ pub fn eval_plumage_3d(m: &Material, local: V3, mut n: V3, half_h_in: Real, fp: 
     let (pap_h, pap_g) = (sstep(rl(0.22), rl(0.80), rl(0.56) * p0v + rl(0.44) * p1v), p0g.mul(rl(0.25)).add(p1g.mul(rl(0.35))));
     if tm > rl(0.5) && tm < rl(1.5) {
         let c_br = vf(0.007, 0.008, 0.010).lerp(vf(0.020, 0.022, 0.026), fc.height).lerp(vf(0.068, 0.028, 0.009), fc.edge_rim * rl(0.44)).add(fl_irid(sat(rl(0.35) + rl(0.55) * n.x.abs()), rl(0.08)).mul(rl(0.35) + rl(0.65) * kk));
-        let c_bk = vf(0.036, 0.007, 0.002).lerp(vf(0.170, 0.038, 0.006), sat(fc.height + rl(0.16) * fc.edge_rim));
+        let c_bk = vf(0.048, 0.011, 0.002).lerp(vf(0.210, 0.056, 0.008), sat(fc.height + rl(0.16) * fc.edge_rim));
         let c_hk = vf(0.110, 0.024, 0.003).lerp(vf(0.360, 0.115, 0.010), sat(rl(0.20) + rl(0.58) * fc.barbs + rl(0.22) * fc.rachis)).add(vf(0.08, 0.036, 0.006).mul(kk * (rl(0.40) + rl(0.60) * fc.barbs)));
-        let (m_bk, m_hk, m_wg) = (sstep(rl(-0.06), rl(0.34), hy + warp_n * rl(0.18)) * sstep(rl(0.24), rl(0.50), hz + warp_n * rl(0.12)), sstep(rl(0.40), rl(0.64), hz + warp_n * rl(0.16)) * sstep(rl(0.28), rl(-0.08), hy + warp_n * rl(0.18)), sstep(rl(0.44), rl(0.54), local.x.abs() / half_h) * sstep(rl(0.26), rl(0.38), hz));
+        let m_dors = sstep(rl(0.25), rl(0.65), n.z) * sstep(rl(0.30), rl(0.48), hz);
+        let (m_bk, m_hk, m_wg) = (fmax(sstep(rl(-0.18), rl(0.28), hy + warp_n * rl(0.18)) * sstep(rl(0.24), rl(0.50), hz + warp_n * rl(0.12)), m_dors), sstep(rl(0.40), rl(0.64), hz + warp_n * rl(0.16)) * sstep(rl(0.28), rl(-0.08), hy + warp_n * rl(0.18)), sstep(rl(0.44), rl(0.54), local.x.abs() / half_h) * sstep(rl(0.26), rl(0.38), hz));
         face_m = sstep(rl(0.78), rl(0.84), hz) * sstep(rl(0.995), rl(0.960), hz) * sstep(rl(-0.56), rl(-0.70), hy);
         down_m = sstep(rl(0.30), rl(0.12), hz + warp_n * rl(0.08));
         col = c_br.lerp(c_bk, pl_height_blend(fc.height, fc.height * rl(0.95) + rl(0.08), fmax(m_bk, m_wg), rl(0.22))).lerp(c_hk, pl_height_blend(fc.height, fc.height + rl(0.14), fmax(m_hk, m_bk * sstep(rl(0.12), rl(0.38), hy)), rl(0.20))).lerp(c_hk.mul(rl(0.88)), pl_height_blend(fc.height, fc.height + rl(0.08), sstep(rl(0.74), rl(0.88), hz + warp_n * rl(0.08)), rl(0.18)));

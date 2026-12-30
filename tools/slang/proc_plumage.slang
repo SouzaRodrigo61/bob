@@ -129,10 +129,11 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         // Rooster body: feather_layered breast + avian_hackle_saddle neck/saddle + organic_skin_pores face + down_plumage thighs
         float3 c_breast = lerp(lerp(float3(0.007f, 0.008f, 0.010f), float3(0.020f, 0.022f, 0.026f), fc.height), float3(0.068f, 0.028f, 0.009f), fc.edge_rim * 0.44f);
         c_breast += fl_iridescence_tint(saturate(0.35f + 0.55f * abs(n.x)), 0.08f) * (0.35f + 0.65f * kk);
-        float3 c_back = lerp(float3(0.036f, 0.007f, 0.002f), float3(0.170f, 0.038f, 0.006f), saturate(fc.height + 0.16f * fc.edge_rim));
+        float3 c_back = lerp(float3(0.048f, 0.011f, 0.002f), float3(0.210f, 0.056f, 0.008f), saturate(fc.height + 0.16f * fc.edge_rim));
         float3 c_hackle = lerp(float3(0.110f, 0.024f, 0.003f), float3(0.360f, 0.115f, 0.010f), saturate(0.20f + 0.58f * fc.barbs + 0.22f * fc.rachis));
         c_hackle += float3(0.08f, 0.036f, 0.006f) * kk * (0.40f + 0.60f * fc.barbs);
-        float m_back = smoothstep(-0.06f, 0.34f, hy + warp_n * 0.18f) * smoothstep(0.24f, 0.50f, hz + warp_n * 0.12f);
+        float m_dorsal = smoothstep(0.25f, 0.65f, n.z) * smoothstep(0.30f, 0.48f, hz);
+        float m_back = max(smoothstep(-0.18f, 0.28f, hy + warp_n * 0.18f) * smoothstep(0.24f, 0.50f, hz + warp_n * 0.12f), m_dorsal);
         float m_hackle = smoothstep(0.40f, 0.64f, hz + warp_n * 0.16f) * smoothstep(0.28f, -0.08f, hy + warp_n * 0.18f);
         float m_wing = smoothstep(0.44f, 0.54f, abs(local.x) / half_h) * smoothstep(0.26f, 0.38f, hz);
         face_mask = smoothstep(0.78f, 0.84f, hz) * smoothstep(0.995f, 0.960f, hz) * smoothstep(-0.56f, -0.70f, hy);
