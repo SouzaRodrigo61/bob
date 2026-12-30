@@ -298,10 +298,10 @@ def _pl_hen_tail(a, seed, sc=0.52 + 0.48 * a,
 ) | phys_bind("feather", 0.52, 0.22, 0.02 + 0.10 * a, "tail")
 
 def _pl_rooster_tail(a, r, seed, sc=(0.52 + 0.48 * a) * (1.0 + 0.10 * r),
-  c_rect=_pl_sickle_solid(0.022 * sc, 0.155 * sc, start_deg=44.0, sweep_deg=62.0, thick=0.0009) | mat_rooster_lock("tail"),
-  c_lskl=_pl_sickle_solid(0.018 * sc, 0.195 * sc, start_deg=54.0, sweep_deg=114.0, thick=0.0008) | mat_rooster_lock("tail"),
-  c_mskl=_pl_sickle_solid(0.016 * sc, 0.315 * sc, start_deg=74.0, sweep_deg=156.0, thick=0.0008) | mat_rooster_lock("tail"),
-  c_hskl=_pl_sickle_solid(0.014 * sc, 0.235 * sc, start_deg=58.0, sweep_deg=134.0, thick=0.0007) | mat_rooster_lock("tail")) = join(
+  c_rect=_pl_sickle_solid(0.022 * sc, 0.132 * sc, start_deg=44.0, sweep_deg=62.0, thick=0.0009) | mat_rooster_lock("tail"),
+  c_lskl=_pl_sickle_solid(0.018 * sc, 0.168 * sc, start_deg=54.0, sweep_deg=114.0, thick=0.0008) | mat_rooster_lock("tail"),
+  c_mskl=_pl_sickle_solid(0.016 * sc, 0.310 * sc, start_deg=74.0, sweep_deg=156.0, thick=0.0008) | mat_rooster_lock("tail"),
+  c_hskl=_pl_sickle_solid(0.014 * sc, 0.200 * sc, start_deg=58.0, sweep_deg=134.0, thick=0.0007) | mat_rooster_lock("tail")) = join(
   [_pl_sickle_place(a, r, 1, k, 6, 0.80 + 0.24 * (k / 5.0) + (rand(k, seed=seed + 1) - 0.5) * 0.14, c_rect, -24.0 + 5.0 * k, (rand(k, seed=seed + 2) - 0.5) * 5.0) for k in range(6)]
   + [_pl_sickle_place(a, r, -1, k, 6, 0.80 + 0.24 * (k / 5.0) + (rand(k, seed=seed + 3) - 0.5) * 0.14, c_rect, -24.0 + 5.0 * k, (rand(k, seed=seed + 4) - 0.5) * 5.0) for k in range(6)]
   + [_pl_sickle_place(a, r, 1, k, 5, 0.82 + 0.22 * (k / 4.0) + (rand(k, seed=seed + 5) - 0.5) * 0.16, c_lskl, -14.0 + 4.8 * k, (rand(k, seed=seed + 6) - 0.5) * 6.0) | move(0.004 * sc, -0.006 * sc, -0.002 * sc) for k in range(5)]
@@ -363,10 +363,10 @@ def _pl_tp_wseg_wr(a, side, r, sc, l_bar, l_pri) = join(
   + [_pl_tp_feather(a, side, r, 0.70 + 0.28 * (k / 8.0), _pl_tp_ch(a, 0.70 + 0.28 * (k / 8.0), r) * 0.32, 0.000, -32.0 - 30.0 * (k / 8.0), -5.0, l_pri | scale(0.96 - 0.20 * (k / 8.0), 1.02 - 0.26 * (k / 8.0), 1.0)) for k in range(9)]
 )
 def avian_plumage_tpose_wings(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_pl_r(_pl_a(age), sex), sc=(0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)),
-  l_cov=_pl_tp_wcard(0.036 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.056 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), ("rooster_wing" if _pl_r(_pl_a(age), sex) > 0.5 else "contour"), _pl_a(age), seed + 61),
-  l_bar=_pl_tp_wcard(0.036 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.066 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), ("rooster_wing_bar" if _pl_r(_pl_a(age), sex) > 0.5 else "contour"), _pl_a(age), seed + 62),
-  l_sec=_pl_tp_wcard(0.030 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.080 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), "wing_primary", _pl_a(age), seed + 63),
-  l_pri=_pl_tp_wcard(0.028 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.096 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), "wing_primary", _pl_a(age), seed + 64)) = [
+  l_cov=_pl_tp_wcard(0.046 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.068 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), ("rooster_wing" if _pl_r(_pl_a(age), sex) > 0.5 else "contour"), _pl_a(age), seed + 61),
+  l_bar=_pl_tp_wcard(0.046 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.076 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), ("rooster_wing_bar" if _pl_r(_pl_a(age), sex) > 0.5 else "contour"), _pl_a(age), seed + 62),
+  l_sec=_pl_tp_wcard(0.038 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.092 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), "wing_primary", _pl_a(age), seed + 63),
+  l_pri=_pl_tp_wcard(0.034 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.106 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), "wing_primary", _pl_a(age), seed + 64)) = [
   _pl_tp_wseg_sh(a, 1, r, sc, l_cov, l_bar, l_sec) | phys_bind("feather", 0.58, 0.24, 0.03, "wing_shoulder_l"),
   _pl_tp_wseg_el(a, 1, r, sc, l_cov, l_bar, l_sec) | phys_bind("feather", 0.58, 0.24, 0.04, "wing_elbow_l"),
   _pl_tp_wseg_wr(a, 1, r, sc, l_bar, l_pri) | phys_bind("feather", 0.58, 0.24, 0.04, "wing_wrist_l"),
@@ -384,9 +384,9 @@ def avian_plumage_tbody_hackles(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=
   c_hkl=_pl_coat_card(0.0145 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.044 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 54, tone=("rooster_hackle" if _pl_r(_pl_a(age), sex) > 0.5 else "hackle")),
   c_mid=_pl_coat_card(0.0110 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.028 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 55, tone=("rooster_hackle" if _pl_r(_pl_a(age), sex) > 0.5 else "hackle")),
   c_crn=_pl_coat_card(0.0085 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.014 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 56, tone=("rooster_crown" if _pl_r(_pl_a(age), sex) > 0.5 else "hackle"))) = join([
-  _pl_neck_emit(a, r) | coat(c_hkl, count=580, flow=(0, 0.22, -0.975), tilt=0.997, taper=0.22, jitter=0.014, layers=1, seed=seed + 141, zmin=_pl_nkz(a, 0.02, r), zmax=_pl_nkz(a, 0.72, r), normal_transfer=0.92, root_ao=0.78, exclude=ex),
-  _pl_neck_emit(a, r) | coat(c_mid, count=420, flow=(0, 0.28, -0.960), tilt=0.997, taper=0.16, jitter=0.012, layers=1, seed=seed + 142, zmin=_pl_nkz(a, 0.52, r), zmax=_pl_hz(a, r) - 0.004, normal_transfer=0.92, root_ao=0.78, exclude=ex),
-  _pl_head_back_emit(a, r) | coat(c_crn, count=260, flow=(0, 0.48, -0.880), tilt=0.998, taper=0.12, jitter=0.010, layers=1, seed=seed + 143, zmin=_pl_hz(a, r) + 0.005, zmax=_pl_hz(a, r) + 0.036, normal_transfer=0.92, root_ao=0.76, exclude=ex),
+  _pl_neck_emit(a, r) | coat(c_hkl, count=780, flow=(0, 0.24, -0.970), tilt=0.997, taper=0.22, jitter=0.014, layers=1, seed=seed + 141, zmin=_pl_nkz(a, 0.06, r), zmax=_pl_nkz(a, 0.74, r), normal_transfer=0.92, root_ao=0.78, exclude=ex),
+  _pl_neck_emit(a, r) | coat(c_mid, count=520, flow=(0, 0.28, -0.960), tilt=0.997, taper=0.16, jitter=0.012, layers=1, seed=seed + 142, zmin=_pl_nkz(a, 0.52, r), zmax=_pl_hz(a, r) - 0.004, normal_transfer=0.92, root_ao=0.78, exclude=ex),
+  _pl_head_back_emit(a, r) | coat(c_crn, count=300, flow=(0, 0.48, -0.880), tilt=0.998, taper=0.12, jitter=0.010, layers=1, seed=seed + 143, zmin=_pl_hz(a, r) + 0.005, zmax=_pl_hz(a, r) + 0.036, normal_transfer=0.92, root_ao=0.76, exclude=ex),
 ]) | phys_bind("feather", 0.58, 0.22, 0.04, "chest")
 
 def avian_plumage_tbody_breast(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_pl_r(_pl_a(age), sex), z0=_pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)),
@@ -395,14 +395,15 @@ def avian_plumage_tbody_breast(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_
 ) | phys_bind("feather", 0.56, 0.24, 0.05, "spine")
 
 def avian_plumage_tbody_saddle(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_pl_r(_pl_a(age), sex), z0=_pl_hz0(_pl_a(age), _pl_r(_pl_a(age), sex)),
-  c_sdl=_pl_coat_card(0.015 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.054 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 57, tone=("rooster_hackle" if _pl_r(_pl_a(age), sex) > 0.5 else "contour"))) = (
-  _pl_saddle_emit(a, r) | coat(c_sdl, count=420, flow=(0, 0.72, -0.69), tilt=0.996, taper=0.20, jitter=0.016, layers=1, seed=seed + 145, zmin=z0 + 0.095, zmax=z0 + 0.25, normal_transfer=0.92, root_ao=0.78)
-) | phys_bind("feather", 0.56, 0.24, 0.05, "spine")
+  c_sdl=_pl_coat_card(0.016 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex)), 0.056 * (0.52 + 0.48 * _pl_a(age)) * (1.0 + 0.10 * _pl_r(_pl_a(age), sex))) | mat_avian_plumage_card(_pl_a(age), res=128, seed=seed + 57, tone=("rooster_hackle" if _pl_r(_pl_a(age), sex) > 0.5 else "contour"))) = join([
+  join([_pl_saddle_drape_side(a, 1, r), _pl_saddle_drape_side(a, -1, r)]) | coat(c_sdl, count=480, flow=(0, 0.72, -0.69), tilt=0.996, taper=0.20, jitter=0.016, layers=1, seed=seed + 145, zmin=z0 + 0.095, zmax=z0 + 0.25, normal_transfer=0.92, root_ao=0.78),
+  _pl_saddle_emit(a, r) | coat(c_sdl, count=340, flow=(0, 0.88, -0.47), tilt=0.997, taper=0.14, jitter=0.014, layers=1, seed=seed + 146, zmin=z0 + 0.135, zmax=z0 + 0.26, normal_transfer=0.92, root_ao=0.78),
+]) | phys_bind("feather", 0.56, 0.24, 0.05, "spine")
 
 def avian_plumage_tbody_down(age=1.0, sex="rooster", seed=1, a=_pl_a(age), r=_pl_r(_pl_a(age), sex)) = (
   join([_pl_thigh_emit(a, 1, r), _pl_thigh_emit(a, -1, r)]) | decimate(faces=200)
     | shell_fur(shells=14, height=0.0085, droop=0.0024, density=760, seed=seed + 209)
-    | mat(color=((0.06, 0.045, 0.036) if r > 0.5 else (0.18, 0.08, 0.03)), color2=((0.018, 0.014, 0.012) if r > 0.5 else (0.08, 0.035, 0.014)), roughness=0.88, sheen=0.22)
+    | mat(color=((0.06, 0.045, 0.036) if r > 0.5 else (0.36, 0.18, 0.08)), color2=((0.018, 0.014, 0.012) if r > 0.5 else (0.16, 0.07, 0.025)), roughness=0.88, sheen=0.22)
 ) | phys_bind("feather", 0.48, 0.26, 0.03, "pelvis")
 
 # ---- 8. Public Entry Point: avian_plumage(age=1.0, sex="hen", seed=1) -> 4 plumage layers with phys_bind("feather") ----

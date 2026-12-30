@@ -199,7 +199,7 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         // Rooster continuous anatomical height_blend (Naturalist Medieval PBR matched 1:1 to ref_rooster_adult.jpg).
         float3 c_breast = lerp(lerp(float3(0.006f, 0.007f, 0.009f), float3(0.020f, 0.022f, 0.026f), fc.height), float3(0.072f, 0.028f, 0.008f), fc.edge_rim * 0.42f);
         float3 c_back = lerp(float3(0.036f, 0.007f, 0.002f), float3(0.165f, 0.038f, 0.006f), saturate(fc.height + 0.16f * fc.edge_rim));
-        float3 c_hackle = lerp(float3(0.085f, 0.022f, 0.003f), float3(0.360f, 0.125f, 0.012f), saturate(0.20f + 0.58f * fc.barbs + 0.22f * fc.rachis));
+        float3 c_hackle = lerp(float3(0.125f, 0.036f, 0.004f), float3(0.460f, 0.175f, 0.016f), saturate(0.20f + 0.58f * fc.barbs + 0.22f * fc.rachis));
         float m_back = smoothstep(-0.06f, 0.34f, hy + warp_n * 0.18f) * smoothstep(0.24f, 0.50f, hz + warp_n * 0.12f);
         float m_hackle = smoothstep(0.40f, 0.64f, hz + warp_n * 0.16f) * smoothstep(0.28f, -0.08f, hy + warp_n * 0.18f);
         float m_wing = smoothstep(0.44f, 0.54f, abs(local.x) / half_h) * smoothstep(0.26f, 0.38f, hz);
@@ -207,7 +207,7 @@ public void eval_plumage_3d(RawMat m, float3 local, inout float3 n, float fp, Sh
         col = lerp(c_breast, c_back, pl_height_blend(fc.height, fc.height * 0.95f + 0.08f, max(m_back, m_wing), 0.22f));
         col = lerp(col, c_hackle, pl_height_blend(fc.height, fc.height + 0.14f, max(m_hackle, m_back * smoothstep(0.12f, 0.38f, hy)), 0.20f));
         col = lerp(col, c_back * 0.92f, pl_height_blend(fc.height, fc.height + 0.08f, smoothstep(0.74f, 0.88f, hz + warp_n * 0.08f), 0.18f));
-        col = lerp(col, lerp(float3(0.052f, 0.0030f, 0.0030f), float3(0.145f, 0.0062f, 0.0060f), pap_h), face_mask);
+        col = lerp(col, lerp(float3(0.115f, 0.008f, 0.008f), float3(0.320f, 0.018f, 0.016f), pap_h), face_mask);
     } else if (tract_mode >= 1.5f && tract_mode < 2.5f) {
         // Hen continuous anatomical height_blend (rich dark chestnut-cinnamon).
         float3 c_torso = lerp(float3(0.048f, 0.014f, 0.005f), float3(0.175f, 0.058f, 0.016f), saturate(fc.height * 0.85f + 0.20f * fc.edge_rim));

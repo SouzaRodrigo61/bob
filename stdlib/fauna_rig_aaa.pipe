@@ -246,11 +246,11 @@ def avian_rigged(p, sex="rooster", age=1.0, seed=17,
   avian_plumage_tail_rig(age=age, sex=sex, seed=seed) | bind(p, _b_tail),
 ]
 
-# ---- 4. T-Body Rigged Hero Assembly & Real-Rig Wing Folding (clean fold without armpit candy-wrapper pinch!) ----
+# ---- 4. T-Body Rigged Hero Assembly & Real-Rig Avian Sagittal Z-Fold (flush on mid-flank, 0 stick, 0 droop below thigh!) ----
 def pose_tpose_fold_wings(rig, move=(0.0, 0.0, 0.0), yaw=0.0) = pose(
   rig, move=move, pelvis=(0.0, 0.0, yaw),
-  wing_shoulder_l=(-18.0, 14.0, 68.0), wing_elbow_l=(8.0, -8.0, 16.0), wing_wrist_l=(4.0, -6.0, 10.0),
-  wing_shoulder_r=(-18.0, -14.0, -68.0), wing_elbow_r=(8.0, 8.0, -16.0), wing_wrist_r=(4.0, 6.0, -10.0),
+  wing_shoulder_l=(-68.0, 4.0, 76.0), wing_elbow_l=(0.0, 8.0, 126.0), wing_wrist_l=(0.0, -6.0, -126.0),
+  wing_shoulder_r=(-68.0, -4.0, -76.0), wing_elbow_r=(0.0, -8.0, -126.0), wing_wrist_r=(0.0, 6.0, 126.0),
 )
 
 def avian_tbody_rigged(p, sex="rooster", age=1.0, seed=17,
