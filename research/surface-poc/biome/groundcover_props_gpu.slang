@@ -65,13 +65,11 @@ static float gp_sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, flo
     float3 p = lclip.xyz / max(lclip.w, 1e-5f);
     float2 uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);
     if (uv.x < 0.01f || uv.x > 0.99f || uv.y < 0.01f || uv.y > 0.99f || p.z <= 0.0f || p.z >= 1.0f) return 1.0f;
+    float2 tx = uv * 2048.0f - 0.5f, f = frac(tx), b = (floor(tx) + 0.5f) * (1.0f / 2048.0f);
     float t = 1.0f / 2048.0f, z = p.z - bias;
-    float vis = ((z <= smap.SampleLevel(ssamp, uv, 0.0f)) ? 1.0f : 0.0f)
-              + ((z <= smap.SampleLevel(ssamp, uv + float2( t,  t), 0.0f)) ? 1.0f : 0.0f)
-              + ((z <= smap.SampleLevel(ssamp, uv + float2(-t,  t), 0.0f)) ? 1.0f : 0.0f)
-              + ((z <= smap.SampleLevel(ssamp, uv + float2( t, -t), 0.0f)) ? 1.0f : 0.0f)
-              + ((z <= smap.SampleLevel(ssamp, uv + float2(-t, -t), 0.0f)) ? 1.0f : 0.0f);
-    return vis * 0.2f;
+    float s0 = lerp((z <= smap.SampleLevel(ssamp, b, 0.0f)) ? 1.0f : 0.0f, (z <= smap.SampleLevel(ssamp, b + float2(t, 0.0f), 0.0f)) ? 1.0f : 0.0f, f.x);
+    float s1 = lerp((z <= smap.SampleLevel(ssamp, b + float2(0.0f, t), 0.0f)) ? 1.0f : 0.0f, (z <= smap.SampleLevel(ssamp, b + float2(t, t), 0.0f)) ? 1.0f : 0.0f, f.x);
+    return lerp(s0, s1, f.y);
 }
 
 [shader("compute")] [numthreads(24, 1, 1)]
@@ -139,10 +137,10 @@ static bool gp_try_emit(
     else if (arch == 1u) { if (path_dist < 0.56f || path_dist > 5.5f || on_trail > 0.54f || moist_eff < 0.36f) return false; }
     else if (arch == 2u) { if (path_dist < 0.65f || path_dist > 5.8f || on_trail > 0.44f || (!bypass_moist && moist_eff < 0.58f)) return false; }
     else if (arch == 3u) { if (path_dist < 0.72f || path_dist > 4.2f || on_trail > 0.40f || surf.sun_exposure < 0.55f) return false; }
-    else if (arch == 4u) { if (path_dist < 0.62f || path_dist > 2.6f || on_trail > 0.54f) return false; }
-    else if (arch == 5u) { if (path_dist < 0.54f || path_dist > 2.8f || on_trail > 0.68f) return false; }
+    else if (arch == 4u) { if (path_dist < 0.68f || path_dist > 4.8f || on_trail > 0.36f) return false; }
+    else if (arch == 5u) { if (path_dist < 0.60f || path_dist > 4.5f || on_trail > 0.44f) return false; }
     else if (arch == 6u) {
-        if (path_dist < 1.38f || path_dist > 13.5f || on_trail > 0.08f) return false;
+        if (path_dist < 1.32f || path_dist > 13.5f || on_trail > 0.08f) return false;
         float2 ax = float2(cos(yaw), sin(yaw)) * (0.86f * scale_m);
         float2 e0 = world_xz - ax, e1 = world_xz + ax;
         if (abs(e0.x - biome_trail_center_x(e0.y)) < 1.28f || abs(e1.x - biome_trail_center_x(e1.y)) < 1.28f) return false;
@@ -218,14 +216,14 @@ public void cs_scatter_props(
         }
     }
 
-    // 6. Fallen Logs (PROP_FALLEN_LOG): world-anchored stride 12 + ecological mushrooms (if enabled in recipe)
+    // 6. Fallen Logs (PROP_FALLEN_LOG): world-anchored stride 9 + ecological mushrooms (if enabled in recipe)
     float w6 = recipe_prop_weight(recipe, 6u);
-    if (w6 > 0.001f && (tid.x % 12u) == 4u && (tid.y % 12u) == 6u) {
-        float cs = cell * 12.0f;
-        int2 wc = int2(floor(base_xz / cs)) + int2(int(tid.x / 12u), int(tid.y / 12u));
+    if (w6 > 0.001f && (tid.x % 9u) == 4u && (tid.y % 9u) == 6u) {
+        float cs = cell * 9.0f;
+        int2 wc = int2(floor(base_xz / cs)) + int2(int(tid.x / 9u), int(tid.y / 9u));
         float2 wxz = (float2(wc) + lerp(float2(0.18f), float2(0.82f), gp_hash22(wc, seed ^ 0x71061234u))) * cs;
         float p = gp_hash21(wc, seed ^ 0x71065678u);
-        if (p < (is_far ? 0.36f : 0.56f) * w6) {
+        if (p < (is_far ? 0.36f : 0.72f) * w6) {
             float2 r2 = gp_hash22(wc, seed ^ 0x71069ABCu);
             float sc = lerp(0.62f, 1.38f, r2.x) * recipe_prop_scale(recipe, 6u);
             float yaw = r2.y * GG_TAU;
@@ -297,16 +295,16 @@ public void cs_scatter_props(
         }
     }
 
-    // 4. Fallen Twigs: world-anchored stride 5
+    // 4. Fallen Twigs: world-anchored stride 4
     float w4 = recipe_prop_weight(recipe, 4u);
-    if (w4 > 0.001f && (tid.x % 5u) == 0u && (tid.y % 5u) == 3u) {
-        float cs = cell * 5.0f;
-        int2 wc = int2(floor(base_xz / cs)) + int2(int(tid.x / 5u), int(tid.y / 5u));
+    if (w4 > 0.001f && (tid.x % 4u) == 0u && (tid.y % 4u) == 3u) {
+        float cs = cell * 4.0f;
+        int2 wc = int2(floor(base_xz / cs)) + int2(int(tid.x / 4u), int(tid.y / 4u));
         float2 wxz = (float2(wc) + lerp(float2(0.10f), float2(0.90f), gp_hash22(wc, seed ^ 0x55667799u))) * cs;
         float p = gp_hash21(wc, seed ^ 0x99AABBDDu);
-        if (p < min(0.56f * w4, 0.92f)) {
+        if (p < min(0.72f * w4, 0.94f)) {
             float2 r2 = gp_hash22(wc, seed ^ 0xDDEEFF11u);
-            float sc = lerp(0.90f, 1.75f, r2.x) * recipe_prop_scale(recipe, 4u);
+            float sc = lerp(1.05f, 1.95f, r2.x) * recipe_prop_scale(recipe, 4u);
             gp_try_emit(4u, wxz, 0.15f * sc, 0.012f, 0.85f, sc, r2.y * GG_TAU, p, r2.x, false, u, pc, recipe, clip_tex0, clip_tex1, far_tex0, far_tex1, lin_samp, out_instances, io_args);
         }
     }
@@ -318,9 +316,9 @@ public void cs_scatter_props(
         int2 wc = int2(floor(base_xz / cs)) + int2(int(tid.x / 3u), int(tid.y / 3u));
         float2 wxz = (float2(wc) + lerp(float2(0.15f), float2(0.85f), gp_hash22(wc, seed ^ 0x667788AAu))) * cs;
         float p = gp_hash21(wc, seed ^ 0xAABBCCEEu);
-        if (p < min(0.48f * w5, 0.92f)) {
+        if (p < min(0.68f * w5, 0.94f)) {
             float2 r2 = gp_hash22(wc, seed ^ 0xEEFF1122u);
-            float sc = lerp(0.65f, 1.45f, r2.x) * recipe_prop_scale(recipe, 5u);
+            float sc = lerp(0.80f, 1.65f, r2.x) * recipe_prop_scale(recipe, 5u);
             gp_try_emit(5u, wxz, 0.08f * sc, 0.012f, 0.82f, sc, r2.y * GG_TAU, p, r2.x, false, u, pc, recipe, clip_tex0, clip_tex1, far_tex0, far_tex1, lin_samp, out_instances, io_args);
         }
     }

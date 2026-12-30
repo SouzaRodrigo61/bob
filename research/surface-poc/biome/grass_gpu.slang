@@ -74,11 +74,11 @@ static float gg_sample_shadow_pcf3(Texture2D<float> smap, SamplerState ssamp, fl
     float3 p = lclip.xyz / max(lclip.w, 1e-5f);
     float2 uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);
     if (uv.x < 0.01f || uv.x > 0.99f || uv.y < 0.01f || uv.y > 0.99f || p.z <= 0.0f || p.z >= 1.0f) return 1.0f;
+    float2 tx = uv * 2048.0f - 0.5f, f = frac(tx), b = (floor(tx) + 0.5f) * (1.0f / 2048.0f);
     float t = 1.0f / 2048.0f, z = p.z - bias;
-    float vis = ((z <= smap.SampleLevel(ssamp, uv + float2( 0.0f,  t), 0.0f)) ? 1.0f : 0.0f)
-              + ((z <= smap.SampleLevel(ssamp, uv + float2( t * 0.866f, -t * 0.5f), 0.0f)) ? 1.0f : 0.0f)
-              + ((z <= smap.SampleLevel(ssamp, uv + float2(-t * 0.866f, -t * 0.5f), 0.0f)) ? 1.0f : 0.0f);
-    return vis * (1.0f / 3.0f);
+    float s0 = lerp((z <= smap.SampleLevel(ssamp, b, 0.0f)) ? 1.0f : 0.0f, (z <= smap.SampleLevel(ssamp, b + float2(t, 0.0f), 0.0f)) ? 1.0f : 0.0f, f.x);
+    float s1 = lerp((z <= smap.SampleLevel(ssamp, b + float2(0.0f, t), 0.0f)) ? 1.0f : 0.0f, (z <= smap.SampleLevel(ssamp, b + float2(t, t), 0.0f)) ? 1.0f : 0.0f, f.x);
+    return lerp(s0, s1, f.y);
 }
 
 static void gg_eval_bezier_vertex(
@@ -411,9 +411,16 @@ public float4 fs_ground(
     }
 
     half vis = 1.0h;
-    if (dist < 15.5f) {
+    if (dist < 14.0f) {
         float shd_bias = lerp(0.0028f, 0.0010f, saturate(dot(float3(N), L_f)));
-        vis = half(gg_sample_shadow_pcf3(shd_tex, shd_samp, inp.light_clip, shd_bias));
+        float shd_v = gg_sample_shadow_pcf3(shd_tex, shd_samp, inp.light_clip, shd_bias);
+        float micro_occ = 0.0f;
+        if (dist < 5.5f && w_n > 0.5f) {
+            float2 l_step = L_f.xz * (0.032f * u.near_origin_span.w);
+            float hs = near_tex1.SampleLevel(lin_samp, saturate(nuv + l_step), 0.0f).r;
+            micro_occ = saturate((hs - (t1.r + 0.032f * max(L_f.y, 0.16f))) * 34.0f) * (1.0f - smoothstep(3.5f, 5.5f, dist));
+        }
+        vis = half(shd_v * (1.0f - micro_occ * 0.68f));
     }
     half3 col = fv4_shade_biome_ground(
         alb, rgh, N, half3(V_f), half3(L_f), half(inp.clip_uv_dapple.z), vis,

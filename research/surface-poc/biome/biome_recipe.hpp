@@ -102,9 +102,9 @@ static inline BiomeRecipe make_forest_recipe() {
     r.grass_dry_col_hmin  = simd::make_float4(0.240f, 0.175f, 0.048f, 0.12f);
     r.grass_far_col_hmax  = simd::make_float4(0.036f, 0.072f, 0.015f, 0.34f);
     r.prop_weights_0_3    = simd::make_float4(1.00f, 1.00f, 1.00f, 1.00f);
-    r.prop_weights_4_7    = simd::make_float4(1.00f, 1.00f, 1.00f, 1.00f);
+    r.prop_weights_4_7    = simd::make_float4(1.45f, 1.45f, 1.25f, 1.00f);
     r.prop_scales_0_3     = simd::make_float4(1.00f, 1.00f, 1.00f, 1.00f);
-    r.prop_scales_4_7     = simd::make_float4(1.00f, 1.00f, 1.00f, 1.00f);
+    r.prop_scales_4_7     = simd::make_float4(1.32f, 1.25f, 1.05f, 1.00f);
     r.sun_col_intensity   = simd::make_float4(1.00f, 0.72f, 0.38f, 8.60f);
     r.fog_col_density     = simd::make_float4(0.16f, 0.20f, 0.26f, 0.0072f);
     r.particle_col_snow   = simd::make_float4(0.140f, 0.068f, 0.020f, 0.00f);

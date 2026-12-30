@@ -160,13 +160,13 @@ static SlotSample bf_eval_slot_mat(uint mat_id, float2 world_xz, float3 p_mat, f
         s.top_mask = c.semantic_masks.x; s.joint_mask = c.semantic_masks.y;
     } else if (mat_id == BMAT_DIRT_GRAVEL) {
         DirtGravelParams dp = defaultDirtGravelParams(seed + 23u);
-        dp.gravel_scale_m = 0.056f; dp.fine_gravel_scale_m = 0.020f; dp.gravel_coverage = 0.58f; dp.soil_dryness = 0.90f; dp.warmth = 0.78f;
+        dp.gravel_scale_m = 0.056f; dp.fine_gravel_scale_m = 0.020f; dp.gravel_coverage = 0.64f; dp.soil_dryness = 0.88f; dp.warmth = 0.78f;
         DirtGravelSample d = evalDirtGravel(p_mat, dp);
         s.albedo = d.albedo_linear.rgb * float3(0.56f, 0.45f, 0.34f);
-        s.roughness = max(d.roughness, 0.84f);
-        s.height01 = saturate((d.height_m + 0.012f) / 0.024f);
-        s.ao = 1.0f - d.semantic_masks.w * 0.48f;
-        s.grad_xz = float3(d.gradient_xyz_mag.x, 0.0f, d.gradient_xyz_mag.y) * 0.68f;
+        s.roughness = clamp(d.roughness, 0.72f, 0.94f);
+        s.height01 = saturate((d.height_m + 0.012f) / 0.022f);
+        s.ao = 1.0f - d.semantic_masks.w * 0.72f;
+        s.grad_xz = float3(d.gradient_xyz_mag.x, 0.0f, d.gradient_xyz_mag.y) * 1.45f;
     } else if (mat_id == BMAT_MOSS) {
         MossParams mp = defaultMossParams(seed + 37u);
         mp.cushion_scale_m = 0.12f; mp.rosette_scale_m = 0.044f; mp.moss_coverage = 0.88f;
@@ -174,19 +174,19 @@ static SlotSample bf_eval_slot_mat(uint mat_id, float2 world_xz, float3 p_mat, f
         MossSample m = evalMoss(p_mat, mp);
         float ml = dot(m.albedo_linear.rgb, float3(0.2126f, 0.7152f, 0.0722f));
         s.albedo = lerp(float3(ml), m.albedo_linear.rgb, 0.60f) * float3(0.72f, 0.76f, 0.44f);
-        s.roughness = max(m.roughness, 0.88f);
+        s.roughness = max(m.roughness, 0.90f);
         s.height01 = saturate((m.height_m + 0.010f) / 0.022f);
-        s.ao = lerp(0.44f, 1.0f, m.semantic_masks.w);
-        s.grad_xz = float3(m.gradient_xyz_mag.x, 0.0f, m.gradient_xyz_mag.y) * 0.52f;
+        s.ao = lerp(0.40f, 1.0f, m.semantic_masks.w);
+        s.grad_xz = float3(m.gradient_xyz_mag.x, 0.0f, m.gradient_xyz_mag.y) * 0.82f;
     } else if (mat_id == BMAT_FOREST_FLOOR) {
         ForestFloorParams fp = defaultForestFloorParams(seed + 53u);
-        fp.leaf_scale_m = 0.12f; fp.moisture = saturate(0.48f + bf.moisture * 0.35f); fp.autumn_warmth = 0.88f;
+        fp.leaf_scale_m = 0.115f; fp.moisture = saturate(0.52f + bf.moisture * 0.35f); fp.autumn_warmth = 0.90f;
         ForestFloorSample ff = evalForestFloor(p_mat, fp);
-        s.albedo = ff.albedo_linear.rgb * float3(0.60f, 0.50f, 0.38f);
-        s.roughness = clamp(ff.roughness, 0.48f, 0.82f);
-        s.height01 = saturate((ff.height_m + 0.012f) / 0.024f);
-        s.ao = lerp(0.52f, 1.0f, ff.semantic_masks.w);
-        s.grad_xz = float3(ff.gradient_xyz_mag.x, 0.0f, ff.gradient_xyz_mag.y) * 1.24f;
+        s.albedo = ff.albedo_linear.rgb * float3(0.62f, 0.51f, 0.38f);
+        s.roughness = clamp(ff.roughness * 0.84f, 0.34f, 0.88f);
+        s.height01 = saturate((ff.height_m + 0.012f) / 0.022f);
+        s.ao = lerp(0.32f, 1.0f, ff.semantic_masks.w);
+        s.grad_xz = float3(ff.gradient_xyz_mag.x, 0.0f, ff.gradient_xyz_mag.y) * 2.15f;
     } else if (mat_id == BMAT_GRANITE) {
         GraniteParams gp = defaultGraniteParams(seed + 71u);
         gp.fracture_scale_m = 0.18f; gp.warmth = 0.38f;
@@ -306,7 +306,7 @@ public SurfaceClipmapSample eval_biome_surface(
     float  h01 = lerp(tr_h01, s2.height01, w_s2);
     float3 sg  = lerp(tr_sg,  s2.grad_xz, w_s2);
     float  ao  = lerp(tr_ao,  s2.ao, w_s2) * lerp(1.0f - smoothstep(0.08f, 0.60f, (1.0f - s0.ao) * w_s0) * 0.25f, 1.0f, snow_f);
-    float3 n_world = normalize(bf.normal_geo - sg * 0.92f);
+    float3 n_world = normalize(bf.normal_geo - sg * 1.15f);
 
     // 4) ContactStamp 48B physical ground deformation (snow & mud footprints via deform_stamp.slang!)
     float deform_mask = lerp((1.0f - stone_top), saturate(w_s2 + (1.0f - w_s0) * 0.75f), snow_f);

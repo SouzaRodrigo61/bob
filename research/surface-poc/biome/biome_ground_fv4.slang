@@ -79,13 +79,21 @@ public half3 fv4_shade_biome_ground(
     BiomeRecipe recipe,
     Texture2D<float2> brdf_lut, SamplerState lin_samp
 ) {
-    // High-frequency non-periodic micro-variation for snow / far terrain
-    float det_w = max(smoothstep(20.0f, 44.0f, dist), snow_f * 0.38f);
-    if (det_w > 0.01f) {
-        float sc = lerp(2.2f, 13.5f, snow_f * (1.0f - smoothstep(12.0f, 34.0f, dist)));
-        float2 p2 = float2(world_pos.x * 0.80f - world_pos.z * 0.60f, world_pos.x * 0.60f + world_pos.z * 0.80f) * sc;
-        float n2 = bg4_fast_noise2(p2);
-        alb *= half(lerp(1.0f, 0.84f + 0.32f * n2, det_w));
+    // Analytical micro-grain & crystalline snow modulation (0 texel blocks at 30 cm close-up!)
+    float near_grain = 1.0f - smoothstep(1.8f, 6.0f, dist);
+    if (snow_f > 0.5f && near_grain > 0.01f) {
+        float g1 = bg4_fast_noise2(world_pos.xz * 58.0f + float2(1.3f, -2.7f));
+        float spark = smoothstep(0.84f, 0.98f, g1) * near_grain;
+        alb *= half(lerp(1.0f, 0.93f + 0.14f * g1, near_grain * 0.70f));
+        rgh = clamp(rgh - half(spark * 0.25f), 0.22h, 0.96h);
+        N = normalize(N + half3(half((g1 - 0.5f) * 0.14f * near_grain), 0.0h, half((0.5f - g1) * 0.12f * near_grain)));
+    } else {
+        float det_w = max(smoothstep(20.0f, 44.0f, dist), snow_f * 0.38f);
+        if (det_w > 0.01f) {
+            float sc = lerp(2.2f, 13.5f, snow_f * (1.0f - smoothstep(12.0f, 34.0f, dist)));
+            float2 p2 = float2(world_pos.x * 0.80f - world_pos.z * 0.60f, world_pos.x * 0.60f + world_pos.z * 0.80f) * sc;
+            alb *= half(lerp(1.0f, 0.84f + 0.32f * bg4_fast_noise2(p2), det_w));
+        }
     }
 
     half3 H = normalize(V + L);
@@ -93,12 +101,12 @@ public half3 fv4_shade_biome_ground(
     half NdotV = max(dot(N, V), 0.05h);
     half NdotH = saturate(dot(N, H));
     half VdotH = saturate(dot(V, H));
-    half3 F0 = half3(0.038h);
+    half3 F0 = half3(0.040h);
 
-    // Direct sun: crisp half FP16 diffuse + GGX specular (energy-balanced for high dynamic range)
-    half3 spec = lod_ggx_specular_h(NdotH, NdotV, NdotL, VdotH, rgh, F0)
-               * (1.0h - smoothstep(0.76h, 0.94h, rgh) * 0.68h);
-    half3 direct = (alb * half(LOD_INV_PI * 1.08f) + spec * 1.12h) * sun_col * (sun_int * NdotL * dapple * vis);
+    // Direct sun: crisp half FP16 diffuse + GGX specular (damp-leaf specular glint vs matte soil!)
+    half spec_damp = 1.0h - smoothstep(0.78h, 0.95h, rgh) * 0.72h;
+    half3 spec = lod_ggx_specular_h(NdotH, NdotV, NdotL, VdotH, rgh, F0) * spec_damp;
+    half3 direct = (alb * half(LOD_INV_PI * 1.10f) + spec * 1.28h) * sun_col * (sun_int * NdotL * dapple * vis);
 
     // Moss velvet sheen (only in non-snow biomes)
     half moss_w = saturate((alb.g - alb.r * 1.12h) * 12.0h) * smoothstep(0.72h, 0.88h, rgh) * half(1.0f - snow_f);
