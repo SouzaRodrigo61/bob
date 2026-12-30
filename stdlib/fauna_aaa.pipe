@@ -337,15 +337,19 @@ def _wg_core(a, side, r=0.0) = loft(
   closed=false
 )
 
+# Anatomical muscular shoulder/humerus + tapered forearm/patagium airfoil core (0 thin stick, 0 flat pasted strip).
 def _wg_core_slim(a, side, r=0.0) = loft(
   [[
     (
-      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 10.0), r) * (0.84 + 0.18 * max(0.0, cos(radians(360.0 * j / 12))))
-              + _wg_thick(a, k / 10.0, r) * 0.45 * (0.5 + 0.5 * cos(radians(360.0 * j / 12)))),
-      _bd_y(a, _wg_u(a, 16.0 * k / 10.0), r),
-      _wg_zc(a, _wg_u(a, 16.0 * k / 10.0), k / 10.0, r) + _wg_h(a, k / 10.0, r) * 0.22 + _wg_h(a, k / 10.0, r) * 0.36 * sin(radians(360.0 * j / 12))
-    ) for j in range(12)
-  ] for k in range(11)],
+      side * (_bd_rx(a, _wg_u(a, 16.0 * k / 12.0), r) * (0.76 + 0.24 * max(0.0, cos(radians(360.0 * j / 16))))
+              + _wg_thick(a, k / 12.0, r) * (0.68 + 0.62 * cos(radians(360.0 * j / 16)))
+              * (1.18 - 0.35 * (k / 12.0)) * (1.0 - 0.22 * max(0.0, sin(radians(360.0 * j / 16))))),
+      _bd_y(a, _wg_u(a, 16.0 * k / 12.0), r),
+      _wg_zc(a, _wg_u(a, 16.0 * k / 12.0), k / 12.0, r)
+        + _wg_h(a, k / 12.0, r) * (0.14 + 0.68 * sin(radians(360.0 * j / 16))
+        * (0.95 if sin(radians(360.0 * j / 16)) >= 0.0 else 0.78))
+    ) for j in range(16)
+  ] for k in range(13)],
   closed=false
 )
 
