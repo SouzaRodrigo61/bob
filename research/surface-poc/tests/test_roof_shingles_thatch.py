@@ -190,8 +190,8 @@ def eval_batch(
     style_id: int = 0,
     mode: int = 0,
     wetness: float = 0.0,
-    wear: float = 0.48,
-    moss_cover: float = 0.52,
+    wear: float = 0.45,
+    moss_cover: float = 0.50,
     dust: float = 0.14,
     scale_m: float = 0.90,
 ) -> List[SampleOut]:
