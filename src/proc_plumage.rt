@@ -110,55 +110,47 @@ struct FeatherCell {
 }
 
 #[inline(never)]
-fn eval_feather_grid(u: Real, v: Real, barb_freq: Real, warp_v: Real) -> FeatherCell {
+fn eval_feather_grid(u: Real, v: Real, barb_freq: Real, warp_v: Real, tip_sharp: Real) -> FeatherCell {
     let mut best = FeatherCell {
         height: rl(0.0), barbs: rl(0.5), rachis: rl(0.0),
         edge_rim: rl(0.0), cell_id: rl(0.5), dh_x: rl(0.0), dh_y: rl(0.0),
     };
-    let mut best_score = rl(-1.0);
-    let by = v.floor().to_i64_in();
+    let (mut best_score, by) = (rl(-1.0), v.floor().to_i64_in());
+    let (w_base, w_taper) = (rl(0.56) - rl(0.16) * tip_sharp, rl(0.46) + rl(0.30) * tip_sharp);
     let mut ry: i64 = -1;
     while ry <= 0 {
         let cy = by.wrapping_add(ry);
-        let stagger = if (cy & 1) != 0 { rl(0.5) } else { rl(0.0) };
-        let ux = u + stagger;
+        let ux = u + if (cy & 1) != 0 { rl(0.5) } else { rl(0.0) };
         let cx0 = ux.floor().to_i64_in();
         let mut rx: i64 = -1;
         while rx <= 1 {
             let cx = cx0.wrapping_add(rx);
-            let h0 = pl_hash3(cx, cy, 17);
-            let h1 = pl_hash3(cx, cy, 31);
-            let h2 = pl_hash3(cx, cy, 47);
+            let (h0, h1, h2) = (pl_hash3(cx, cy, 17), pl_hash3(cx, cy, 31), pl_hash3(cx, cy, 47));
             let lu = ux - (rl(cx as f64) + rl(0.5) + (h0 - rl(0.5)) * rl(0.16));
             let lv = (v - (rl(cy as f64) + (h1 - rl(0.5)) * rl(0.14))) / (rl(1.35) + rl(0.25) * h2);
             if lv >= rl(0.0) && lv <= rl(1.08) {
-                let wp = fmax(rl(0.54) * (rl(1.0) - rl(0.52) * lv * lv) * sstep(rl(0.0), rl(0.14), lv), rl(0.04));
+                let wp = fmax(w_base * (rl(1.0) - w_taper * lv * lv) * sstep(rl(0.0), rl(0.14), lv), rl(0.03));
                 let au = lu.abs() / wp;
-                let tip_m = sstep(rl(1.04), rl(0.72), lv);
-                let vane = sstep(rl(1.05), rl(0.58), au) * sstep(rl(0.0), rl(0.12), lv) * tip_m;
+                let vane = sstep(rl(1.05), rl(0.56), au) * sstep(rl(0.0), rl(0.12), lv) * sstep(rl(1.04), rl(0.70), lv);
                 if vane > rl(1e-4) {
-                    let rachis = (-lu * lu * rl(240.0)).exp() * (rl(1.0) - rl(0.45) * lv) * vane;
+                    let rachis = (-lu * lu * rl(240.0)).exp() * (rl(1.0) - rl(0.42) * lv) * vane;
                     let bp = (lu.abs() * rl(1.18) - lv * rl(0.82)) * barb_freq + warp_v * rl(3.2) + h0 * rl(6.283);
                     let (sb, cb) = (bp.sin(), bp.cos());
                     let barbs = rl(0.5) + rl(0.5) * sb;
-                    let notch = sstep(rl(0.65), rl(1.02), au) * (rl(0.35) + rl(0.65) * barbs);
-                    let h_val = clamp((rl(0.42) + rl(0.46) * lv + rl(0.12) * barbs + rl(0.20) * rachis - rl(0.18) * notch) * vane, rl(0.0), rl(1.0));
-                    let score = h_val + rl(ry as f64) * rl(0.22) + rl(0.08) * h2;
+                    let notch = sstep(rl(0.64), rl(1.02), au) * (rl(0.35) + rl(0.65) * barbs);
+                    let sh_ao = rl(0.42) + rl(0.48) * sstep(rl(0.04), rl(0.80), lv);
+                    let h_val = clamp((sh_ao + rl(0.07) * barbs + rl(0.16) * rachis - rl(0.14) * notch) * vane, rl(0.0), rl(1.0));
+                    let score = h_val + rl(ry as f64) * rl(0.24) + rl(0.08) * h2;
                     if score > best_score {
                         best_score = score;
                         best.height = h_val;
                         best.barbs = barbs;
                         best.rachis = rachis;
-                        best.edge_rim = sstep(rl(0.55), rl(0.96), fmax(au, lv * rl(0.96))) * vane;
+                        best.edge_rim = sstep(rl(0.54), rl(0.96), fmax(au, lv * rl(0.96))) * vane;
                         best.cell_id = h0;
                         let sgn_u = if lu >= rl(0.0) { rl(1.0) } else { rl(-1.0) };
-                        let dbu = cb * sgn_u * rl(1.18) * rl(0.28) * vane;
-                        let dbv = -cb * rl(0.82) * rl(0.24) * vane;
-                        let dru = -lu * rl(480.0) * rachis * rl(0.04);
-                        let ddu = -lu * rl(1.35) * vane;
-                        let ddv = (rl(0.65) - rl(1.1) * lv) * vane;
-                        best.dh_x = dbu + dru + ddu;
-                        best.dh_y = dbv + ddv;
+                        best.dh_x = cb * sgn_u * rl(1.18) * rl(0.20) * vane - lu * rl(480.0) * rachis * rl(0.045) - lu * rl(1.45) * vane;
+                        best.dh_y = -cb * rl(0.82) * rl(0.18) * vane + (rl(0.72) - rl(1.15) * lv) * vane;
                     }
                 }
             }
@@ -180,17 +172,15 @@ pub struct PlumageOut {
 
 #[inline(never)]
 pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: Real, uv: &[V3; 3]) -> PlumageOut {
-    let scale = fmax(m.shader_scale, rl(4.0));
-    let bump = fmax(m.bump, rl(0.0));
-    let tract_mode = m.snow;
-    let half_h = fmax(half_h_in, rl(1e-4));
-    let hz = clamp(rl(0.5) + rl(0.5) * local.z / half_h, rl(0.0), rl(1.0));
-    let hy = local.y / half_h;
+    let (scale, bump, tract_mode, half_h) = (fmax(m.shader_scale, rl(4.0)), fmax(m.bump, rl(0.0)), m.snow, fmax(half_h_in, rl(1e-4)));
+    let (hz, hy) = (clamp(rl(0.5) + rl(0.5) * local.z / half_h, rl(0.0), rl(1.0)), local.y / half_h);
     let is_card = m.double_sided && m.alpha_cutoff > rl(0.0);
     let mut n = n_in;
 
-    let neck_w = sstep(rl(0.46), rl(0.72), hz) * sstep(rl(0.32), rl(-0.05), hy);
-    let flow_dir = vf(0.0, 0.74, -0.67).lerp(vf(0.0, 0.26, -0.965), neck_w).norm_in();
+    let neck_w = sstep(rl(0.46), rl(0.72), hz) * sstep(rl(0.36), rl(-0.08), hy);
+    let crown_w = sstep(rl(0.78), rl(0.92), hz);
+    let hackle_w = neck_w * (rl(1.0) - crown_w);
+    let flow_dir = vf(0.0, 0.78, -0.625).lerp(vf(0.0, 0.22, -0.975), neck_w).lerp(vf(0.0, 0.86, -0.51), crown_w).norm_in();
     let f_proj = flow_dir.sub(n.mul(flow_dir.dot(n)));
     let mut t_flow = if f_proj.len2() > rl(1e-6) { f_proj.norm_in() } else { n.cross(vf(1.0, 0.0, 0.0)).norm_in() };
     let mut b_side = n.cross(t_flow).norm_in();
@@ -199,19 +189,20 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
         b_side = unit_or_z(uv[1]);
     }
 
-    let local_scale = scale * (rl(1.0) + rl(1.2) * sstep(rl(0.72), rl(0.92), hz));
+    let local_scale = scale * (rl(1.0) + rl(1.55) * crown_w);
+    let u_scale = local_scale * (rl(0.95) + rl(0.55) * hackle_w);
+    let v_scale = local_scale * (rl(0.72) - rl(0.20) * hackle_w);
     let warp_n = pl_fbm3(local.mul(local_scale * rl(0.35)).add(vf(3.1, 7.4, 1.9)), 3) - rl(0.5);
     let fine_n = pl_fbm3(local.mul(local_scale * rl(1.4)).add(vf(9.2, 2.7, 5.3)), 2);
     let fc = if is_card && uv[0].z > rl(0.0) {
-        eval_feather_grid((uv[0].x - rl(0.5)) * rl(2.2), uv[0].y * rl(1.4), rl(46.0), warp_n * rl(0.4))
+        eval_feather_grid((uv[0].x - rl(0.5)) * rl(2.2), uv[0].y * rl(1.4), rl(58.0), warp_n * rl(0.4), rl(0.25))
     } else {
-        let v_along = (local.y * rl(0.72) - local.z * rl(0.69)) * local_scale * rl(0.64) + warp_n * rl(0.22);
-        let u_d = local.x * local_scale + warp_n * rl(0.18);
-        let u_l = (local.z * rl(0.72) + local.y * rl(0.69)) * local_scale + warp_n * rl(0.18);
-        let fc_d = eval_feather_grid(u_d, v_along, rl(42.0), warp_n);
-        let fc_l = eval_feather_grid(u_l, v_along, rl(42.0), warp_n);
-        let side_w = sstep(rl(0.32), rl(0.76), n.x.abs());
-        let bl = pl_height_blend(fc_d.height, fc_l.height, side_w, rl(0.18));
+        let v_along = (local.y * (rl(0.74) - rl(0.42) * hackle_w) - local.z * (rl(0.67) + rl(0.28) * hackle_w)) * v_scale + warp_n * rl(0.22);
+        let u_d = local.x * u_scale + warp_n * rl(0.18);
+        let u_l = (local.z * rl(0.72) + local.y * rl(0.69)) * u_scale + warp_n * rl(0.18);
+        let fc_d = eval_feather_grid(u_d, v_along, rl(62.0), warp_n, hackle_w);
+        let fc_l = eval_feather_grid(u_l, v_along, rl(62.0), warp_n, hackle_w);
+        let bl = pl_height_blend(fc_d.height, fc_l.height, sstep(rl(0.30), rl(0.74), n.x.abs()), rl(0.18));
         FeatherCell {
             height: fc_d.height + (fc_l.height - fc_d.height) * bl,
             barbs: fc_d.barbs + (fc_l.barbs - fc_d.barbs) * bl,
@@ -223,52 +214,53 @@ pub fn eval_plumage_3d(m: &Material, local: V3, n_in: V3, half_h_in: Real, fp: R
         }
     };
 
-    let mut col = m.color.lerp(m.color2, clamp(rl(0.20) + rl(0.55) * fc.height + rl(0.25) * fc.edge_rim, rl(0.0), rl(1.0)));
+    let mut col = m.color.lerp(m.color2, clamp(rl(0.18) + rl(0.58) * fc.height + rl(0.24) * fc.edge_rim, rl(0.0), rl(1.0)));
     let mut face_mask = rl(0.0);
     let (p0g, p0v) = pl_noise3(local.mul(rl(460.0)));
     let (p1g, p1v) = pl_noise3(local.mul(rl(1080.0)).add(vf(5.3, 2.1, 8.7)));
     let pap_h = sstep(rl(0.18), rl(0.84), rl(0.56) * p0v + rl(0.44) * p1v);
     let pap_g = p0g.mul(rl(0.55)).add(p1g.mul(rl(0.85)));
     if tract_mode > rl(0.5) && tract_mode < rl(1.5) {
-        let mut c_breast = vf(0.012, 0.015, 0.020).lerp(vf(0.036, 0.042, 0.050), fc.height);
-        c_breast = c_breast.lerp(vf(0.16, 0.062, 0.018), fc.edge_rim * rl(0.58));
-        let c_back = vf(0.045, 0.010, 0.004).lerp(vf(0.145, 0.034, 0.008), clamp(fc.height + rl(0.16) * fc.edge_rim, rl(0.0), rl(1.0)));
-        let c_hackle = vf(0.085, 0.018, 0.003).lerp(vf(0.34, 0.115, 0.012), clamp(rl(0.25) + rl(0.55) * fc.barbs + rl(0.20) * fc.rachis, rl(0.0), rl(1.0)));
-        let c_crown = vf(0.075, 0.014, 0.003).lerp(vf(0.24, 0.062, 0.008), fc.height);
-        let m_back = sstep(rl(-0.08), rl(0.38), hy + warp_n * rl(0.22)) * sstep(rl(0.24), rl(0.54), hz + warp_n * rl(0.16));
-        let m_hackle = sstep(rl(0.42), rl(0.68), hz + warp_n * rl(0.18)) * sstep(rl(0.28), rl(-0.10), hy + warp_n * rl(0.20));
-        let m_crown = sstep(rl(0.74), rl(0.90), hz + warp_n * rl(0.10));
-        face_mask = sstep(rl(0.76), rl(0.85), hz) * sstep(rl(-0.15), rl(-0.32), hy);
+        let c_breast = vf(0.008, 0.015, 0.013).lerp(vf(0.026, 0.048, 0.040), fc.height).lerp(vf(0.15, 0.052, 0.012), fc.edge_rim * rl(0.46));
+        let c_back = vf(0.058, 0.012, 0.004).lerp(vf(0.22, 0.054, 0.010), clamp(fc.height + rl(0.18) * fc.edge_rim, rl(0.0), rl(1.0)));
+        let c_hackle = vf(0.11, 0.024, 0.004).lerp(vf(0.44, 0.145, 0.015), clamp(rl(0.24) + rl(0.54) * fc.barbs + rl(0.22) * fc.rachis, rl(0.0), rl(1.0)));
+        let c_crown = vf(0.085, 0.016, 0.003).lerp(vf(0.28, 0.075, 0.009), fc.height);
+        let m_back = sstep(rl(-0.18), rl(0.28), hy + warp_n * rl(0.22)) * sstep(rl(0.20), rl(0.46), hz + warp_n * rl(0.16));
+        let m_hackle = sstep(rl(0.38), rl(0.64), hz + warp_n * rl(0.20)) * sstep(rl(0.38), rl(-0.10), hy + warp_n * rl(0.20));
+        let m_crown = sstep(rl(0.78), rl(0.91), hz + warp_n * rl(0.10));
+        let face_raw = sstep(rl(0.81), rl(0.88), hz) * sstep(rl(0.95), rl(0.89), hz) * sstep(rl(-0.34), rl(-0.56), hy) * sstep(rl(0.28), rl(-0.10), n.y);
+        face_mask = pl_height_blend(fc.height * rl(0.85), rl(0.35) + rl(0.35) * pap_h, face_raw, rl(0.20));
         col = c_breast.lerp(c_back, pl_height_blend(fc.height, fc.height * rl(0.95) + rl(0.08), m_back, rl(0.22)));
-        col = col.lerp(c_hackle, pl_height_blend(fc.height, fc.height + rl(0.12), m_hackle, rl(0.20)));
+        col = col.lerp(c_hackle, pl_height_blend(fc.height, fc.height + rl(0.14), m_hackle, rl(0.20)));
         col = col.lerp(c_crown, pl_height_blend(fc.height, fc.height + rl(0.06), m_crown, rl(0.18)));
-        col = col.lerp(vf(0.058, 0.0020, 0.0024).lerp(vf(0.28, 0.0055, 0.0068), pap_h), face_mask);
+        col = col.lerp(vf(0.068, 0.0030, 0.0034).lerp(vf(0.26, 0.0085, 0.0095), pap_h), face_mask);
     } else if tract_mode >= rl(1.5) {
-        let c_torso = vf(0.048, 0.014, 0.005).lerp(vf(0.175, 0.058, 0.016), clamp(fc.height * rl(0.85) + rl(0.20) * fc.edge_rim, rl(0.0), rl(1.0)));
-        let c_neck = vf(0.062, 0.018, 0.005).lerp(vf(0.24, 0.085, 0.022), clamp(rl(0.25) + rl(0.52) * fc.barbs + rl(0.20) * fc.rachis, rl(0.0), rl(1.0)));
-        let c_belly = vf(0.065, 0.022, 0.007).lerp(vf(0.19, 0.072, 0.024), fc.height);
-        let m_neck = sstep(rl(0.48), rl(0.74), hz + warp_n * rl(0.16));
+        let c_torso = vf(0.050, 0.015, 0.005).lerp(vf(0.195, 0.066, 0.017), clamp(fc.height * rl(0.86) + rl(0.22) * fc.edge_rim, rl(0.0), rl(1.0)));
+        let c_neck = vf(0.072, 0.021, 0.006).lerp(vf(0.27, 0.098, 0.024), clamp(rl(0.24) + rl(0.52) * fc.barbs + rl(0.24) * fc.rachis, rl(0.0), rl(1.0)));
+        let c_belly = vf(0.068, 0.024, 0.007).lerp(vf(0.21, 0.080, 0.026), fc.height);
+        let m_neck = sstep(rl(0.46), rl(0.72), hz + warp_n * rl(0.18));
         let m_belly = sstep(rl(0.34), rl(0.14), hz + warp_n * rl(0.14));
-        face_mask = sstep(rl(0.76), rl(0.85), hz) * sstep(rl(-0.18), rl(-0.35), hy) * rl(0.88);
-        col = c_torso.lerp(c_neck, pl_height_blend(fc.height, fc.height + rl(0.10), m_neck, rl(0.22)));
+        let face_raw = sstep(rl(0.81), rl(0.88), hz) * sstep(rl(0.95), rl(0.89), hz) * sstep(rl(-0.36), rl(-0.58), hy) * sstep(rl(0.28), rl(-0.10), n.y) * rl(0.92);
+        face_mask = pl_height_blend(fc.height * rl(0.85), rl(0.35) + rl(0.35) * pap_h, face_raw, rl(0.20));
+        col = c_torso.lerp(c_neck, pl_height_blend(fc.height, fc.height + rl(0.12), m_neck, rl(0.22)));
         col = col.lerp(c_belly, pl_height_blend(fc.height, fc.height + rl(0.06), m_belly, rl(0.24)));
-        col = col.lerp(vf(0.060, 0.0024, 0.0028).lerp(vf(0.27, 0.0062, 0.0074), pap_h), face_mask);
+        col = col.lerp(vf(0.068, 0.0034, 0.0038).lerp(vf(0.25, 0.0092, 0.0102), pap_h), face_mask);
     }
 
-    let ao_f = rl(0.64) + rl(0.40) * clamp(fc.height * rl(0.85) + rl(0.15) * fine_n, rl(0.0), rl(1.0));
-    let root_ao = ao_f + ((rl(0.72) + rl(0.30) * pap_h) - ao_f) * face_mask;
+    let ao_f = rl(0.52) + rl(0.54) * clamp(fc.height * rl(0.88) + rl(0.12) * fine_n, rl(0.0), rl(1.0));
+    let root_ao = ao_f + ((rl(0.76) + rl(0.26) * pap_h) - ao_f) * face_mask;
     let cv_f = rl(0.88) + rl(0.24) * fc.cell_id;
     let cell_var = cv_f + (rl(1.0) - cv_f) * face_mask;
     let base = col.mul(root_ao * cell_var);
     let r_f = clamp(m.roughness + (rl(0.5) - fc.barbs) * rl(0.16) - fc.rachis * rl(0.12), rl(0.24), rl(0.92));
-    let rough = r_f + ((rl(0.36) - rl(0.12) * pap_h) - r_f) * face_mask;
-    let sheen = -fmax(m.sheen, rl(0.14)) * (rl(1.0) - face_mask);
-    let asp = rl(0.62) + (rl(1.0) - rl(0.62)) * face_mask;
+    let rough = r_f + ((rl(0.48) - rl(0.10) * pap_h) - r_f) * face_mask;
+    let sheen = -fmax(m.sheen, rl(0.18)) * (rl(1.0) - face_mask);
+    let asp = rl(0.56) + (rl(1.0) - rl(0.56)) * face_mask;
     if bump > rl(0.0) {
         let aa = clamp(rl(1.0) - fp * scale * rl(0.30), rl(0.0), rl(1.0));
-        let (dpx, dpy) = (pap_g.dot(b_side) * rl(0.62), pap_g.dot(t_flow) * rl(0.62));
+        let (dpx, dpy) = (pap_g.dot(b_side) * rl(0.56), pap_g.dot(t_flow) * rl(0.56));
         let (dhx, dhy) = (fc.dh_x + (dpx - fc.dh_x) * face_mask, fc.dh_y + (dpy - fc.dh_y) * face_mask);
-        n = pl_rnm_perturb(n, b_side, t_flow, dhx, dhy, bump * rl(0.55) * aa);
+        n = pl_rnm_perturb(n, b_side, t_flow, dhx, dhy, bump * rl(0.62) * aa);
     }
     PlumageOut { base, rough, sheen, asp, bt: t_flow, n }
 }
