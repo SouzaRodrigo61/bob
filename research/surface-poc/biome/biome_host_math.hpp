@@ -14,14 +14,21 @@
 
 static constexpr uint32_t kWidth = 1920, kHeight = 1080;
 static constexpr uint32_t kClipSize = 2048, kFarClipSize = 1024, kShadowSize = 2048, kPropMatSize = 512;
-static constexpr uint32_t kMeshResNear = 160, kMeshResFar = 96;
+static constexpr uint32_t kGeoMaskSize = 512, kGeoThermalPasses = 10, kBrdfLutSize = 64;
+static constexpr uint32_t kMeshResNear = 96, kMeshResFar = 64;
 static constexpr uint32_t kMaxPerTier = 131072;
 static constexpr uint32_t kPropGridW = 144, kPropGridH = 144, kMaxPerPropBucket = 1536;
 static constexpr uint32_t kLeafCount = 4096, kMaxImpulses = 16;
 
+struct GeoBakeParams {
+    simd::float2 origin_xz; float span_m;
+    uint32_t grid_size, seed; float relief_scale, cell_m; uint32_t pass_idx;
+};
+
 struct ClipmapBakeParams {
     simd::float2 origin_xz; float span_m;
     uint32_t tex_size, seed; float wetness, puddle_level; uint32_t stamp_count;
+    simd::float4 geo_origin_span; // xy = geo origin_xz, z = geo span_m, w = 1 / geo_span_m
 };
 
 struct PropMatBakeParams { uint32_t tex_size, seed, mat_id, _pad0; };
@@ -129,8 +136,8 @@ static inline GrassFrameUniforms make_frame_uniforms(
     simd::float4x4 LP = make_ortho(-9.0f, 9.0f, -9.0f, 9.0f, 1.0f, 42.0f);
 
     float fog_d = (fog_override >= 0.0f) ? fog_override : recipe.fog_col_density.w;
-    float exp_v = 1.32f * (1.0f - snow_f) + 1.05f * snow_f;
-    float amb_v = 0.44f * (1.0f - snow_f) + 0.56f * snow_f;
+    float exp_v = 1.42f * (1.0f - snow_f) + 1.06f * snow_f;
+    float amb_v = 0.38f * (1.0f - snow_f) + 0.56f * snow_f;
 
     GrassFrameUniforms g = {};
     g.view_proj        = VP;
@@ -181,6 +188,16 @@ static inline GrassCascadeParams make_grass_cascade(simd::float3 eye, simd::floa
 }
 
 // Populates biome_metrics.json with GPU timings, species counts, and active biome recipe name.
+
+static inline PropScatterConfig make_prop_scatter_cfg(const GrassFrameUniforms& u, uint32_t seed, float cell_m, float dmin, float dmax, bool is_far) {
+    float span = (float)kPropGridW * cell_m;
+    simd::float2 f_xz = simd::make_float2(u.camera_fwd_time.x, u.camera_fwd_time.z);
+    float fl = simd::length(f_xz); f_xz = (fl > 1e-4f) ? (f_xz / fl) : simd::make_float2(0.0f, -1.0f);
+    simd::float2 ctr = simd::make_float2(u.camera_pos_exp.x, u.camera_pos_exp.z) + f_xz * (span * 0.42f);
+    return { simd::make_float4(ctr.x - span * 0.5f, ctr.y - span * 0.5f, cell_m, dmax),
+             simd::make_uint4(kPropGridW, kPropGridH, kMaxPerPropBucket, seed),
+             simd::make_float4(dmin, is_far ? 1.0f : 0.0f, 0.0f, 0.0f) };
+}
 
 static inline double percentile(std::vector<double> v, double p) {
     if (v.empty()) return 0.0;

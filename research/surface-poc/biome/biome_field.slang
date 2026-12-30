@@ -6,6 +6,7 @@
 module biome_field;
 
 import biome_recipe;
+import geology_field;
 import surface_blend;
 import surface_wetness;
 import surface_lod;
@@ -33,6 +34,7 @@ public struct ClipmapBakeParams {
     public uint   tex_size, seed;
     public float  wetness, puddle_level;
     public uint   stamp_count;
+    public float4 geo_origin_span;
 };
 
 static uint bf_pcg(uint v) {
@@ -77,54 +79,23 @@ static float bf_ridged2(float2 p, uint seed) {
 }
 
 public float biome_trail_center_x(float z) {
-    return 0.65f * sin(z * 0.25f + 0.30f) + 0.26f * sin(z * 0.56f - 0.90f);
-}
-
-static float biome_macro_height(float2 xz, uint seed, float relief_scale, out float out_path_dist, out float out_path_mask) {
-    float cx = biome_trail_center_x(xz.y);
-    float wobble = (bf_fbm2(xz * 0.62f, seed ^ 0x1A2B3C4Du) - 0.5f) * 0.72f;
-    out_path_dist = max(abs(xz.x - cx) + wobble * 0.72f, 0.0f);
-    float half_w = 0.94f + (bf_vnoise2(float2(xz.y * 0.42f, 1.7f), seed ^ 0x71u) - 0.5f) * 0.30f;
-    out_path_mask = 1.0f - smoothstep(half_w * 0.52f, half_w * 1.36f, out_path_dist);
-
-    float crown = exp(-pow(out_path_dist / max(half_w * 0.68f, 0.2f), 2.0f)) * 0.036f;
-    float rut   = exp(-pow((out_path_dist - half_w * 0.82f) / 0.28f, 2.0f)) * 0.052f;
-    float bank  = smoothstep(half_w * 0.78f, half_w + 3.0f, out_path_dist);
-    float asym  = lerp(1.35f, 0.78f, smoothstep(-3.0f, 3.0f, xz.x));
-    float bank_h = bank * bank * asym * (0.48f + 0.48f * bf_fbm2(xz * 0.26f, seed ^ 0x55AA33u)) * relief_scale;
-    float slope_z = 0.078f * max(-xz.y + 2.5f, 0.0f) + 0.080f * sin(xz.y * 0.24f + xz.x * 0.12f);
-    float swell = (bf_fbm2(xz * 0.68f, seed ^ 0x998877u) - 0.5f) * 0.11f * (1.0f - out_path_mask * 0.60f);
-
-    // Extra ridged crags strictly proportional to (relief_scale - 1.0), so relief_scale=1.0 is bit-identical to Forest
-    float ridge_extra = max(relief_scale - 1.0f, 0.0f);
-    float crag = 0.0f;
-    if (ridge_extra > 0.01f) {
-        float crag_m = smoothstep(2.1f, 7.8f, out_path_dist);
-        float cliff_r = bf_ridged2(xz * 0.16f + float2(1.4f, -2.1f), seed ^ 0xA1B2C3u);
-        float ledge_r = bf_fbm2(xz * 0.44f + float2(-3.2f, 1.7f), seed ^ 0xD4E5F6u);
-        crag = crag_m * ridge_extra * (cliff_r * 2.10f + (ledge_r - 0.45f) * 0.70f);
-    }
-
-    float valley_w = smoothstep(5.5f, 42.0f, out_path_dist);
-    float valley_h = valley_w * valley_w * (2.6f + 6.5f * bf_fbm2(xz * 0.024f + float2(1.7f, -2.3f), seed ^ 0x771234u))
-                   * lerp(1.0f, 1.95f, saturate(ridge_extra * 0.75f));
-    return slope_z + crown - rut + bank_h + swell + crag + valley_h;
+    return geo_trail_center_x(z);
 }
 
 public BiomeFieldEval eval_biome_field(float2 world_xz, uint seed, BiomeRecipe r) {
     float rel = max(r.terrain_cover_rules.z, 0.5f);
     float pd = 0.0f, pm = 0.0f, dt = 0.0f, pt = 0.0f;
-    float h0 = biome_macro_height(world_xz, seed, rel, pd, pm);
+    float h0 = geo_eval_macro_height(world_xz, seed, rel, r.geology, pd, pm);
     float eps = 0.07f;
-    float hx = biome_macro_height(world_xz + float2(eps, 0.0f), seed, rel, dt, pt);
-    float hz = biome_macro_height(world_xz + float2(0.0f, eps), seed, rel, dt, pt);
+    float hx = geo_eval_macro_height(world_xz + float2(eps, 0.0f), seed, rel, r.geology, dt, pt);
+    float hz = geo_eval_macro_height(world_xz + float2(0.0f, eps), seed, rel, r.geology, dt, pt);
     float3 n_geo = normalize(float3(-(hx - h0) / eps, 1.0f, -(hz - h0) / eps));
 
     float h_avg = 0.25f * (
-        biome_macro_height(world_xz + float2(0.28f, 0.0f), seed, rel, dt, pt) +
-        biome_macro_height(world_xz - float2(0.28f, 0.0f), seed, rel, dt, pt) +
-        biome_macro_height(world_xz + float2(0.0f, 0.28f), seed, rel, dt, pt) +
-        biome_macro_height(world_xz - float2(0.0f, 0.28f), seed, rel, dt, pt)
+        geo_eval_macro_height(world_xz + float2(0.28f, 0.0f), seed, rel, r.geology, dt, pt) +
+        geo_eval_macro_height(world_xz - float2(0.28f, 0.0f), seed, rel, r.geology, dt, pt) +
+        geo_eval_macro_height(world_xz + float2(0.0f, 0.28f), seed, rel, r.geology, dt, pt) +
+        geo_eval_macro_height(world_xz - float2(0.0f, 0.28f), seed, rel, r.geology, dt, pt)
     );
     float cavity = saturate((h_avg - h0) * 7.5f + smoothstep(0.55f, 1.10f, pd) * (1.0f - smoothstep(1.10f, 1.55f, pd)) * 0.55f);
     float moist_n = bf_fbm2(world_xz * 0.42f + float2(3.1f, -5.4f), seed ^ 0x334455u);
@@ -143,6 +114,13 @@ public float eval_biome_moisture_fast(float2 world_xz, uint seed) {
 public float eval_biome_sun_fast(float2 world_xz, uint seed, float sun_canopy_min = 0.16f) {
     float pm = 1.0f - smoothstep(0.65f, 1.35f, abs(world_xz.x - biome_trail_center_x(world_xz.y)));
     float c  = bf_fbm2(world_xz * 0.36f + float2(-1.8f, 2.1f), seed ^ 0xCAFEBABEu);
+    return saturate(lerp(sun_canopy_min, 1.00f, smoothstep(0.20f, 0.64f, c + pm * 0.16f)));
+}
+
+public float eval_biome_sun_1oct(float2 world_xz, uint seed, float sun_canopy_min = 0.16f) {
+    float pm = 1.0f - smoothstep(0.65f, 1.35f, abs(world_xz.x - biome_trail_center_x(world_xz.y)));
+    float c  = bf_vnoise2(world_xz * 0.42f + float2(-1.8f, 2.1f), seed ^ 0xCAFEBABEu) * 0.72f
+             + bf_vnoise2(world_xz * 0.95f + float2(3.4f, -2.7f), seed ^ 0xB10EA1u) * 0.28f;
     return saturate(lerp(sun_canopy_min, 1.00f, smoothstep(0.20f, 0.64f, c + pm * 0.16f)));
 }
 
@@ -220,32 +198,33 @@ static SlotSample bf_eval_slot_mat(uint mat_id, float2 world_xz, float3 p_mat, f
         s.ao = lerp(0.46f, 1.0f, 1.0f - g.semantic_masks.w * 0.65f);
         s.grad_xz = float3(g.gradient_xyz_mag.x, 0.0f, g.gradient_xyz_mag.z) * 1.15f;
         s.top_mask = 1.0f;
-    } else { // BMAT_ALPINE_SNOW (rotated non-periodic warp + crisp crystalline snow micro-grain!)
+    } else { // BMAT_ALPINE_SNOW (rotated non-periodic warp + wind-carved sastrugi + crisp crystalline snow micro-grain!)
         float2 rot_xz = float2(world_xz.x * 0.80f - world_xz.y * 0.60f, world_xz.x * 0.60f + world_xz.y * 0.80f);
         float2 snow_warp = float2(
             bf_fbm2(world_xz * 0.14f + float2(2.1f, -3.7f), seed ^ 0x5A11u) - 0.5f,
             bf_fbm2(world_xz * 0.14f + float2(-4.3f, 1.9f), seed ^ 0x5A22u) - 0.5f
-        ) * 1.45f + warp_m * 1.15f;
-        float2 suv = frac(rot_xz * 0.11f + snow_warp);
+        ) * 1.65f + warp_m * 1.35f;
+        float2 suv = frac(rot_xz * 0.09f + snow_warp);
         AlpineSnowSample sn = bridge_eval_alpine_snow(suv, seed + 89u);
-        float macro_s = bf_fbm2(world_xz * 0.55f + float2(7.1f, -2.3f), seed ^ 0x5A33u);
-        float micro_s = bf_fbm2(world_xz * 9.5f + float2(-1.7f, 4.3f), seed ^ 0x5A44u);
-        float cryst_s = bf_vnoise2(world_xz * 34.0f + warp_m * 8.0f, seed ^ 0x5A66u);
-        s.albedo = clamp(sn.albedo * lerp(0.84f, 1.06f, macro_s * 0.50f + micro_s * 0.30f + cryst_s * 0.20f), float3(0.62f), float3(0.92f));
-        s.roughness = clamp(lerp(sn.roughness, 0.28f, smoothstep(0.82f, 0.96f, cryst_s)), 0.24f, 0.90f);
-        s.height01 = saturate((sn.height_mm + 24.0f) / 48.0f + (micro_s - 0.5f) * 0.08f);
-        s.ao = sn.ao;
-        float gx_s = bf_fbm2(world_xz * 5.4f + float2(0.08f, 0.0f), seed ^ 0x5A55u) - bf_fbm2(world_xz * 5.4f, seed ^ 0x5A55u);
-        float gz_s = bf_fbm2(world_xz * 5.4f + float2(0.0f, 0.08f), seed ^ 0x5A55u) - bf_fbm2(world_xz * 5.4f, seed ^ 0x5A55u);
-        s.grad_xz = sn.grad_xz * 0.32f + float3(gx_s, 0.0f, gz_s) * 1.65f;
+        float macro_s = bf_fbm2(world_xz * 0.52f + float2(7.1f, -2.3f), seed ^ 0x5A33u);
+        float sast_s  = bf_ridged2(rot_xz * float2(0.85f, 2.4f) + snow_warp * 1.8f, seed ^ 0x5A77u);
+        float micro_s = bf_fbm2(world_xz * 11.5f + float2(-1.7f, 4.3f), seed ^ 0x5A44u);
+        float cryst_s = bf_vnoise2(world_xz * 38.0f + warp_m * 9.0f, seed ^ 0x5A66u);
+        s.albedo = clamp(sn.albedo * lerp(0.80f, 1.08f, macro_s * 0.35f + sast_s * 0.25f + micro_s * 0.25f + cryst_s * 0.15f), float3(0.58f), float3(0.92f));
+        s.roughness = clamp(lerp(sn.roughness, 0.26f, smoothstep(0.80f, 0.96f, cryst_s)), 0.24f, 0.90f);
+        s.height01 = saturate((sn.height_mm + 24.0f) / 48.0f + (sast_s - 0.5f) * 0.14f + (micro_s - 0.5f) * 0.10f);
+        s.ao = sn.ao * lerp(0.82f, 1.04f, sast_s);
+        float gx_s = bf_fbm2(world_xz * 5.8f + float2(0.08f, 0.0f), seed ^ 0x5A55u) - bf_fbm2(world_xz * 5.8f, seed ^ 0x5A55u);
+        float gz_s = bf_fbm2(world_xz * 5.8f + float2(0.0f, 0.08f), seed ^ 0x5A55u) - bf_fbm2(world_xz * 5.8f, seed ^ 0x5A55u);
+        s.grad_xz = sn.grad_xz * 0.35f + float3(gx_s, 0.0f, gz_s) * 2.25f;
     }
     return s;
 }
 
-// 100% Data-Driven Layer 1 biome surface evaluator + real ContactStamp 48B deformation!
+// 100% Data-Driven Layer 1 biome surface evaluator + GeologyField (4 physical masks) + ContactStamp 48B!
 public SurfaceClipmapSample eval_biome_surface(
     float2 world_xz, uint seed, float wetness_g, float puddle_g,
-    BiomeRecipe r, StructuredBuffer<BiomeContactStamp> stamps, uint stamp_count
+    BiomeRecipe r, GeoMaskSample geo, StructuredBuffer<BiomeContactStamp> stamps, uint stamp_count
 ) {
     BiomeFieldEval bf = eval_biome_field(world_xz, seed, r);
     float3 p_world = float3(world_xz.x, bf.height_m, world_xz.y);
@@ -268,8 +247,14 @@ public SurfaceClipmapSample eval_biome_surface(
     float flag_mode = saturate(r.eco_env_rules.z); // 1.0=flagstone on trail, 0.0=soil/gravel on trail + rock on steep cliffs
     float snow_f    = saturate(r.particle_col_snow.w);
 
-    // 1) Base soil (slot 1) + secondary litter/rock (slot 3)
-    float s3_mask = lerp(smoothstep(0.84f, 0.56f, bf.normal_geo.y) * (1.0f - bf.path_mask * 0.85f),
+    // Modulate exposed bedrock (s0) by GeologyField strata_phase on rocky slopes (non-flagstone)
+    float strata_band = smoothstep(0.14f, 0.42f, geo.strata_phase) * (1.0f - smoothstep(0.64f, 0.90f, geo.strata_phase));
+    float strata_seam = 1.0f - smoothstep(0.0f, 0.14f, min(geo.strata_phase, 1.0f - geo.strata_phase));
+    float rock_strata_w = (1.0f - flag_mode) * smoothstep(0.14f, 0.42f, geo.slope);
+    s0.albedo *= lerp(float3(1.0f), lerp(float3(0.76f, 0.80f, 0.86f), float3(1.16f, 1.13f, 1.08f), strata_band) * (1.0f - strata_seam * 0.36f), rock_strata_w);
+
+    // 1) Base soil/debris (slot 1) + secondary litter/rock (slot 3), modulated by thermal talus apron!
+    float s3_mask = lerp(smoothstep(0.84f, 0.56f, bf.normal_geo.y) * (1.0f - bf.path_mask * 0.85f) * (1.0f - geo.talus * 0.65f),
                          saturate((1.0f - bf.path_mask) * 0.86f + (1.0f - bf.sun_exposure) * 0.24f), flag_mode);
     float w_s3 = sb_height_blend(s1.height01, s3.height01, s3_mask, 0.055f);
     float3 base_alb = lerp(s1.albedo * lerp(float3(1.18f, 1.15f, 1.12f), float3(1.0f), flag_mode), s3.albedo, w_s3);
@@ -283,7 +268,7 @@ public SurfaceClipmapSample eval_biome_surface(
     float edge_hi  = bf_fbm2(world_xz * 2.45f + float2(3.7f, -5.1f), seed ^ 0x918273u);
     float shoulder_w = smoothstep(0.05f, 0.78f, 1.0f - bf.path_mask);
     float cob_m = saturate(bf.path_mask * 1.24f + (edge_brk - 0.50f) * 0.82f + (edge_hi - 0.50f) * 0.36f - 0.14f);
-    float cliff_m = saturate(smoothstep(0.86f, 0.62f, bf.normal_geo.y) * 1.25f + (1.0f - bf.path_mask) * smoothstep(0.42f, 0.76f, edge_brk) * 0.72f);
+    float cliff_m = saturate(smoothstep(0.84f, 0.60f, bf.normal_geo.y) * 1.32f + (1.0f - bf.path_mask) * smoothstep(0.46f, 0.78f, edge_brk) * 0.65f - geo.talus * 0.45f);
     float s0_mask = lerp(cliff_m, cob_m, flag_mode);
     float w_s0 = sb_height_blend(base_h01, s0.height01, s0_mask, lerp(0.032f, 0.135f, shoulder_w));
     w_s0 *= lerp(1.0f, 1.0f - shoulder_w * smoothstep(0.32f, 0.74f, edge_hi * 0.65f + (1.0f - s0.height01) * 0.35f) * 0.68f, flag_mode);
@@ -305,12 +290,13 @@ public SurfaceClipmapSample eval_biome_surface(
     moss_m *= lerp(1.0f, 0.24f * smoothstep(0.45f, 0.82f, cover_patch), smoothstep(0.25f, 0.75f, stone_top));
 
     // Physical snow accumulation: STRICTLY N.y > terrain_cover_rules.x (0.65), NEVER on steep walls!
+    // Talus fans & flow channels break up snow organically at cliff bases & hollows.
     float ny_snow = smoothstep(r.terrain_cover_rules.x, r.terrain_cover_rules.y, bf.normal_geo.y);
     float drift_n = bf_fbm2(world_xz * 0.34f + float2(-2.7f, 4.1f), seed ^ 0x5A0F11u);
     float drift_hi = bf_fbm2(world_xz * 1.65f + float2(4.9f, -3.3f), seed ^ 0x5A0F99u);
     float rock_peek = smoothstep(0.50f, 0.78f, bf_fbm2(world_xz * 0.68f + float2(-6.1f, 3.7f), seed ^ 0x5A77u));
-    float trail_clear = smoothstep(0.14f, 0.72f, bf.path_mask + (drift_hi - 0.5f) * 0.38f) * lerp(0.50f, 0.96f, smoothstep(0.18f, 0.78f, drift_n));
-    float snow_m = ny_snow * saturate(0.46f + drift_n * 0.62f + (drift_hi - 0.5f) * 0.32f + bf.cavity * 0.36f - trail_clear * 0.92f - rock_peek * 0.58f) * r.terrain_cover_rules.w;
+    float trail_clear = smoothstep(0.14f, 0.72f, bf.path_mask + (drift_hi - 0.5f) * 0.44f) * lerp(0.45f, 0.96f, smoothstep(0.16f, 0.78f, drift_n));
+    float snow_m = ny_snow * saturate(0.44f + drift_n * 0.62f + (drift_hi - 0.5f) * 0.38f + bf.cavity * 0.34f - trail_clear * 0.90f - rock_peek * 0.62f - geo.talus * 0.48f) * r.terrain_cover_rules.w;
     float cover_mask = lerp(moss_m, snow_m, snow_f);
     float w_s2 = sb_height_blend(tr_h01, s2.height01, cover_mask, lerp(0.055f, 0.085f, snow_f));
 
@@ -330,26 +316,29 @@ public SurfaceClipmapSample eval_biome_surface(
                                     snow_f, r.eco_env_rules.w * deform_mask, wetness_g, seed, stamps, stamp_count, 1.65f);
     }
 
-    // 5) Physical Wetness & Meltwater (damp ruts in Forest, snow-edge meltwater dampness in Alpine)
+    // 5) Physical Wetness & Meltwater (damp ruts in Forest, snow-edge meltwater + hydraulic flow in Alpine)
     WetnessSample ws = { alb, rgh, n_world, 0.0f, h01, ao, 0.036f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     float snow_melt_edge = 4.0f * w_s2 * (1.0f - w_s2) * (1.0f - w_s0 * 0.6f);
-    float rut_wet = lerp(saturate(snow_melt_edge * 0.95f + bf.cavity * bf.path_mask * 0.55f),
-                         saturate(bf.cavity * 1.15f + stone_joint * w_s0 * 0.48f) * smoothstep(0.22f, 0.72f, bf.path_mask), flag_mode);
+    float rut_wet = lerp(saturate(snow_melt_edge * 0.95f + bf.cavity * bf.path_mask * 0.55f + geo.flow * 0.42f),
+                         saturate(bf.cavity * 1.15f + stone_joint * w_s0 * 0.48f + geo.flow * 0.20f) * smoothstep(0.22f, 0.72f, bf.path_mask), flag_mode);
     WetnessParams wp = defaultWetnessParams();
-    wp.wetness = saturate(wetness_g * rut_wet);
-    wp.puddle_level = saturate(puddle_g * rut_wet * (1.0f - stone_top * 0.95f) * (1.0f - w_s2 * snow_f));
+    wp.wetness = saturate(wetness_g * rut_wet * lerp(1.0f, 0.55f, snow_f));
+    wp.puddle_level = saturate(puddle_g * rut_wet * (1.0f - stone_top * 0.95f) * (1.0f - snow_f));
     wp.porosity = lerp(0.86f, 0.36f, stone_top); wp.slope_puddle_min = 0.88f; wp.ripple_strength = 0.08f; wp.height_span_mm = 24.0f;
     sw_apply_wetness_puddle(ws, wp, p_world, bf.normal_geo);
 
-    // 6) Data-Driven Ecological Fertility (0.0 on solid stone tops AND 0.0 on deep snow!)
+    // 6) Data-Driven Ecological Fertility (0.0 on solid stone tops, steep cliffs, AND deep snow!)
     float w1_eff = (1.0f - w_s3) * (1.0f - w_s0) * (1.0f - w_s2);
     float w3_eff = w_s3 * (1.0f - w_s0) * (1.0f - w_s2);
     float w0_eff = w_s0 * (1.0f - w_s2);
     float base_fert = w0_eff * r.slot_fertility.x + w1_eff * r.slot_fertility.y + w_s2 * r.slot_fertility.z + w3_eff * r.slot_fertility.w;
     float crev_fert = smoothstep(0.28f, 0.74f, stone_joint) * w_s0 * (r.slot_crevice_growth.z * 0.72f + r.slot_crevice_growth.y * 0.28f);
-    float snow_kill = 1.0f - smoothstep(0.22f, 0.48f, w_s2) * snow_f;
+    float snow_kill = 1.0f - smoothstep(0.20f, 0.44f, w_s2) * snow_f;
+    float trail_worn_kill = lerp(1.0f, 1.0f - smoothstep(0.55f, 0.88f, bf.path_mask) * 0.82f, snow_f);
     float fertility = saturate(base_fert + crev_fert * 0.98f)
-                    * (1.0f - smoothstep(0.10f, 0.26f, stone_top)) * (1.0f - smoothstep(0.38f, 0.72f, ws.puddle_mask)) * snow_kill;
+                    * (1.0f - smoothstep(0.10f, 0.26f, stone_top))
+                    * (1.0f - smoothstep(0.38f, 0.72f, ws.puddle_mask))
+                    * snow_kill * trail_worn_kill;
 
     SurfaceClipmapSample out_s = {
         clamp(ws.albedo * lerp(0.48f, 1.0f, ws.ao), float3(0.008f), float3(0.95f)),
@@ -398,11 +387,17 @@ public void cs_bake_surface_clipmap(
     ConstantBuffer<ClipmapBakeParams> p,
     ConstantBuffer<BiomeRecipe> recipe,
     StructuredBuffer<BiomeContactStamp> contact_stamps,
+    Texture2D<float4> geo_mask_tex,
+    SamplerState lin_samp,
     RWTexture2D<float4> out_tex0, RWTexture2D<float4> out_tex1
 ) {
     if (tid.x >= p.tex_size || tid.y >= p.tex_size) return;
-    float2 world_xz = p.origin_xz + ((float2(tid.xy) + 0.5f) / float(p.tex_size)) * p.span_m;
-    SurfaceClipmapSample s = eval_biome_surface(world_xz, p.seed, p.wetness, p.puddle_level, recipe, contact_stamps, p.stamp_count);
+    float2 uv01 = (float2(tid.xy) + 0.5f) / float(p.tex_size);
+    float2 world_xz = p.origin_xz + uv01 * p.span_m;
+    float2 geo_uv = saturate((world_xz - p.geo_origin_span.xy) * p.geo_origin_span.w);
+    float4 g = geo_mask_tex.SampleLevel(lin_samp, geo_uv, 0.0f);
+    GeoMaskSample geo = { saturate(g.r), saturate(g.g), saturate(g.b), frac(g.a) };
+    SurfaceClipmapSample s = eval_biome_surface(world_xz, p.seed, p.wetness, p.puddle_level, recipe, geo, contact_stamps, p.stamp_count);
     out_tex0[tid.xy] = float4(lod_linear_to_srgb(s.albedo), s.roughness);
     out_tex1[tid.xy] = float4(s.height, s.normal.x, s.normal.z, s.fertility);
 }

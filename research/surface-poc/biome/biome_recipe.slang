@@ -19,6 +19,34 @@ public static const uint BSOLE_HORSESHOE   = 2u;
 public static const uint BSOLE_WAGON_WHEEL = 3u;
 public static const uint BSOLE_AVIAN_CLAW  = 4u;
 
+public static const uint GEO_ARCH_VALLEY       = 0u;
+public static const uint GEO_ARCH_ALPINE       = 1u;
+public static const uint GEO_ARCH_CANYON       = 2u;
+public static const uint GEO_ARCH_VOLCANIC     = 3u;
+public static const uint GEO_ARCH_RIVER_COAST  = 4u;
+public static const uint GEO_ARCH_ERG_DESERT   = 5u;
+
+public static const uint ROCK_FAM_GRANITE      = 0u;
+public static const uint ROCK_FAM_SANDSTONE    = 1u;
+public static const uint ROCK_FAM_BASALT       = 2u;
+public static const uint ROCK_FAM_RIVER_COBBLE = 3u;
+
+// Canonical 48-byte (3 x 16B) Geological Profile ABI (1:1 with biome_recipe.hpp).
+public struct GeologyProfile {
+    public uint  terrain_archetype; // 0=Valley, 1=Alpine, 2=CanyonStrata, 3=Volcanic, 4=RiverCoast, 5=ErgDesert
+    public uint  rock_family_id;    // 0=Granite, 1=StratifiedSandstone, 2=ColumnarBasalt, 3=RiverCobble
+    public uint  _geo_pad0;
+    public uint  _geo_pad1;
+    public float strata_freq;       // geological bedding frequency (cycles/m)
+    public float strata_tilt;       // bedding dip angle (radians)
+    public float talus_repose_rad;  // angle of repose for thermal talus diffusion (radians, 30-35 deg)
+    public float cliff_threshold;   // slope threshold (1 - N.y) where cliffs shed talus
+    public uint  bedrock_mat_id;    // exposed bedrock material slot
+    public uint  debris_mat_id;     // talus / scree debris material slot
+    public uint  soil_mat_id;       // weathered soil / gravel material slot
+    public uint  top_cover_mat_id;  // top cover material slot (moss / snow / sand)
+};
+
 // Canonical 48-byte ContactStamp ABI (1:1 binary layout with mat_pipe/deform_stamp.slang).
 public struct BiomeContactStamp {
     public float3 world_pos;         // world-space XZ center (meters)
@@ -41,7 +69,7 @@ public struct RecipeEcoTraits {
     public float loose_litter_rate;
 };
 
-// Canonical 256-byte (16 x float4/uint4) GPU BiomeRecipe constant buffer.
+// Canonical 304-byte (16 x float4/uint4 + 48B GeologyProfile) GPU BiomeRecipe constant buffer.
 public struct BiomeRecipe {
     public uint4  slot_mat_ids;        // [0]  x=slot0 (primary rock/path), y=slot1 (soil), z=slot2 (top cover), w=slot3 (litter/secondary)
     public float4 slot_fertility;      // [1]  soil_fertility per ground slot [0..3]
@@ -59,6 +87,7 @@ public struct BiomeRecipe {
     public float4 sun_col_intensity;   // [13] rgb=sun light color,         w=sun_intensity
     public float4 fog_col_density;     // [14] rgb=fog/horizon tint,        w=fog_density
     public float4 particle_col_snow;   // [15] rgb=loose particle tint,     w=top_cover_snow_factor (0=moss/mud, 1=snow)
+    public GeologyProfile geology;     // [16..18] 48B geological archetype, strata, talus & mineral slots
 };
 
 public RecipeEcoTraits recipe_slot_eco(BiomeRecipe r, uint slot) {

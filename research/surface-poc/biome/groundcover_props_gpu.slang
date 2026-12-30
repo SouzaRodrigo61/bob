@@ -370,6 +370,7 @@ public struct PropVSOut {
     public float4 part_uv     : TEXCOORD3;
     public float4 light_clip  : TEXCOORD4;
     public float4 meta        : TEXCOORD5;
+    public float  sun_exp     : TEXCOORD6;
 };
 
 [shader("vertex")]
@@ -387,7 +388,8 @@ public PropVSOut vs_prop(uint vid : SV_VertexID, uint iid : SV_InstanceID, Const
     float3 wp, wn; gp_eval_vertex(v, inst, u, stamps, wp, wn);
     PropVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, wn, inst.root_alb_tint.rgb,
                     v.part_uv, mul(u.light_view_proj, float4(wp, 1.0f)),
-                    float4(inst.arch_var_wet.x, v.norm_ao.w, inst.root_alb_tint.w, saturate(v.pos_wind.y * 3.0f)) };
+                    float4(inst.arch_var_wet.x, v.norm_ao.w, inst.root_alb_tint.w, saturate(v.pos_wind.y * 3.0f)),
+                    inst.arch_var_wet.z };
     return o;
 }
 
@@ -400,7 +402,9 @@ public float4 fs_prop(
     Texture2D<float4> bark_t0, Texture2D<float4> bark_t1,
     Texture2D<float4> gran_t0, Texture2D<float4> gran_t1,
     Texture2D<float4> top_t0,  Texture2D<float4> top_t1,
-    SamplerState rep_samp
+    Texture2D<float4> clip_tex0, Texture2D<float4> clip_tex1,
+    Texture2D<float4> far_tex0,  Texture2D<float4> far_tex1,
+    SamplerState rep_samp, SamplerState lin_samp
 ) : SV_Target0 {
     uint arch = uint(inp.meta.x + 0.5f) & 15u;
     float dist = length(u.camera_pos_exp.xyz - inp.world_pos);
@@ -417,22 +421,29 @@ public float4 fs_prop(
     PropShadeResult sr = eval_prop_surface(arch, inp.world_pos, N_geo, V, inp.root_albedo,
                                            inp.part_uv, inp.meta.z, inp.meta.w, u.grid_cfg.w, recipe,
                                            bark_t0, bark_t1, gran_t0, gran_t1, top_t0, top_t1, rep_samp);
-    float3 N = sr.normal_w, H = normalize(V + L);
-    float ao = saturate(inp.meta.y * sr.ao_mult);
+    // Onda 5A: Invisible Rock/Log/Pebble <-> Terrain Seam (ground_skirt_blend < 28 cm)
+    apply_ground_skirt_blend(sr, arch, inp.world_pos, N_geo, u.clip_origin_span, u.far_origin_span,
+                             u.grid_cfg.w, recipe.eco_env_rules.y, clip_tex0, clip_tex1, far_tex0, far_tex1, lin_samp);
 
-    float shd = lerp(0.28f, 1.0f, gp_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0012f));
-    float dapple = eval_biome_sun_fast(inp.world_pos.xz, u.grid_cfg.w, recipe.eco_env_rules.y);
-    float NdotL = saturate(dot(N, L) * 0.82f + 0.18f), NdotV = max(dot(N, V), 0.06f);
-    float3 spec = float3(lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), half(sr.roughness), half3(0.032h)));
-    float sss_v = pow(saturate(dot(V, -(L + N * 0.28f))), 3.4f) * 0.82f + 0.18f;
-    float3 direct = (sr.albedo * (NdotL / GG_PI) + spec * saturate(dot(N, L)) * 0.50f + sr.sss_col * sss_v)
-                  * (u.light_col_amb.rgb * (u.light_dir_sun.w * dapple * shd)) * ao;
-    float3 sheen = sr.sheen_col * (dapple * shd * ao);
+    half3 N = half3(sr.normal_w), Vh = half3(V), Lh = half3(L), H = normalize(Vh + Lh);
+    half ao = half(saturate(inp.meta.y * sr.ao_mult));
 
-    float3 env_d = lerp(float3(0.10f, 0.12f, 0.15f), float3(0.22f, 0.36f, 0.58f), saturate(N.y * 0.5f + 0.5f));
-    half3 rad = half3(direct + sheen + sr.albedo * env_d * (u.light_col_amb.w * ao));
+    float shd_bias = lerp(0.0036f, 0.0014f, saturate(dot(float3(N), L)));
+    half shd = half(lerp(0.28f, 1.0f, gp_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, shd_bias)));
+    half dapple = half(inp.sun_exp);
+    half NdotL = saturate(dot(N, Lh) * 0.82h + 0.18h), NdotV = max(dot(N, Vh), 0.06h);
+    half rgh_h = half(sr.roughness);
+    half3 spec = lod_ggx_specular_h(saturate(dot(N, H)), NdotV, NdotL, saturate(dot(Vh, H)), rgh_h, half3(0.032h))
+               * (1.0h - smoothstep(0.84h, 0.97h, rgh_h) * 0.88h);
+    half sss_v = pow(saturate(dot(Vh, -(Lh + N * 0.28h))), 3.4h) * 0.82h + 0.18h;
+    half3 direct = (half3(sr.albedo) * (NdotL * half(LOD_INV_PI)) + spec * saturate(dot(N, Lh)) * 0.50h + half3(sr.sss_col) * sss_v)
+                 * (half3(u.light_col_amb.rgb) * (half(u.light_dir_sun.w) * dapple * shd)) * ao;
+    half3 sheen = half3(sr.sheen_col) * (dapple * shd * ao);
+
+    half3 env_d = lerp(half3(0.10h, 0.12h, 0.15h), half3(0.22h, 0.36h, 0.58h), saturate(N.y * 0.5h + 0.5h));
+    half3 rad = direct + sheen + half3(sr.albedo) * env_d * (half(u.light_col_amb.w) * ao);
 
     half fog_t = half(1.0f - exp(-max(dist - 12.0f, 0.0f) * u.wind_fog_cfg.w));
-    half3 fog_col = recipe_eval_fog_color(recipe, half3(V), half3(L));
+    half3 fog_col = recipe_eval_fog_color(recipe, Vh, Lh);
     return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.13f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
 }

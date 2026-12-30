@@ -7,6 +7,7 @@ module grass_gpu;
 
 import biome_field;
 import biome_recipe;
+import biome_ground_fv4;
 import ground_interaction;
 import moss_r3_bridge;
 import surface_lod;
@@ -67,6 +68,17 @@ static float gg_sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, flo
               + ((z <= smap.SampleLevel(ssamp, uv + float2( t, -t), 0.0f)) ? 1.0f : 0.0f)
               + ((z <= smap.SampleLevel(ssamp, uv + float2(-t, -t), 0.0f)) ? 1.0f : 0.0f);
     return vis * 0.2f;
+}
+
+static float gg_sample_shadow_pcf3(Texture2D<float> smap, SamplerState ssamp, float4 lclip, float bias) {
+    float3 p = lclip.xyz / max(lclip.w, 1e-5f);
+    float2 uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);
+    if (uv.x < 0.01f || uv.x > 0.99f || uv.y < 0.01f || uv.y > 0.99f || p.z <= 0.0f || p.z >= 1.0f) return 1.0f;
+    float t = 1.0f / 2048.0f, z = p.z - bias;
+    float vis = ((z <= smap.SampleLevel(ssamp, uv + float2( 0.0f,  t), 0.0f)) ? 1.0f : 0.0f)
+              + ((z <= smap.SampleLevel(ssamp, uv + float2( t * 0.866f, -t * 0.5f), 0.0f)) ? 1.0f : 0.0f)
+              + ((z <= smap.SampleLevel(ssamp, uv + float2(-t * 0.866f, -t * 0.5f), 0.0f)) ? 1.0f : 0.0f);
+    return vis * (1.0f / 3.0f);
 }
 
 static void gg_eval_bezier_vertex(
@@ -246,7 +258,7 @@ public struct GrassVSOut {
     public float4 clip_pos : SV_Position;
     public float3 world_pos : TEXCOORD0, normal_w : TEXCOORD1, root_albedo : TEXCOORD2;
     public float4 blade_uv_td : TEXCOORD3, light_clip : TEXCOORD4;
-    public float  coverage : TEXCOORD5;
+    public float2 cov_dapple : TEXCOORD5;
 };
 [shader("vertex")]
 public float4 vs_grass_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID, ConstantBuffer<GrassFrameUniforms> u,
@@ -257,11 +269,13 @@ public float4 vs_grass_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID, 
 }
 [shader("vertex")]
 public GrassVSOut vs_grass_blade(uint vid : SV_VertexID, uint iid : SV_InstanceID, ConstantBuffer<GrassFrameUniforms> u,
+                                 ConstantBuffer<BiomeRecipe> recipe,
                                  StructuredBuffer<GrassBladeInstance> instances, StructuredBuffer<BiomeContactStamp> stamps, uniform uint tier_id) {
     GrassBladeInstance b = instances[tier_id * u.grid_cfg.z + iid];
     float3 wp, wn; float s, t, cov; gg_eval_bezier_vertex(b, vid, tier_id, u, stamps, wp, wn, s, t, cov);
+    float dapple = eval_biome_sun_1oct(b.pos_height.xz, u.grid_cfg.w, recipe.eco_env_rules.y);
     GrassVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, wn, b.root_alb_width.rgb,
-                     float4(s, t, b.yaw_tilt_tint_dry.z, b.yaw_tilt_tint_dry.w), mul(u.light_view_proj, float4(wp, 1.0f)), cov };
+                     float4(s, t, b.yaw_tilt_tint_dry.z, b.yaw_tilt_tint_dry.w), mul(u.light_view_proj, float4(wp, 1.0f)), float2(cov, dapple) };
     return o;
 }
 
@@ -273,7 +287,7 @@ public float4 fs_grass_blade(GrassVSOut inp, ConstantBuffer<GrassFrameUniforms> 
     float tint = saturate((inp.blade_uv_td.z - float(prof_id)) / 0.95f);
     float clump_d = saturate(floor(max(inp.blade_uv_td.w, 0.0f)) / 15.0f);
     float dry = saturate((inp.blade_uv_td.w - floor(max(inp.blade_uv_td.w, 0.0f))) / 0.95f);
-    float cov = saturate(inp.coverage);
+    float cov = saturate(inp.cov_dapple.x);
     float dist = length(u.camera_pos_exp.xyz - inp.world_pos);
 
     float3 r_base = recipe.grass_root_col_dens.rgb, r_tip = recipe.grass_tip_col_dry.rgb, r_dry = recipe.grass_dry_col_hmin.rgb;
@@ -285,29 +299,30 @@ public float4 fs_grass_blade(GrassVSOut inp, ConstantBuffer<GrassFrameUniforms> 
     float3 far_match = lerp(recipe.grass_far_col_hmax.rgb, recipe.grass_far_col_hmax.rgb * 1.55f, tint);
     float3 albedo = lerp(lerp(inp.root_albedo, blade_alb, smoothstep(0.0f, 0.34f, v)), far_match, smoothstep(105.0f, 155.0f, dist) * 0.65f);
 
-    float3 N = normalize(inp.normal_w), V = normalize(u.camera_pos_exp.xyz - inp.world_pos);
-    float3 L = normalize(u.light_dir_sun.xyz), H = normalize(V + L);
-    float rough = lerp(0.66f, (prof_id == 1u) ? 0.54f : 0.48f, v) + (1.0f - cov) * 0.28f;
-    float NdotL = saturate(dot(N, L) * 0.78f + 0.22f), NdotV = max(dot(N, V), 0.06f);
-    float shd = lerp(0.42f, 1.0f, gg_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0014f));
-    float dapple = eval_biome_sun_fast(inp.world_pos.xz, u.grid_cfg.w, recipe.eco_env_rules.y);
-    float tip_spec_damp = cov * cov * (1.0f - smoothstep(0.62f, 1.0f, v) * 0.72f);
-    float3 spec = float3(lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), half(min(rough, 0.96f)), half3(0.030h))) * tip_spec_damp;
-    float backlit = pow(saturate(dot(V, -(L + N * 0.22f))), 4.8f);
-    float sss_mask = smoothstep(0.18f, 0.92f, v) * (0.10f + 1.15f * backlit) * lerp(0.45f, 1.0f, cov);
-    float3 sss_tint = (prof_id == 2u) ? (r_dry * 1.55f) : lerp(r_tip * 2.2f, r_dry * 1.25f, dry);
-    float3 sss_col = sss_tint * (0.85f * sss_mask);
+    half3 N = normalize(half3(inp.normal_w)), V = normalize(half3(u.camera_pos_exp.xyz - inp.world_pos));
+    half3 L = normalize(half3(u.light_dir_sun.xyz)), H = normalize(V + L);
+    half rough = half(lerp(0.66f, (prof_id == 1u) ? 0.54f : 0.48f, v) + (1.0f - cov) * 0.28f);
+    half NdotL = saturate(dot(N, L) * 0.78h + 0.22h), NdotV = max(dot(N, V), 0.06h);
+    half shd = half(lerp(0.42f, 1.0f, gg_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0014f)));
+    half dapple = half(inp.cov_dapple.y);
+    half tip_spec_damp = half(cov * cov * (1.0f - smoothstep(0.62f, 1.0f, v) * 0.72f));
+    half3 spec = lod_ggx_specular_h(saturate(dot(N, H)), NdotV, NdotL, saturate(dot(V, H)), min(rough, 0.96h), half3(0.030h)) * tip_spec_damp;
+    half backlit = pow(saturate(dot(V, -(L + N * 0.22h))), 4.8h);
+    half sss_mask = half(smoothstep(0.18f, 0.92f, v)) * (0.10h + 1.15h * backlit) * half(lerp(0.45f, 1.0f, cov));
+    half3 sss_tint = half3((prof_id == 2u) ? (r_dry * 1.55f) : lerp(r_tip * 2.2f, r_dry * 1.25f, dry));
+    half3 sss_col = sss_tint * (0.85h * sss_mask);
 
-    float total_ao = lerp(0.30f, 1.0f, smoothstep(0.0f, 0.56f, v)) * lerp(0.46f, 1.0f, smoothstep(0.06f, 0.78f, clump_d + v * 0.35f));
-    float3 direct = (albedo * (NdotL / GG_PI) + spec * saturate(dot(N, L)) * 0.48f + sss_col) * (u.light_col_amb.rgb * (u.light_dir_sun.w * dapple * shd)) * total_ao;
-    float3 env_d = lerp(float3(0.10f, 0.12f, 0.15f), float3(0.22f, 0.36f, 0.58f), saturate(N.y * 0.5f + 0.5f));
-    half3 rad = half3(direct + albedo * env_d * (u.light_col_amb.w * total_ao));
+    half total_ao = half(lerp(0.30f, 1.0f, smoothstep(0.0f, 0.56f, v)) * lerp(0.46f, 1.0f, smoothstep(0.06f, 0.78f, clump_d + v * 0.35f)));
+    half3 alb_h = half3(albedo);
+    half3 direct = (alb_h * (NdotL * half(LOD_INV_PI)) + spec * saturate(dot(N, L)) * 0.48h + sss_col) * (half3(u.light_col_amb.rgb) * (half(u.light_dir_sun.w) * dapple * shd)) * total_ao;
+    half3 env_d = lerp(half3(0.10h, 0.12h, 0.15h), half3(0.22h, 0.36h, 0.58h), saturate(N.y * 0.5h + 0.5h));
+    half3 rad = direct + alb_h * env_d * (half(u.light_col_amb.w) * total_ao);
     half fog_t = half(1.0f - exp(-max(dist - 12.0f, 0.0f) * u.wind_fog_cfg.w));
-    half3 fog_col = recipe_eval_fog_color(recipe, half3(V), half3(L));
+    half3 fog_col = recipe_eval_fog_color(recipe, V, L);
     return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.13f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
 }
 
-public struct GroundVSOut { public float4 clip_pos : SV_Position; public float3 world_pos : TEXCOORD0; public float2 clip_uv : TEXCOORD1; public float4 light_clip : TEXCOORD2; };
+public struct GroundVSOut { public float4 clip_pos : SV_Position; public float3 world_pos : TEXCOORD0; public float3 clip_uv_dapple : TEXCOORD1; public float4 light_clip : TEXCOORD2; };
 
 static float3 gg_ground_wp(uint vid, GrassFrameUniforms u, Texture2D<float4> h_tex1, SamplerState lin_samp,
                            uint mesh_res, uint is_far, out float2 out_uv) {
@@ -319,8 +334,8 @@ static float3 gg_ground_wp(uint vid, GrassFrameUniforms u, Texture2D<float4> h_t
     float bias_y = 0.0f;
     if (is_far != 0u) {
         float2 cuv = (xz - u.clip_origin_span.xy) * u.clip_origin_span.w;
-        float inside = smoothstep(0.01f, 0.12f, min(min(cuv.x, 1.0f - cuv.x), min(cuv.y, 1.0f - cuv.y)));
-        bias_y = inside * 0.12f + 0.015f;
+        float inside = smoothstep(0.01f, 0.08f, min(min(cuv.x, 1.0f - cuv.x), min(cuv.y, 1.0f - cuv.y)));
+        bias_y = inside * 4.50f + 0.020f;
     }
     return float3(xz.x, h_tex1.SampleLevel(lin_samp, out_uv, 0.0f).r - bias_y, xz.y);
 }
@@ -332,10 +347,11 @@ public float4 vs_ground_shadow(uint vid : SV_VertexID, ConstantBuffer<GrassFrame
 }
 
 [shader("vertex")]
-public GroundVSOut vs_ground(uint vid : SV_VertexID, ConstantBuffer<GrassFrameUniforms> u,
+public GroundVSOut vs_ground(uint vid : SV_VertexID, ConstantBuffer<GrassFrameUniforms> u, ConstantBuffer<BiomeRecipe> recipe,
                              Texture2D<float4> h_tex1, SamplerState lin_samp, uniform uint mesh_res, uniform uint is_far) {
     float2 uv; float3 wp = gg_ground_wp(vid, u, h_tex1, lin_samp, mesh_res, is_far, uv);
-    GroundVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, uv, mul(u.light_view_proj, float4(wp, 1.0f)) };
+    float dapple = eval_biome_sun_1oct(wp.xz, u.grid_cfg.w, recipe.eco_env_rules.y);
+    GroundVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, float3(uv, dapple), mul(u.light_view_proj, float4(wp, 1.0f)) };
     return o;
 }
 
@@ -345,7 +361,9 @@ public float4 fs_ground(
     Texture2D<float4> clip_tex0, Texture2D<float4> clip_tex1,
     Texture2D<float4> near_tex0, Texture2D<float4> near_tex1,
     Texture2D<float4> far_tex0,  Texture2D<float4> far_tex1,
-    Texture2D<float> shd_tex, SamplerState aniso_samp, SamplerState shd_samp
+    Texture2D<float> shd_tex, Texture2D<float2> brdf_lut,
+    Texture2D<float4> rock_t0, Texture2D<float4> rock_t1,
+    SamplerState aniso_samp, SamplerState shd_samp, SamplerState lin_samp, SamplerState rep_samp
 ) : SV_Target0 {
     float2 fuv = saturate((inp.world_pos.xz - u.far_origin_span.xy) * u.far_origin_span.w);
     float2 cuv = (inp.world_pos.xz - u.clip_origin_span.xy) * u.clip_origin_span.w;
@@ -355,16 +373,18 @@ public float4 fs_ground(
     float w_n = smoothstep(0.04f, 0.18f, min(min(nuv.x, 1.0f - nuv.x), min(nuv.y, 1.0f - nuv.y)));
     float4 t0 = float4(0.0f), t1 = float4(0.0f);
     if (w_n > 0.999f) {
-        t0 = near_tex0.SampleGrad(aniso_samp, saturate(nuv), dnx, dny); t1 = near_tex1.SampleGrad(aniso_samp, saturate(nuv), dnx, dny);
+        t0 = near_tex0.SampleGrad(aniso_samp, saturate(nuv), dnx, dny); t1 = near_tex1.SampleLevel(lin_samp, saturate(nuv), 0.0f);
+    } else if (w_c > 0.999f && w_n < 0.001f) {
+        t0 = clip_tex0.SampleGrad(lin_samp, saturate(cuv), dcx, dcy); t1 = clip_tex1.SampleLevel(lin_samp, saturate(cuv), 0.0f);
+    } else if (w_c < 0.001f) {
+        t0 = far_tex0.SampleGrad(lin_samp, fuv, dfx, dfy); t1 = far_tex1.SampleLevel(lin_samp, fuv, 0.0f);
     } else {
-        if (w_c < 0.999f) { t0 = far_tex0.SampleGrad(aniso_samp, fuv, dfx, dfy); t1 = far_tex1.SampleGrad(aniso_samp, fuv, dfx, dfy); }
-        if (w_c > 0.001f) {
-            float4 ct0 = clip_tex0.SampleGrad(aniso_samp, saturate(cuv), dcx, dcy), ct1 = clip_tex1.SampleGrad(aniso_samp, saturate(cuv), dcx, dcy);
-            t0 = (w_c > 0.999f) ? ct0 : lerp(t0, ct0, w_c); t1 = (w_c > 0.999f) ? ct1 : lerp(t1, ct1, w_c);
-        }
+        t0 = far_tex0.SampleGrad(lin_samp, fuv, dfx, dfy); t1 = far_tex1.SampleLevel(lin_samp, fuv, 0.0f);
+        t0 = lerp(t0, clip_tex0.SampleGrad(lin_samp, saturate(cuv), dcx, dcy), w_c);
+        t1 = lerp(t1, clip_tex1.SampleLevel(lin_samp, saturate(cuv), 0.0f), w_c);
         if (w_n > 0.001f) {
             t0 = lerp(t0, near_tex0.SampleGrad(aniso_samp, saturate(nuv), dnx, dny), w_n);
-            t1 = lerp(t1, near_tex1.SampleGrad(aniso_samp, saturate(nuv), dnx, dny), w_n);
+            t1 = lerp(t1, near_tex1.SampleLevel(lin_samp, saturate(nuv), 0.0f), w_n);
         }
     }
 
@@ -373,60 +393,35 @@ public float4 fs_ground(
     float wave_lum = 1.0f;
     float2 wdir = normalize(u.wind_fog_cfg.xy + float2(1e-4f, 0.0f));
     alb_f = biome_eval_far_grass_match(alb_f, saturate(t1.a), dist, inp.world_pos.xz, wdir, u.wind_fog_cfg.z, u.camera_fwd_time.w, u.grid_cfg.w, recipe, wave_lum);
-    float far_det_w = max(smoothstep(22.0f, 44.0f, dist), recipe.particle_col_snow.w * 0.42f);
-    if (far_det_w > 0.01f) {
-        float2 p2 = inp.world_pos.xz * lerp(2.2f, 18.0f, recipe.particle_col_snow.w * (1.0f - smoothstep(14.0f, 38.0f, dist)));
-        float2 i2 = floor(p2), f2 = frac(p2); f2 = f2 * f2 * (3.0f - 2.0f * f2);
-        float a = frac(sin(dot(i2, float2(127.1f, 311.7f))) * 43758.5453f);
-        float b = frac(sin(dot(i2 + float2(1.0f, 0.0f), float2(127.1f, 311.7f))) * 43758.5453f);
-        float c = frac(sin(dot(i2 + float2(0.0f, 1.0f), float2(127.1f, 311.7f))) * 43758.5453f);
-        float d = frac(sin(dot(i2 + float2(1.0f, 1.0f), float2(127.1f, 311.7f))) * 43758.5453f);
-        alb_f *= lerp(1.0f, 0.80f + 0.40f * lerp(lerp(a, b, f2.x), lerp(c, d, f2.x), f2.y), far_det_w);
-    }
     half3 alb = half3(alb_f);
     float rgh_f = max(t0.a, 0.04f);
     rgh_f = lerp(rgh_f, max(rgh_f, 0.90f), smoothstep(10.0f, 30.0f, dist) * smoothstep(0.20f, 0.60f, saturate(t1.a)));
     half rgh = half(rgh_f);
     float nx = clamp(t1.g, -0.95f, 0.95f), nz = clamp(t1.b, -0.95f, 0.95f);
-    half3 N = normalize(half3(float3(nx, sqrt(max(1.0f - nx * nx - nz * nz, 0.04f)), nz)));
+    float3 N_geo = normalize(float3(nx, sqrt(max(1.0f - nx * nx - nz * nz, 0.04f)), nz));
+    half3 N = half3(N_geo);
+
+    // Onda 5A: Adaptive F_v4 Triplanar strictly on steep cliffs (N.y < 0.65 -> 0 UV stretching!)
+    fv4_apply_adaptive_triplanar(alb, rgh, N, inp.world_pos, N_geo, dist, recipe.particle_col_snow.w, recipe.geology, rock_t0, rock_t1, rep_samp);
 
     float3 V_f = normalize(u.camera_pos_exp.xyz - inp.world_pos), L_f = normalize(u.light_dir_sun.xyz);
-    half3 V = half3(V_f), L = half3(L_f), H = normalize(V + L);
-
-    float3 dN = fwidth(float3(N));
-    rgh = clamp(half(sqrt(saturate(float(rgh * rgh) + min(0.55f * dot(dN, dN), 0.42f)))), 0.04h, 0.97h);
-
-    float shd_bias = lerp(0.0026f, 0.0009f, saturate(dot(float3(N), L_f)));
-    float shd_vis = gg_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, shd_bias);
-    float occ = 0.0f;
-    if (dist < 14.0f && w_c > 0.5f) {
-        float h0 = t1.r; float2 l_step = L_f.xz * (0.042f * u.clip_origin_span.w);
-        float jit = gi_blue_noise(inp.clip_pos.xy) * 0.65f;
-        for (int s = 1; s <= 3; ++s) {
-            float fs = float(s) - jit;
-            float hs = clip_tex1.SampleLevel(aniso_samp, saturate(cuv) + l_step * fs, 0.0f).r;
-            occ = max(occ, saturate((hs - (h0 + fs * 0.042f * max(L_f.y, 0.15f))) * 22.0f));
-        }
+    if (dist < 26.0f) {
+        float3 dN = fwidth(float3(N));
+        rgh = clamp(half(sqrt(saturate(float(rgh * rgh) + min(0.55f * dot(dN, dN), 0.42f)))), 0.04h, 0.97h);
     }
-    half vis = half(shd_vis * (1.0f - occ * 0.65f));
 
-    half NdotL = saturate(dot(N, L)), NdotV = max(dot(N, V), 0.05h);
-    half3 F0 = half3(0.035h); half dapple = half(eval_biome_sun_fast(inp.world_pos.xz, u.grid_cfg.w, recipe.eco_env_rules.y));
-    half3 spec = lod_ggx_specular_h(saturate(dot(N, H)), NdotV, NdotL, saturate(dot(V, H)), rgh, F0) * (1.0h - smoothstep(0.76h, 0.94h, rgh) * 0.72h);
-    half3 direct = (lod_eon_diffuse_h(alb, rgh, NdotL, NdotV, dot(L, V)) + spec) * half3(u.light_col_amb.rgb) * (half(u.light_dir_sun.w) * NdotL * dapple * vis);
-
-    float moss_w = saturate((float(alb.g) - float(alb.r) * 1.12f) * 12.0f) * smoothstep(0.72f, 0.88f, float(rgh)) * (1.0f - recipe.particle_col_snow.w);
-    half3 sheen = half3(moss_charlie_sheen_fuzz(float(NdotV), 0.86f, float3(0.14f, 0.20f, 0.06f)) * moss_w * float(dapple * vis));
-
-    half3 env_d = lerp(half3(0.10h, 0.12h, 0.16h), half3(0.22h, 0.38h, 0.62h), saturate(N.y * 0.5h + 0.5h));
-    half3 env_s = lod_sky_eval_h(reflect(-V, N), L) * (1.0h - rgh * 0.78h);
-    half omv = saturate(1.0h - NdotV); half omv2 = omv * omv;
-    half3 F_ibl = F0 + (max(half3(1.0h - rgh), F0) - F0) * (omv2 * omv2 * omv);
-    half3 rad = direct + sheen + ((1.0h - F_ibl) * alb * env_d + F_ibl * env_s) * half(u.light_col_amb.w);
-
-    half fog_t = half(1.0f - exp(-max(dist - 12.0f, 0.0f) * u.wind_fog_cfg.w));
-    half3 fog_col = recipe_eval_fog_color(recipe, V, L);
-    return float4(float3(lod_agx_h(lerp(rad, fog_col * half(u.light_dir_sun.w * 0.13f), fog_t) * half(u.camera_pos_exp.w))), 1.0f);
+    half vis = 1.0h;
+    if (dist < 15.5f) {
+        float shd_bias = lerp(0.0028f, 0.0010f, saturate(dot(float3(N), L_f)));
+        vis = half(gg_sample_shadow_pcf3(shd_tex, shd_samp, inp.light_clip, shd_bias));
+    }
+    half3 col = fv4_shade_biome_ground(
+        alb, rgh, N, half3(V_f), half3(L_f), half(inp.clip_uv_dapple.z), vis,
+        half(u.light_col_amb.w), half(u.light_dir_sun.w), half3(u.light_col_amb.rgb),
+        dist, inp.world_pos, recipe.particle_col_snow.w, u.wind_fog_cfg.w, u.camera_pos_exp.w,
+        recipe, brdf_lut, lin_samp
+    );
+    return float4(float3(col), 1.0f);
 }
 
 public struct SkyVSOut { public float4 clip_pos : SV_Position; public float2 ndc : TEXCOORD0; };
@@ -439,9 +434,10 @@ public SkyVSOut vs_sky(uint vid : SV_VertexID) {
 public float4 fs_sky(SkyVSOut inp, ConstantBuffer<GrassFrameUniforms> u, ConstantBuffer<BiomeRecipe> recipe) : SV_Target0 {
     float3 d = normalize(u.camera_fwd_time.xyz + u.sky_right_aspect.xyz * (inp.ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w) + u.sky_up_tanfov.xyz * (inp.ndc.y * u.sky_up_tanfov.w));
     half3 L = half3(normalize(u.light_dir_sun.xyz)), sky = lod_sky_eval_h(half3(d), L) * 0.85h;
-    half haz = exp(-abs(half(d.y)) * 7.5h);
-    half3 sun_haze = lerp(half3(1.15h, 0.76h, 0.36h), half3(0.95h, 0.98h, 1.05h), half(recipe.particle_col_snow.w));
-    half3 warm_haze = lerp(half3(recipe.fog_col_density.rgb) * 1.45h, sun_haze, pow(saturate(dot(half3(d), L)), 4.0h));
-    float3 col = float3(lod_agx_h(lerp(sky, warm_haze, haz * 0.78h) * half(u.camera_pos_exp.w))) + (gi_blue_noise(inp.clip_pos.xy) - 0.5f) * (1.2f / 255.0f);
+    half mist_v = half(0.90f + 0.20f * bf_fbm2(d.xz * 3.5f + float2(1.2f, -2.4f), u.grid_cfg.w ^ 0x5C71u));
+    half haz = exp(-abs(half(d.y)) * 3.6h) * mist_v;
+    half3 sun_haze = lerp(half3(0.86h, 0.65h, 0.42h), half3(0.95h, 0.98h, 1.05h), half(recipe.particle_col_snow.w));
+    half3 warm_haze = lerp(half3(recipe.fog_col_density.rgb) * 1.28h, sun_haze, pow(saturate(dot(half3(d), L)), 2.6h));
+    float3 col = float3(lod_agx_h(lerp(sky, warm_haze, saturate(haz * 0.58h)) * half(u.camera_pos_exp.w))) + (gi_blue_noise(inp.clip_pos.xy) - 0.5f) * (2.6f / 255.0f);
     return float4(saturate(col), 1.0f);
 }
