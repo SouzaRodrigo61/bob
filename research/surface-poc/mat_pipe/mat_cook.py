@@ -2,7 +2,7 @@
 """Bob Unified .mat.pipe Metal GPU Cooker & PBR/BC7/glTF-2.0 Exporter (MIT)."""
 from __future__ import annotations
 
-import argparse, concurrent.futures, hashlib, json, math, os, shutil, struct, subprocess, sys, time
+import argparse, concurrent.futures, hashlib, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ BC7_LIB, BC7_HASH = CACHE_DIR / "bc7.metallib", CACHE_DIR / "bc7.sha256"
 
 if str(SCRIPT_DIR) not in sys.path: sys.path.insert(0, str(SCRIPT_DIR))
 import mat_pipe  # noqa: E402
+from mat_cook_glb import export_material_glb, validate_glb  # noqa: E402
 
 ZONE_SLANG_TMPL = r"""
 #include "{wrapper_slang}"
@@ -35,7 +36,7 @@ void cs_eval_zone(uint3 tid : SV_DispatchThreadID, ConstantBuffer<ZoneEvalParams
 COMPOSITE_SLANG = r"""
 #include "material_kit.slang"
 static const float ARENA_PI = 3.14159265358979323846f;
-struct CompParams { uint res, num_zones, seed, _p0; float tile_m, h_min_mm, inv_span_mm, tw_band, noise_amp, wetness, _p1, _p2; };
+struct CompParams { uint res, num_zones, seed, _p0; float tile_m, h_min_mm, inv_span_mm, tw_band, noise_amp, wetness, hao_strength, aniso_strength, aniso_rot_rad, _p1, _p2, _p3; };
 struct ArenaUniforms { float4x4 view_proj, light_view_proj, model; float4 camera_pos, light_dir, light_color; uint4 config, flags; float4 disp_cfg; };
 struct VertexIn { float4 pos_u, norm_v, tang_sign; };
 struct DisplacedVertex { float4 pos_u, norm_v, tang_sign, base_pos_h; };
@@ -141,6 +142,45 @@ float4 fs_arena(VSOut inp, ConstantBuffer<ArenaUniforms> u, Texture2D<float4> c_
     float3 dir = ((1.0f - F) * (1.0f - met) * ar.rgb * (1.0f / ARENA_PI) + D * Vis * F) * u.light_color.rgb * (u.light_dir.w * NL);
     return float4(arena_agx((dir + eval_ibl(Ns, V, L, ar.rgb, rough, met, u.light_color.w, sg.w)) * u.camera_pos.w), 1.0f);
 }
+[shader("compute")] [numthreads(8, 8, 1)]
+void cs_horizon_ao(uint3 tid : SV_DispatchThreadID, ConstantBuffer<CompParams> p,
+                   Texture2D<float> in_hmm, Texture2D<float4> in_orm,
+                   RWTexture2D<float4> out_orm, RWTexture2D<float4> out_aniso) {
+    if (tid.x >= p.res || tid.y >= p.res) return;
+    int r = int(p.res), x = int(tid.x), y = int(tid.y);
+    float hc = in_hmm.Load(int3(x, y, 0)); float4 orm = in_orm.Load(int3(x, y, 0));
+    float px_mm = max(p.tile_m * 1000.0f / float(p.res), 1e-4f), r_sc = max(float(p.res) / 512.0f, 0.5f);
+    static const float2 dirs[8] = { float2(1,0), float2(0.70710678f,0.70710678f), float2(0,1), float2(-0.70710678f,0.70710678f), float2(-1,0), float2(-0.70710678f,-0.70710678f), float2(0,-1), float2(0.70710678f,-0.70710678f) };
+    static const float radii[8] = { 1.0f, 2.0f, 4.0f, 7.0f, 11.0f, 16.0f, 22.0f, 30.0f };
+    float vis_sum = 0.0f;
+    for (int d = 0; d < 8; ++d) {
+        float max_sin = 0.0f;
+        for (int s = 0; s < 8; ++s) {
+            float rp = max(radii[s] * r_sc, 1.0f);
+            int sx = (x + int(round(dirs[d].x * rp)) + r * 4) % r, sy = (y + int(round(dirs[d].y * rp)) + r * 4) % r;
+            float dh = in_hmm.Load(int3(sx, sy, 0)) - hc;
+            if (dh > 0.08f) {
+                float t = (dh - 0.08f) / max(rp * px_mm * 1.65f, 1e-3f), att = 1.0f - (float(s) / 9.0f) * (float(s) / 9.0f) * 0.45f;
+                max_sin = max(max_sin, (t * rsqrt(1.0f + t * t)) * att);
+            }
+        }
+        vis_sum += 1.0f - saturate(max_sin);
+    }
+    float hao_eff = lerp(1.0f, pow(saturate(vis_sum * 0.125f), 0.70f + 0.45f * p.hao_strength), saturate(p.hao_strength));
+    float ao_final = (p.hao_strength > 1e-4f) ? clamp(lerp(orm.x * hao_eff, hao_eff, 0.40f * saturate(p.hao_strength)), 0.12f, 1.0f) : orm.x;
+    out_orm[tid.xy] = float4(ao_final, orm.y, orm.z, 1.0f);
+    float hpx = in_hmm.Load(int3((x + 1) % r, y, 0)), hmx = in_hmm.Load(int3((x + r - 1) % r, y, 0));
+    float hpy = in_hmm.Load(int3(x, (y + 1) % r, 0)), hmy = in_hmm.Load(int3(x, (y + r - 1) % r, 0));
+    float step_m = (2.0f / float(p.res)) * max(p.tile_m, 1e-4f);
+    float gx = clamp(((hpx - hmx) * 0.001f) / step_m, -8.0f, 8.0f), gy = clamp(((hpy - hmy) * 0.001f) / step_m, -8.0f, 8.0f);
+    float2 bdir = float2(cos(p.aniso_rot_rad), sin(p.aniso_rot_rad)), flow = bdir;
+    float glen = length(float2(gx, gy));
+    if (glen > 1e-4f) {
+        float2 gp = float2(-gy, gx) / glen; if (dot(gp, bdir) < 0.0f) gp = -gp;
+        flow = normalize(lerp(bdir, gp, smoothstep(0.05f, 0.65f, glen)));
+    }
+    out_aniso[tid.xy] = float4(flow * 0.5f + 0.5f, saturate(p.aniso_strength * (0.55f + 0.45f * ao_final)), 1.0f);
+}
 """
 
 COOK_HOST_MM = r"""
@@ -158,7 +198,7 @@ COOK_HOST_MM = r"""
 #include <vector>
 namespace fs = std::filesystem;
 struct ZoneEvalParams { uint32_t seed, res; float tile_m, wetness, wear, moss, dust, _p0; };
-struct CompParams { uint32_t res, num_zones, seed, _p0; float tile_m, h_min_mm, inv_span_mm, tw_band, noise_amp, wetness, _p1, _p2; };
+struct CompParams { uint32_t res, num_zones, seed, _p0; float tile_m, h_min_mm, inv_span_mm, tw_band, noise_amp, wetness, hao_strength, aniso_strength, aniso_rot_rad, _p1, _p2, _p3; };
 struct Bc7MipParams { uint32_t src_width, src_height, blocks_x, blocks_y, mip_level, _p0, _p1, _p2; };
 struct GpuMesh { id<MTLBuffer> src = nil, dst = nil, idx = nil; uint32_t vc = 0, ic = 0; };
 static bool save_img(const std::string& path, const void* data, uint32_t w, uint32_t h, int mode) {
@@ -179,7 +219,7 @@ static GpuMesh upload_mesh(id<MTLDevice> d, const CpuMesh& c) {
 int main(int argc, const char** argv) {
 @autoreleasepool {
     std::string compPath, bc7Path, zoneCsv, outDir; uint32_t res = 1024u, seed = 42u, doBc7 = 0u, doShow = 0u;
-    float tile_m = 0.90f, h_min = -12.0f, h_max = 8.0f, wet = 0.0f, tw_b = 0.4f, amp = 0.035f;
+    float tile_m = 0.90f, h_min = -12.0f, h_max = 8.0f, wet = 0.0f, tw_b = 0.4f, amp = 0.035f, hao_s = 1.0f, aniso_s = 0.0f, aniso_rot = 0.0f;
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string a = argv[i];
         if (a == "--comp-lib") compPath = argv[i + 1]; else if (a == "--bc7-lib") bc7Path = argv[i + 1];
@@ -188,6 +228,8 @@ int main(int argc, const char** argv) {
         else if (a == "--tile-m") tile_m = std::stof(argv[i + 1]); else if (a == "--h-min-mm") h_min = std::stof(argv[i + 1]);
         else if (a == "--h-max-mm") h_max = std::stof(argv[i + 1]); else if (a == "--wetness") wet = std::stof(argv[i + 1]);
         else if (a == "--tw-band") tw_b = std::stof(argv[i + 1]); else if (a == "--amp") amp = std::stof(argv[i + 1]);
+        else if (a == "--hao-strength") hao_s = std::stof(argv[i + 1]); else if (a == "--aniso-strength") aniso_s = std::stof(argv[i + 1]);
+        else if (a == "--aniso-rot-deg") aniso_rot = std::stof(argv[i + 1]) * 0.0174532925f;
         else if (a == "--bc7") doBc7 = (uint32_t)std::stoul(argv[i + 1]); else if (a == "--showcase") doShow = (uint32_t)std::stoul(argv[i + 1]);
     }
     std::vector<std::string> zlibs; std::stringstream ss(zoneCsv); std::string tok;
@@ -198,14 +240,15 @@ int main(int argc, const char** argv) {
     auto loadLib = [&](const std::string& p) { id<MTLLibrary> l = [dev newLibraryWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:p.c_str()]] error:&err]; if (!l) std::exit(1); return l; };
     auto mkC = [&](id<MTLLibrary> l, NSString* n) { id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:[l newFunctionWithName:n] error:&err]; if (!p) std::exit(3); return p; };
     id<MTLLibrary> cLib = loadLib(compPath), bLib = doBc7 ? loadLib(bc7Path) : nil;
-    id<MTLComputePipelineState> psoComp = mkC(cLib, @"cs_composite_zones"), psoNrm = mkC(cLib, @"cs_height_to_normal"), psoBc7 = doBc7 ? mkC(bLib, @"cs_bc7_compress_mip") : nil;
+    id<MTLComputePipelineState> psoComp = mkC(cLib, @"cs_composite_zones"), psoHao = mkC(cLib, @"cs_horizon_ao"), psoNrm = mkC(cLib, @"cs_height_to_normal"), psoBc7 = doBc7 ? mkC(bLib, @"cs_bc7_compress_mip") : nil;
     id<MTLCommandQueue> q = [dev newCommandQueue];
     auto mkArr = [&](uint32_t slices) { MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:res height:res mipmapped:NO]; td.textureType = MTLTextureType2DArray; td.arrayLength = slices; td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; td.storageMode = MTLStorageModePrivate; return [dev newTextureWithDescriptor:td]; };
     auto mkT = [&](MTLPixelFormat f, uint32_t w, uint32_t h, bool mip, MTLTextureUsage u, MTLStorageMode s) { MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:w height:h mipmapped:mip]; td.usage = u; td.storageMode = s; return [dev newTextureWithDescriptor:td]; };
     id<MTLTexture> zAr = mkArr((uint32_t)zlibs.size()), zHm = mkArr((uint32_t)zlibs.size());
     auto rw = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
     id<MTLTexture> tAlb = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModeShared), tNrm = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModeShared);
-    id<MTLTexture> tOrm = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModeShared), tHmm = mkT(MTLPixelFormatR32Float, res, res, NO, rw, MTLStorageModePrivate);
+    id<MTLTexture> tOrmRaw = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModePrivate), tOrm = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModeShared);
+    id<MTLTexture> tAniso = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModeShared), tHmm = mkT(MTLPixelFormatR32Float, res, res, NO, rw, MTLStorageModePrivate);
     id<MTLTexture> tH = mkT(MTLPixelFormatR16Unorm, res, res, YES, rw, MTLStorageModeShared), tLin = mkT(MTLPixelFormatRGBA16Float, res, res, YES, rw, MTLStorageModePrivate), tSg = mkT(MTLPixelFormatRGBA16Float, res, res, YES, rw, MTLStorageModePrivate);
     double bake_ms = 0.0, comp_ms = 0.0, bc7_ms = 0.0;
     for (size_t zi = 0; zi < zlibs.size(); ++zi) {
@@ -220,10 +263,13 @@ int main(int argc, const char** argv) {
     }
     float h_span = std::max(h_max - h_min, 0.5f);
     {
-        CompParams cp = { res, (uint32_t)zlibs.size(), seed, 0u, tile_m, h_min, 1.0f / h_span, tw_b, amp, wet, 0.0f, 0.0f };
+        CompParams cp = { res, (uint32_t)zlibs.size(), seed, 0u, tile_m, h_min, 1.0f / h_span, tw_b, amp, wet, hao_s, aniso_s, aniso_rot, 0.0f, 0.0f, 0.0f };
         id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
         [ce setComputePipelineState:psoComp]; [ce setBytes:&cp length:sizeof(cp) atIndex:0];
-        [ce setTexture:zAr atIndex:0]; [ce setTexture:zHm atIndex:1]; [ce setTexture:tAlb atIndex:2]; [ce setTexture:tOrm atIndex:3]; [ce setTexture:tHmm atIndex:4]; [ce setTexture:tLin atIndex:5];
+        [ce setTexture:zAr atIndex:0]; [ce setTexture:zHm atIndex:1]; [ce setTexture:tAlb atIndex:2]; [ce setTexture:tOrmRaw atIndex:3]; [ce setTexture:tHmm atIndex:4]; [ce setTexture:tLin atIndex:5];
+        [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [ce setComputePipelineState:psoHao]; [ce setBytes:&cp length:sizeof(cp) atIndex:9];
+        [ce setTexture:tHmm atIndex:15]; [ce setTexture:tOrmRaw atIndex:16]; [ce setTexture:tOrm atIndex:17]; [ce setTexture:tAniso atIndex:18];
         [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         [ce setComputePipelineState:psoNrm]; [ce setBytes:&cp length:sizeof(cp) atIndex:1];
         [ce setTexture:tHmm atIndex:6]; [ce setTexture:tOrm atIndex:7]; [ce setTexture:tNrm atIndex:8]; [ce setTexture:tH atIndex:9]; [ce setTexture:tSg atIndex:10];
@@ -247,6 +293,7 @@ int main(int argc, const char** argv) {
     [tAlb getBytes:rgba.data() bytesPerRow:res * 4u fromRegion:reg mipmapLevel:0]; if (!save_img(outDir + "/albedo.png", rgba.data(), res, res, 0)) return 5;
     [tNrm getBytes:rgba.data() bytesPerRow:res * 4u fromRegion:reg mipmapLevel:0]; if (!save_img(outDir + "/normal.png", rgba.data(), res, res, 1)) return 5;
     [tOrm getBytes:rgba.data() bytesPerRow:res * 4u fromRegion:reg mipmapLevel:0]; if (!save_img(outDir + "/orm.png", rgba.data(), res, res, 1)) return 5;
+    [tAniso getBytes:rgba.data() bytesPerRow:res * 4u fromRegion:reg mipmapLevel:0]; if (!save_img(outDir + "/anisotropy.png", rgba.data(), res, res, 1)) return 5;
     [tH getBytes:h16.data() bytesPerRow:res * 2u fromRegion:reg mipmapLevel:0]; if (!save_img(outDir + "/height.png", h16.data(), res, res, 2)) return 5;
     if (doShow) {
         auto mkR = [&](NSString* vs, NSString* fs) { MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new]; d.vertexFunction = [cLib newFunctionWithName:vs]; d.fragmentFunction = [cLib newFunctionWithName:fs]; d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm; d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float; id<MTLRenderPipelineState> p = [dev newRenderPipelineStateWithDescriptor:d error:&err]; if (!p) std::exit(6); return p; };
@@ -346,82 +393,23 @@ def _compile_recipe_zones(recipe: mat_pipe.MatPipeRecipe, contract: dict[str, An
         return list(pool.map(lambda t: _compile_zone_cached(t[0], t[1]), tasks))
 
 
-def _pad4(buf: bytearray, pad_byte: int = 0) -> None:
-    if (rem := len(buf) % 4): buf.extend(bytes([pad_byte]) * (4 - rem))
-
-
-def _build_uv_sphere(lat: int = 24, lon: int = 32, r: float = 0.5) -> tuple[bytes, bytes, bytes, bytes, bytes, list[float], list[float], int, int]:
-    pos, nrm, tan, uv, idx = bytearray(), bytearray(), bytearray(), bytearray(), bytearray()
-    pmin, pmax = [1e9, 1e9, 1e9], [-1e9, -1e9, -1e9]
-    for j in range(lat + 1):
-        v = j / lat; st, ct = math.sin(v * math.pi), math.cos(v * math.pi)
-        for i in range(lon + 1):
-            u = i / lon; sp, cp = math.sin(u * 2.0 * math.pi), math.cos(u * 2.0 * math.pi)
-            nx, ny, nz = st * cp, ct, st * sp; px, py, pz = nx * r, ny * r, nz * r
-            pmin = [min(pmin[0], px), min(pmin[1], py), min(pmin[2], pz)]; pmax = [max(pmax[0], px), max(pmax[1], py), max(pmax[2], pz)]
-            pos += struct.pack("<3f", px, py, pz); nrm += struct.pack("<3f", nx, ny, nz); tan += struct.pack("<4f", -sp, 0.0, cp, 1.0); uv += struct.pack("<2f", u, v)
-    s = lon + 1
-    for j in range(lat):
-        for i in range(lon): a, b, c, d = j * s + i, (j + 1) * s + i, (j + 1) * s + i + 1, j * s + i + 1; idx += struct.pack("<6H", a, b, d, b, c, d)
-    return bytes(pos), bytes(nrm), bytes(tan), bytes(uv), bytes(idx), pmin, pmax, (lat + 1) * (lon + 1), lat * lon * 6
-
-def export_material_glb(out_glb: Path, contract: dict[str, Any], albedo_png: Path, normal_png: Path, orm_png: Path) -> Path:
-    pos_b, nrm_b, tan_b, uv_b, idx_b, pmin, pmax, vc, ic = _build_uv_sphere(); bin_buf, views = bytearray(), []
-    def add_view(data: bytes, target: int | None = None) -> int:
-        _pad4(bin_buf); off = len(bin_buf); bin_buf.extend(data)
-        bv: dict[str, Any] = {"buffer": 0, "byteOffset": off, "byteLength": len(data)}
-        if target is not None: bv["target"] = target
-        views.append(bv); return len(views) - 1
-    bv_pos, bv_nrm, bv_tan, bv_uv, bv_idx = add_view(pos_b, 34962), add_view(nrm_b, 34962), add_view(tan_b, 34962), add_view(uv_b, 34962), add_view(idx_b, 34963)
-    bv_alb, bv_nim, bv_orm = add_view(albedo_png.read_bytes()), add_view(normal_png.read_bytes()), add_view(orm_png.read_bytes()); _pad4(bin_buf)
-    gltf: dict[str, Any] = {
-        "asset": {"version": "2.0", "generator": "bob-mat-cook/1.0"}, "scene": 0, "scenes": [{"name": contract["name"], "nodes": [0]}], "nodes": [{"name": f"{contract['name']}_sphere", "mesh": 0}],
-        "meshes": [{"name": f"{contract['name']}_mesh", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TANGENT": 2, "TEXCOORD_0": 3}, "indices": 4, "material": 0}]}],
-        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
-        "images": [{"name": "albedo", "mimeType": "image/png", "bufferView": bv_alb}, {"name": "normal", "mimeType": "image/png", "bufferView": bv_nim}, {"name": "orm", "mimeType": "image/png", "bufferView": bv_orm}],
-        "textures": [{"sampler": 0, "source": 0}, {"sampler": 0, "source": 1}, {"sampler": 0, "source": 2}],
-        "materials": [{"name": contract["name"], "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}, "metallicFactor": 1.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 1, "scale": 1.0}, "occlusionTexture": {"index": 2, "strength": 1.0}, "extras": {"bob_material_physical": contract["physical"], "bob_material_name": contract["name"], "bob_zones": contract.get("zones")}}],
-        "accessors": [{"bufferView": bv_pos, "componentType": 5126, "count": vc, "type": "VEC3", "min": pmin, "max": pmax}, {"bufferView": bv_nrm, "componentType": 5126, "count": vc, "type": "VEC3"}, {"bufferView": bv_tan, "componentType": 5126, "count": vc, "type": "VEC4"}, {"bufferView": bv_uv, "componentType": 5126, "count": vc, "type": "VEC2"}, {"bufferView": bv_idx, "componentType": 5123, "count": ic, "type": "SCALAR"}],
-        "bufferViews": views, "buffers": [{"byteLength": len(bin_buf)}],
-    }
-    jb = bytearray(json.dumps(gltf, separators=(",", ":")).encode("utf-8")); _pad4(jb, 0x20)
-    out_glb.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(jb) + len(bin_buf)) + struct.pack("<II", len(jb), 0x4E4F534A) + bytes(jb) + struct.pack("<II", len(bin_buf), 0x004E4942) + bytes(bin_buf))
-    return out_glb
-
-def validate_glb(glb_path: Path) -> dict[str, Any]:
-    raw = glb_path.read_bytes()
-    if len(raw) < 28: raise ValueError("GLB too small")
-    magic, ver, tlen = struct.unpack("<4sII", raw[:12])
-    if magic != b"glTF" or ver != 2 or tlen != len(raw): raise ValueError("Invalid GLB header")
-    jlen, jtype = struct.unpack("<II", raw[12:20])
-    if jtype != 0x4E4F534A or (jlen % 4) != 0: raise ValueError("Invalid GLB JSON chunk")
-    gltf = json.loads(raw[20 : 20 + jlen].decode("utf-8")); boff = 20 + jlen; blen, btype = struct.unpack("<II", raw[boff : boff + 8])
-    if btype != 0x004E4942 or (blen % 4) != 0 or boff + 8 + blen != len(raw) or gltf.get("asset", {}).get("version") != "2.0": raise ValueError("Invalid GLB BIN/version")
-    bdata = raw[boff + 8 : boff + 8 + blen]
-    for bv in gltf["bufferViews"]:
-        if bv["byteOffset"] + bv["byteLength"] > len(bdata): raise ValueError("bufferView out of BIN bounds")
-    for img in gltf["images"]:
-        bv = gltf["bufferViews"][img["bufferView"]]
-        if bdata[bv["byteOffset"] : bv["byteOffset"] + 8] != b"\x89PNG\r\n\x1a\n": raise ValueError(f"Bad PNG: {img.get('name')}")
-    if "bob_material_physical" not in gltf["materials"][0].get("extras", {}): raise ValueError("Missing extras.bob_material_physical")
-    return gltf
-
 def cook_recipe(recipe_path: Path, out_dir: Path, res: int = 1024, bc7: bool = False, glb: bool = False, showcase: bool = False) -> dict[str, Any]:
     t0 = time.perf_counter(); recipe = mat_pipe.parse_mat_pipe(recipe_path.read_text(encoding="utf-8")); contract = mat_pipe.validate_recipe(recipe)
     out_dir.mkdir(parents=True, exist_ok=True); ensure_cook_runtime(need_bc7=bc7)
     t_cmp = time.perf_counter(); zone_libs = _compile_recipe_zones(recipe, contract); compile_ms = (time.perf_counter() - t_cmp) * 1000.0
     nz = len(zone_libs); tw_b = min(max(recipe.zones["transition_width"] * nz, 0.12), 0.92) if recipe.zones else 0.4
     amp = recipe.zones["organic_noise_amp"] if recipe.zones else 0.0
-    r = subprocess.run([str(HOST_BIN), "--comp-lib", str(COMP_LIB), "--bc7-lib", str(BC7_LIB), "--zone-libs", ",".join(str(p) for p in zone_libs), "--out", str(out_dir), "--res", str(res), "--seed", str(recipe.base["seed"]), "--tile-m", "0.90", "--h-min-mm", str(contract["derived"]["h_min_mm"]), "--h-max-mm", str(contract["derived"]["h_max_mm"]), "--wetness", str(recipe.weather["wetness"]), "--tw-band", f"{tw_b:.4f}", "--amp", f"{amp:.4f}", "--bc7", "1" if bc7 else "0", "--showcase", "1" if showcase else "0"], capture_output=True, text=True, timeout=60)
+    opt = contract["optics"]; tile_m = max(float(opt["physical_tile_cm"]) * 0.01, 0.01)
+    r = subprocess.run([str(HOST_BIN), "--comp-lib", str(COMP_LIB), "--bc7-lib", str(BC7_LIB), "--zone-libs", ",".join(str(p) for p in zone_libs), "--out", str(out_dir), "--res", str(res), "--seed", str(recipe.base["seed"]), "--tile-m", f"{tile_m:.4f}", "--h-min-mm", str(contract["derived"]["h_min_mm"]), "--h-max-mm", str(contract["derived"]["h_max_mm"]), "--wetness", str(recipe.weather["wetness"]), "--tw-band", f"{tw_b:.4f}", "--amp", f"{amp:.4f}", "--hao-strength", f"{opt['horizon_ao_strength']:.4f}", "--aniso-strength", f"{opt['anisotropy']:.4f}", "--aniso-rot-deg", f"{opt['anisotropy_rotation_deg']:.4f}", "--bc7", "1" if bc7 else "0", "--showcase", "1" if showcase else "0"], capture_output=True, text=True, timeout=60)
     if r.returncode != 0: raise RuntimeError(f"cook_host failed:\n{r.stderr}\n{r.stdout}")
     gpu = json.loads((out_dir / "cook_metrics.json").read_text(encoding="utf-8"))
-    maps = {k: str((out_dir / f"{k}.png").resolve()) for k in ("albedo", "normal", "orm", "height")}
+    maps = {k: str((out_dir / f"{k}.png").resolve()) for k in ("albedo", "normal", "orm", "height", "anisotropy")}
     bc7_out = ({"albedo_rough": str((out_dir / "bc7_albedo_rough.bin").resolve()), "normal_ao": str((out_dir / "bc7_normal_ao.bin").resolve()), "bytes_each": (out_dir / "bc7_albedo_rough.bin").stat().st_size} if bc7 else None)
     t_exp = time.perf_counter(); glb_path = None
-    if glb: gp = export_material_glb(out_dir / f"{recipe.name}.glb", contract, out_dir / "albedo.png", out_dir / "normal.png", out_dir / "orm.png"); validate_glb(gp); glb_path = str(gp.resolve())
+    if glb: gp = export_material_glb(out_dir / f"{recipe.name}.glb", contract, out_dir / "albedo.png", out_dir / "normal.png", out_dir / "orm.png", out_dir / "anisotropy.png"); validate_glb(gp); glb_path = str(gp.resolve())
     export_ms = (time.perf_counter() - t_exp) * 1000.0
     showcase_out = ({k: str((out_dir / f"{k}.png").resolve()) for k in ("closeup", "silhouette_edge")} if showcase else None)
-    profile = {"schema": "bob.material_physical_profile.v1", "material": recipe.name, "resolution": res, "gpu_device": gpu["gpu_device"], "physical": contract["physical"], "zones": contract["zones"], "derived": contract["derived"], "maps": maps, "bc7": bc7_out, "glb": glb_path, "showcase": showcase_out, "timing_ms": {"compile_ms": round(compile_ms, 2), "bake_ms": round(gpu["bake_ms"], 3), "composite_ms": round(gpu["composite_ms"], 3), "bc7_ms": round(gpu["bc7_ms"], 3), "export_ms": round(export_ms, 2), "total_ms": round((time.perf_counter() - t0) * 1000.0, 2)}}
+    profile = {"schema": "bob.material_physical_profile.v1", "material": recipe.name, "resolution": res, "gpu_device": gpu["gpu_device"], "physical": contract["physical"], "optics": opt, "zones": contract["zones"], "derived": contract["derived"], "maps": maps, "bc7": bc7_out, "glb": glb_path, "showcase": showcase_out, "timing_ms": {"compile_ms": round(compile_ms, 2), "bake_ms": round(gpu["bake_ms"], 3), "composite_ms": round(gpu["composite_ms"], 3), "bc7_ms": round(gpu["bc7_ms"], 3), "export_ms": round(export_ms, 2), "total_ms": round((time.perf_counter() - t0) * 1000.0, 2)}}
     (out_dir / "physical_profile.json").write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
     return profile
 
