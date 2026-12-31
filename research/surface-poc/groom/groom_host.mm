@@ -91,7 +91,7 @@ int main(int argc, const char** argv) {
     id<MTLBuffer> iBuf = [dev newBufferWithBytes:rooster.indices.data() length:rooster.indices.size()*sizeof(uint32_t) options:MTLResourceStorageModeShared];
     id<MTLBuffer> aBuf = [dev newBufferWithBytes:anchors.data() length:anchors.size()*sizeof(RootAnchor) options:MTLResourceStorageModeShared];
     id<MTLBuffer> sBuf = [dev newBufferWithBytes:sirenPreds.data() length:sirenPreds.size()*sizeof(SirenAnchorPred) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> instBuf = [dev newBufferWithLength:(size_t)kMaxFeathers * 80 options:MTLResourceStorageModePrivate];
+    id<MTLBuffer> instBuf = [dev newBufferWithLength:(size_t)kMaxFeathers * sizeof(FeatherInstanceGPU) options:MTLResourceStorageModePrivate];
     id<MTLBuffer> argsBuf = [dev newBufferWithLength:sizeof(DrawIndirectArgs) * 2 options:MTLResourceStorageModeShared];
 
     auto mkT = [&](MTLPixelFormat f, uint32_t w, uint32_t h, bool mip, NSUInteger sc, MTLTextureUsage u, MTLStorageMode s) {
@@ -306,7 +306,7 @@ int main(int argc, const char** argv) {
     if (!metricsPath.empty()) {
         std::ofstream mf(metricsPath);
         mf << std::fixed << std::setprecision(4)
-           << "{\n  \"gpu\": \"" << dev.name.UTF8String << "\",\n  \"resolution\": \"1920x1080\",\n  \"msaa\": 4,\n"
+           << "{\n  \"gpu\": \"" << json_escape(dev.name.UTF8String) << "\",\n  \"resolution\": \"1920x1080\",\n  \"msaa\": 4,\n"
            << "  \"atlas_bake_ms\": " << atlas_bake_ms << ",\n  \"lod0_anchors\": " << n0 << ",\n"
            << "  \"lod0_visible_instances\": " << ga[0].instanceCount << ",\n  \"lod1_anchors\": " << n1 << ",\n"
            << "  \"skin_sim_ms\": " << percentile(t_sim, 0.50) << ",\n  \"shadow_ms\": " << percentile(t_shd, 0.50) << ",\n"

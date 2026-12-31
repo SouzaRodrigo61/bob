@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -29,14 +30,10 @@ HOST_HASH_FILE = CACHE_DIR / "groom_host.sha256"
 HOST_SRC = GROOM_DIR / "groom_host.mm"
 HOST_HDRS = (GROOM_DIR / "groom_host_io.hpp", GROOM_DIR / "groom_v3_geom.hpp", ARENA_DIR / "arena_image.hpp")
 
-DEFAULT_REF = Path(
-    "/Users/rodrigosouza/Library/Application Support/orca/agy-sessions/"
-    "20be8cfed94881edf31f131a146600d1/brain/d76a5544-da4c-48a6-9868-aaa7c4d8e22f/"
-    "heritage_rooster_ref_1798500475118.jpg"
-)
+DEFAULT_REF_ENV = os.environ.get("BOB_GROOM_REF", "")
+DEFAULT_REF = Path(DEFAULT_REF_ENV) if DEFAULT_REF_ENV else None
 DEFAULT_SHOWCASE = Path(
-    "/Users/rodrigosouza/Library/Application Support/orca/chat-scratch/"
-    "20be8cfed94881edf31f131a146600d1/showcase/plumb-gpu-groom-v35"
+    os.environ.get("BOB_GROOM_OUT", str(Path(tempfile.gettempdir()) / "bob-runs" / "groom-showcase"))
 )
 
 
@@ -122,50 +119,57 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--siren-npz", type=Path, default=DEFAULT_SIREN_NPZ)
     ap.add_argument("--ref", type=Path, default=DEFAULT_REF)
     ap.add_argument("--out", type=Path, default=DEFAULT_SHOWCASE)
-    ap.add_argument("--work", type=Path, default=Path("/tmp/bob-runs/groom"))
+    ap.add_argument("--work", type=Path, default=None)
+    ap.add_argument("--keep-work", action="store_true")
     ap.add_argument("--skip-cross-api", action="store_true")
     args = ap.parse_args(argv)
 
     t0 = time.perf_counter()
     args.out.mkdir(parents=True, exist_ok=True)
-    args.work.mkdir(parents=True, exist_ok=True)
+    owns_work = args.work is None
+    work_dir = args.work if args.work is not None else Path(tempfile.mkdtemp(prefix="bob-groom-"))
+    work_dir.mkdir(parents=True, exist_ok=True)
 
-    anchors_bin = args.work / "rooster_anchors.bin"
-    siren_bin = args.work / "siren_weights.bin"
-    anchor_info = generate_groom_anchors(args.glb, args.recipe, anchors_bin)
-    siren_info = unpack_siren_npz(args.siren_npz, siren_bin)
+    try:
+        anchors_bin = work_dir / "rooster_anchors.bin"
+        siren_bin = work_dir / "siren_weights.bin"
+        anchor_info = generate_groom_anchors(args.glb, args.recipe, anchors_bin)
+        siren_info = unpack_siren_npz(args.siren_npz, siren_bin)
 
-    host_rebuilt = ensure_groom_host()
-    build_dir = args.work / "build"
-    atlas_lib = compile_feather_atlas_shader(build_dir, verify_cross_api=not args.skip_cross_api)
-    groom_lib = compile_groom_shader(build_dir, verify_cross_api=not args.skip_cross_api)
+        host_rebuilt = ensure_groom_host()
+        build_dir = work_dir / "build"
+        atlas_lib = compile_feather_atlas_shader(build_dir, verify_cross_api=not args.skip_cross_api)
+        groom_lib = compile_groom_shader(build_dir, verify_cross_api=not args.skip_cross_api)
 
-    metrics_path = args.work / "groom_metrics.json"
-    cmd = [
-        str(HOST_BIN),
-        "--atlas-lib", str(atlas_lib),
-        "--groom-lib", str(groom_lib),
-        "--glb", str(args.glb),
-        "--anchors", str(anchors_bin),
-        "--siren-weights", str(siren_bin),
-        "--out", str(args.out),
-        "--metrics", str(metrics_path),
-    ]
-    if args.ref.is_file():
-        cmd += ["--ref", str(args.ref)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"groom_host failed:\n{r.stderr}\n{r.stdout}")
+        metrics_path = work_dir / "groom_metrics.json"
+        cmd = [
+            str(HOST_BIN),
+            "--atlas-lib", str(atlas_lib),
+            "--groom-lib", str(groom_lib),
+            "--glb", str(args.glb),
+            "--anchors", str(anchors_bin),
+            "--siren-weights", str(siren_bin),
+            "--out", str(args.out),
+            "--metrics", str(metrics_path),
+        ]
+        if args.ref is not None and args.ref.is_file():
+            cmd += ["--ref", str(args.ref)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"groom_host failed:\n{r.stderr}\n{r.stdout}")
 
-    metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
-    print(json.dumps({
-        "wall_time_s": round(time.perf_counter() - t0, 3),
-        "host_rebuilt": host_rebuilt,
-        "anchors": anchor_info,
-        "siren": siren_info,
-        "metrics": metrics,
-        "showcase_dir": str(args.out),
-    }, indent=2))
+        metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        print(json.dumps({
+            "wall_time_s": round(time.perf_counter() - t0, 3),
+            "host_rebuilt": host_rebuilt,
+            "anchors": anchor_info,
+            "siren": siren_info,
+            "metrics": metrics,
+            "showcase_dir": str(args.out),
+        }, indent=2))
+    finally:
+        if owns_work and not args.keep_work:
+            shutil.rmtree(work_dir, ignore_errors=True)
     return 0
 
 

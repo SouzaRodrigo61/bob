@@ -9,22 +9,18 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import struct
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-DEFAULT_GLB = Path(
-    "/Users/rodrigosouza/Library/Application Support/orca/chat-scratch/"
-    "20be8cfed94881edf31f131a146600d1/viewer3d-pr111/assets/rooster_pr111.glb"
-)
-DEFAULT_SIREN_NPZ = Path(
-    "/Users/rodrigosouza/Library/Application Support/orca/chat-scratch/"
-    "20be8cfed94881edf31f131a146600d1/showcase/dl-groom-lab-clay-v2/"
-    "rooster_groom_hybrid_mlp.npz"
-)
+CACHE_DIR = Path.home() / ".cache" / "bob-groom"
+DEFAULT_GLB = Path(os.environ.get("BOB_GROOM_GLB", str(CACHE_DIR / "rooster_pr111.glb")))
+DEFAULT_SIREN_NPZ = Path(os.environ.get("BOB_GROOM_MLP", str(CACHE_DIR / "rooster_groom_hybrid_mlp.npz")))
 DEFAULT_RECIPE = Path(__file__).resolve().parent / "rooster_groom.groom.pipe"
 
 # 7 zones matching rooster_zones_v2.py & SIREN Micro-MLP one-hot order:
@@ -33,7 +29,7 @@ ZONE_NAMES_V3 = (
     "neck_hackle", "breast_chest", "back_upper", "rump_saddle",
     "wing_coverts", "belly_thigh_fluff", "tail_base",
 )
-ZONE_WEIGHTS_V3 = (0.24, 0.21, 0.10, 0.16, 0.16, 0.11, 0.02)
+DEFAULT_ZONE_WEIGHTS_V3 = (0.24, 0.21, 0.10, 0.16, 0.16, 0.11, 0.02)
 EXCLUDED_BONES = {"leg_l_shin", "leg_r_shin", "leg_l_tarsus", "leg_r_tarsus", "leg_l_toe", "leg_r_toe"}
 
 
@@ -42,6 +38,7 @@ class GroomRecipeV3:
     name: str
     tier0_count: int
     tier1_count: int
+    zone_weights: tuple[float, ...]
 
 
 def parse_groom_pipe(path: Path = DEFAULT_RECIPE) -> GroomRecipeV3:
@@ -49,10 +46,15 @@ def parse_groom_pipe(path: Path = DEFAULT_RECIPE) -> GroomRecipeV3:
     m_name = re.search(r'groom\("([^"]+)"\)', text)
     m_t0 = re.search(r"tier0_count\s*=\s*(\d+)", text)
     m_t1 = re.search(r"tier1_count\s*=\s*(\d+)", text)
+    w_list = list(DEFAULT_ZONE_WEIGHTS_V3)
+    pipe_w = [float(m.group(1)) for m in re.finditer(r"weight\s*=\s*([0-9.]+)", text)]
+    if len(pipe_w) == 7:
+        w_list = pipe_w
     return GroomRecipeV3(
         name=m_name.group(1) if m_name else "rooster_heritage_v3",
         tier0_count=int(m_t0.group(1)) if m_t0 else 12000,
         tier1_count=int(m_t1.group(1)) if m_t1 else 3000,
+        zone_weights=tuple(w_list),
     )
 
 
@@ -202,11 +204,11 @@ def generate_groom_anchors(
 
     def _sample_tier(total_count: int, tier_seed: int, scale_mult: float) -> bytes:
         buf = bytearray()
-        w_sum = sum(ZONE_WEIGHTS_V3)
+        w_sum = sum(recipe.zone_weights)
         alloc = 0
         counts: list[int] = []
         for z in range(7):
-            c = max(0, total_count - alloc) if z == 6 else int(round(total_count * (ZONE_WEIGHTS_V3[z] / w_sum)))
+            c = max(0, total_count - alloc) if z == 6 else int(round(total_count * (recipe.zone_weights[z] / max(w_sum, 1e-6))))
             alloc += c
             counts.append(c)
         for z, cnt in enumerate(counts):
@@ -257,12 +259,13 @@ def generate_groom_anchors(
 if __name__ == "__main__":
     import argparse
 
+    tmp_root = Path(tempfile.gettempdir()) / "bob-runs" / "groom"
     ap = argparse.ArgumentParser(description="Generate Plumb GPU Groom v3 Anchors & unpack SIREN weights")
     ap.add_argument("--glb", type=Path, default=DEFAULT_GLB)
     ap.add_argument("--recipe", type=Path, default=DEFAULT_RECIPE)
     ap.add_argument("--siren-npz", type=Path, default=DEFAULT_SIREN_NPZ)
-    ap.add_argument("--out", type=Path, default=Path("/tmp/bob-runs/groom/rooster_anchors.bin"))
-    ap.add_argument("--siren-out", type=Path, default=Path("/tmp/bob-runs/groom/siren_weights.bin"))
+    ap.add_argument("--out", type=Path, default=tmp_root / "rooster_anchors.bin")
+    ap.add_argument("--siren-out", type=Path, default=tmp_root / "siren_weights.bin")
     args = ap.parse_args()
     print(json.dumps({
         "anchors": generate_groom_anchors(args.glb, args.recipe, args.out),

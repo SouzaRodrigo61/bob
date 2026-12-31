@@ -27,6 +27,8 @@ static constexpr uint32_t kMaxFeathers = 16384;
 struct RootAnchor {
     uint32_t tri_id; float bary_u, bary_v, scale, pitch, yaw; uint32_t zone_id, seed;
 };
+struct FeatherInstanceGPU { simd::float4 root_len, dir_wid, body_nrm_arch, tint_meta, sway_flex; };
+static_assert(sizeof(FeatherInstanceGPU) == 80, "FeatherInstanceGPU must match Slang 80B layout");
 struct MeshVert { simd::float4 pos_u, nrm_v, col_mat; };
 struct GroomZoneParam { simd::float4 len_wid_arch_slot, tint_irid; };
 struct AtlasBakeParams { uint32_t atlas_size, seed, _p0, _p1; };
@@ -65,6 +67,7 @@ static inline id<MTLTexture> decode_png_to_mtl(id<MTLDevice> dev, const uint8_t*
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(rgba.data(), w, h, 8, w * 4, cs,
         (uint32_t)kCGImageAlphaPremultipliedLast | (uint32_t)kCGBitmapByteOrder32Big);
+    if (!ctx) { CGColorSpaceRelease(cs); CGImageRelease(img); return nil; }
     CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
     CGContextRelease(ctx); CGColorSpaceRelease(cs); CGImageRelease(img);
     MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
@@ -92,9 +95,12 @@ static inline std::vector<uint8_t> load_image_resized(const std::string& path, u
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(out.data(), tw, th, 8, tw * 4, cs,
         (uint32_t)kCGImageAlphaPremultipliedLast | (uint32_t)kCGBitmapByteOrder32Big);
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-    CGContextDrawImage(ctx, CGRectMake(0, 0, tw, th), cropped ? cropped : img);
-    CGContextRelease(ctx); CGColorSpaceRelease(cs);
+    if (ctx) {
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, tw, th), cropped ? cropped : img);
+        CGContextRelease(ctx);
+    }
+    CGColorSpaceRelease(cs);
     if (cropped) CGImageRelease(cropped);
     CGImageRelease(img);
     return out;
@@ -102,38 +108,58 @@ static inline std::vector<uint8_t> load_image_resized(const std::string& path, u
 
 static inline bool load_rooster_glb(id<MTLDevice> dev, const std::string& path, LoadedRooster& out) {
     NSData* fileData = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path.c_str()]];
-    if (!fileData || fileData.length < 20) return false;
+    if (!fileData || fileData.length < 28) return false;
+    const size_t fileLen = (size_t)fileData.length;
     const uint8_t* raw = (const uint8_t*)fileData.bytes;
-    uint32_t clen = 0; std::memcpy(&clen, raw + 12, 4);
+    uint32_t magic = 0, ver = 0, declaredLen = 0, clen = 0, ctype = 0;
+    std::memcpy(&magic, raw + 0, 4); std::memcpy(&ver, raw + 4, 4); std::memcpy(&declaredLen, raw + 8, 4);
+    std::memcpy(&clen, raw + 12, 4); std::memcpy(&ctype, raw + 16, 4);
+    if (magic != 0x46546C67u || ver != 2u || declaredLen > fileLen || ctype != 0x4E4F534Au) return false;
+    if ((size_t)clen > fileLen - 20 || 20 + (size_t)clen + 8 > fileLen) return false;
+
     NSData* jsonData = [NSData dataWithBytes:raw + 20 length:clen];
     NSDictionary* g = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
-    if (!g) return false;
-    uint32_t blen = 0; size_t boff = 20 + clen;
-    std::memcpy(&blen, raw + boff, 4);
+    if (!g || ![g isKindOfClass:[NSDictionary class]]) return false;
+    uint32_t blen = 0, btype = 0; size_t boff = 20 + (size_t)clen;
+    std::memcpy(&blen, raw + boff, 4); std::memcpy(&btype, raw + boff + 4, 4);
+    if (btype != 0x004E4942u || (size_t)blen > fileLen - (boff + 8)) return false;
     const uint8_t* bin = raw + boff + 8;
 
     NSArray* accs = g[@"accessors"]; NSArray* bvs = g[@"bufferViews"];
     NSArray* imgs = g[@"images"]; NSArray* texs = g[@"textures"]; NSArray* mats = g[@"materials"];
+    if (!accs || !bvs || !imgs || !texs || !mats || mats.count < 3) return false;
+
     auto bv_ptr = [&](int bvi, size_t& len) -> const uint8_t* {
+        if (bvi < 0 || (NSUInteger)bvi >= bvs.count) return nullptr;
         NSDictionary* bv = bvs[bvi];
         size_t off = [bv[@"byteOffset"] unsignedLongValue];
         len = [bv[@"byteLength"] unsignedLongValue];
+        if (off > blen || len > blen - off) return nullptr;
         return bin + off;
     };
-    auto acc_ptr = [&](int ai, uint32_t& cnt, uint32_t& ctype) -> const uint8_t* {
+    auto acc_ptr = [&](int ai, uint32_t& cnt, uint32_t& ctype_out, size_t expected_elems) -> const uint8_t* {
+        if (ai < 0 || (NSUInteger)ai >= accs.count) return nullptr;
         NSDictionary* a = accs[ai];
-        NSDictionary* bv = bvs[[a[@"bufferView"] intValue]];
+        size_t bvLen = 0;
+        const uint8_t* base = bv_ptr([a[@"bufferView"] intValue], bvLen);
+        if (!base) return nullptr;
         cnt = [a[@"count"] unsignedIntValue];
-        ctype = [a[@"componentType"] unsignedIntValue];
-        return bin + [bv[@"byteOffset"] unsignedLongValue] + [a[@"byteOffset"] unsignedLongValue];
+        ctype_out = [a[@"componentType"] unsignedIntValue];
+        size_t compSz = (ctype_out == 5121u) ? 1u : ((ctype_out == 5123u) ? 2u : 4u);
+        size_t accOff = [a[@"byteOffset"] unsignedLongValue];
+        size_t stride = compSz * expected_elems;
+        if (accOff > bvLen || (size_t)cnt > (bvLen - accOff) / std::max(stride, (size_t)1)) return nullptr;
+        return base + accOff;
     };
     auto load_tex = [&](NSDictionary* ref) -> id<MTLTexture> {
         if (!ref) return nil;
         int ti = [ref[@"index"] intValue];
+        if (ti < 0 || (NSUInteger)ti >= texs.count) return nil;
         int ii = [texs[ti][@"source"] intValue];
+        if (ii < 0 || (NSUInteger)ii >= imgs.count) return nil;
         size_t len = 0;
         const uint8_t* p = bv_ptr([imgs[ii][@"bufferView"] intValue], len);
-        return decode_png_to_mtl(dev, p, len);
+        return p ? decode_png_to_mtl(dev, p, len) : nil;
     };
 
     for (int m = 0; m < 3; ++m) {
@@ -145,25 +171,34 @@ static inline bool load_rooster_glb(id<MTLDevice> dev, const std::string& path, 
     }
 
     NSArray* nodes = g[@"nodes"];
-    NSArray* skinJoints = g[@"skins"][0][@"joints"];
+    NSArray* skins = g[@"skins"];
+    NSArray* meshes = g[@"meshes"];
+    if (!nodes || !skins || skins.count == 0 || !meshes || meshes.count == 0) return false;
+    NSArray* skinJoints = skins[0][@"joints"];
     std::vector<uint8_t> jointGroup(skinJoints.count, BG_OTHER);
     for (NSUInteger ji = 0; ji < skinJoints.count; ++ji) {
-        NSString* jn = nodes[[skinJoints[ji] intValue]][@"name"];
-        if (jn) jointGroup[ji] = classify_joint_name(jn.UTF8String);
+        int ni = [skinJoints[ji] intValue];
+        if (ni >= 0 && (NSUInteger)ni < nodes.count) {
+            NSString* jn = nodes[ni][@"name"];
+            if (jn) jointGroup[ji] = classify_joint_name(jn.UTF8String);
+        }
     }
 
-    NSArray* prims = g[@"meshes"][0][@"primitives"];
+    NSArray* prims = meshes[0][@"primitives"];
+    if (!prims || prims.count < 3) return false;
     // Load prim 0 (body) and prim 2 (eyes); prim 1 (legacy jagged tail) is replaced by dense 86-plume Clay V2.3 tail!
     for (int pi : { 0, 2 }) {
         NSDictionary* pr = prims[pi];
         NSDictionary* at = pr[@"attributes"];
         uint32_t vc = 0, vt = 0, nc = 0, nt = 0, uc = 0, ut = 0, ic = 0, it = 0, jc = 0, jt = 0, wc = 0, wt = 0;
-        const float* pos = (const float*)acc_ptr([at[@"POSITION"] intValue], vc, vt);
-        const float* nrm = (const float*)acc_ptr([at[@"NORMAL"] intValue], nc, nt);
-        const float* uv  = (const float*)acc_ptr([at[@"TEXCOORD_0"] intValue], uc, ut);
-        const uint8_t* jraw = acc_ptr([at[@"JOINTS_0"] intValue], jc, jt);
-        const float* wgt = (const float*)acc_ptr([at[@"WEIGHTS_0"] intValue], wc, wt);
-        const uint8_t* idx_raw = acc_ptr([pr[@"indices"] intValue], ic, it);
+        const float* pos = (const float*)acc_ptr([at[@"POSITION"] intValue], vc, vt, 3);
+        const float* nrm = (const float*)acc_ptr([at[@"NORMAL"] intValue], nc, nt, 3);
+        const float* uv  = (const float*)acc_ptr([at[@"TEXCOORD_0"] intValue], uc, ut, 2);
+        const uint8_t* jraw = acc_ptr([at[@"JOINTS_0"] intValue], jc, jt, 4);
+        const float* wgt = (const float*)acc_ptr([at[@"WEIGHTS_0"] intValue], wc, wt, 4);
+        const uint8_t* idx_raw = acc_ptr([pr[@"indices"] intValue], ic, it, 1);
+        if (!pos || !nrm || !uv || !jraw || !wgt || !idx_raw) return false;
+        if (nc < vc || uc < vc || jc < vc || wc < vc) return false;
 
         uint32_t vbase = (uint32_t)out.verts.size();
         out.prim_idx_offset[pi] = (uint32_t)out.indices.size();
@@ -176,15 +211,15 @@ static inline bool load_rooster_glb(id<MTLDevice> dev, const std::string& path, 
             out.verts.push_back(mv);
             int bk = 0;
             for (int k = 1; k < 4; ++k) if (wgt[i*4+k] > wgt[i*4+bk]) bk = k;
-            uint32_t jid = (jt == 5121) ? jraw[i*4+bk] : ((const uint16_t*)jraw)[i*4+bk];
+            uint32_t jid = (jt == 5121u) ? jraw[i*4+bk] : ((const uint16_t*)jraw)[i*4+bk];
             out.bone_groups.push_back((jid < jointGroup.size()) ? jointGroup[jid] : BG_OTHER);
         }
         for (uint32_t i = 0; i < ic; ++i) {
-            uint32_t idx = (it == 5123) ? ((const uint16_t*)idx_raw)[i] : ((const uint32_t*)idx_raw)[i];
+            uint32_t idx = (it == 5123u) ? ((const uint16_t*)idx_raw)[i] : ((const uint32_t*)idx_raw)[i];
+            if (idx >= vc) return false;
             out.indices.push_back(vbase + idx);
         }
     }
-    // Apply 1:1 approved anatomical silhouette deformation & append dense 86-plume tail (prim 1)!
     apply_rooster_silhouette_v3(out.verts, out.bone_groups, out.indices, out.prim_idx_offset[0], out.prim_idx_count[0]);
     append_dense_tail_v3(out.verts, out.indices, out.prim_idx_offset[1], out.prim_idx_count[1]);
     return true;
@@ -195,9 +230,9 @@ static inline bool load_anchors_bin(const std::string& path, std::vector<RootAnc
     if (!f) return false;
     char magic[4] = {}; uint32_t ver = 0;
     f.read(magic, 4); f.read((char*)&ver, 4); f.read((char*)&n0, 4); f.read((char*)&n1, 4);
-    if (std::memcmp(magic, "BGMR", 4) != 0) return false;
-    out.resize((size_t)n0 + n1);
-    f.read((char*)out.data(), out.size() * sizeof(RootAnchor));
+    if (!f || std::memcmp(magic, "BGMR", 4) != 0 || ver != 1u || n0 > kMaxFeathers || n1 > kMaxFeathers) return false;
+    out.resize((size_t)n0 + (size_t)n1);
+    f.read((char*)out.data(), (std::streamsize)(out.size() * sizeof(RootAnchor)));
     return (bool)f;
 }
 
@@ -285,54 +320,21 @@ static inline GroomFrameUniforms make_groom_uniforms(
     return g;
 }
 
-static inline void compose_fit_strip_png(const std::string& out_path, uint32_t out_w, uint32_t out_h,
-                                         const std::vector<std::vector<uint8_t>>& panels,
-                                         const std::vector<std::string>& labels, uint32_t src_w, uint32_t src_h) {
-    uint32_t n = (uint32_t)panels.size();
-    uint32_t pw = out_w / n;
-    std::vector<uint8_t> dst((size_t)out_w * out_h * 4, 22);
-    for (size_t i = 3; i < dst.size(); i += 4) dst[i] = 255;
-    for (uint32_t i = 0; i < n; ++i) {
-        uint32_t ox = i * pw;
-        double scale = std::min((double)(pw - 16) / (double)src_w, (double)(out_h - 64) / (double)src_h);
-        uint32_t dw = (uint32_t)(src_w * scale), dh = (uint32_t)(src_h * scale);
-        uint32_t px0 = ox + (pw - dw) / 2, py0 = 50 + (out_h - 50 - dh) / 2;
-        for (uint32_t y = 0; y < dh; ++y) {
-            uint32_t sy = std::min(src_h - 1, (uint32_t)((double)y / dh * src_h));
-            for (uint32_t x = 0; x < dw; ++x) {
-                uint32_t sx = std::min(src_w - 1, (uint32_t)((double)x / dw * src_w));
-                size_t si = ((size_t)sy * src_w + sx) * 4;
-                size_t di = ((size_t)(py0 + y) * out_w + (px0 + x)) * 4;
-                dst[di+0] = panels[i][si+0]; dst[di+1] = panels[i][si+1]; dst[di+2] = panels[i][si+2]; dst[di+3] = 255;
-            }
-        }
-        if (i > 0) {
-            for (uint32_t y = 0; y < out_h; ++y) {
-                size_t di = ((size_t)y * out_w + ox) * 4;
-                dst[di+0] = 220; dst[di+1] = 220; dst[di+2] = 225; dst[di+3] = 255;
-            }
-        }
-        draw_label_badge(dst, out_w, out_h, ox + 14, 14, labels[i], 3);
-    }
-    save_rgba_png(out_path, dst.data(), out_w, out_h);
-}
-
 static inline void compose_strip_png(const std::string& out_path, uint32_t out_w, uint32_t out_h,
                                      const std::vector<std::vector<uint8_t>>& panels,
                                      const std::vector<std::string>& labels, uint32_t src_w, uint32_t src_h) {
+    if (panels.empty() || src_w == 0 || src_h == 0) return;
     uint32_t n = (uint32_t)panels.size();
     uint32_t pw = out_w / n;
     std::vector<uint8_t> dst((size_t)out_w * out_h * 4, 18);
+    for (size_t i = 3; i < dst.size(); i += 4) dst[i] = 255;
+    double s_asp = (double)src_w / (double)src_h, p_asp = (double)pw / (double)out_h;
     for (uint32_t i = 0; i < n; ++i) {
         uint32_t ox = i * pw;
         for (uint32_t y = 0; y < out_h; ++y) {
-            uint32_t sy = (uint32_t)((uint64_t)y * src_h / out_h);
             for (uint32_t x = 0; x < pw; ++x) {
-                uint32_t sx = (uint32_t)((uint64_t)(x + (src_w > pw ? (src_w - pw) / 2 : 0)) * src_w / std::max(src_w, pw));
-                if (src_w == pw && src_h == out_h) { sx = x; sy = y; }
-                else {
-                    // Center-crop preserving aspect ratio
-                    double s_asp = (double)src_w / (double)src_h, p_asp = (double)pw / (double)out_h;
+                uint32_t sx = x, sy = y;
+                if (src_w != pw || src_h != out_h) {
                     if (s_asp > p_asp) {
                         double cw = src_h * p_asp, x0 = (src_w - cw) * 0.5;
                         sx = std::min(src_w - 1, (uint32_t)(x0 + (double)x / pw * cw));
@@ -357,6 +359,16 @@ static inline void compose_strip_png(const std::string& out_path, uint32_t out_w
         draw_label_badge(dst, out_w, out_h, ox + 14, 14, labels[i], 3);
     }
     save_rgba_png(out_path, dst.data(), out_w, out_h);
+}
+
+static inline std::string json_escape(const char* s) {
+    std::string out;
+    if (!s) return out;
+    for (const unsigned char* p = (const unsigned char*)s; *p; ++p) {
+        if (*p == '"' || *p == '\\') { out.push_back('\\'); out.push_back((char)*p); }
+        else if (*p >= 0x20) out.push_back((char)*p);
+    }
+    return out;
 }
 
 static inline double percentile(std::vector<double> v, double p) {

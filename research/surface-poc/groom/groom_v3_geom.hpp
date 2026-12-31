@@ -161,10 +161,12 @@ static inline void apply_rooster_silhouette_v3(std::vector<VertT>& verts, const 
         verts[i].pos_u.y = zb;
         verts[i].pos_u.z = -bl[i].y;
     }
-    // Recompute smooth area-weighted vertex normals for prim 0 (body)
+    // Recompute smooth area-weighted vertex normals for prim 0 (body) with strict bounds checks
     std::vector<simd::float3> acc(nv, simd::make_float3(0, 0, 0));
-    for (uint32_t t = 0; t + 2 < p0_cnt; t += 3) {
+    const size_t nidx = indices.size();
+    for (uint32_t t = 0; t + 2 < p0_cnt && (size_t)p0_off + t + 2 < nidx; t += 3) {
         uint32_t i0 = indices[p0_off + t], i1 = indices[p0_off + t + 1], i2 = indices[p0_off + t + 2];
+        if (i0 >= nv || i1 >= nv || i2 >= nv) continue;
         simd::float3 p0 = verts[i0].pos_u.xyz, p1 = verts[i1].pos_u.xyz, p2 = verts[i2].pos_u.xyz;
         simd::float3 fn = simd::cross(p1 - p0, p2 - p0);
         acc[i0] += fn; acc[i1] += fn; acc[i2] += fn;
@@ -301,9 +303,19 @@ static inline bool eval_siren_mlp_v3(const std::string& weightsBinPath, const st
     out_preds.resize(anchors.size());
     float x[34], h0[160], h1[160], h2[160], out7[7];
 
+    const size_t nv = verts.size(), nidx = indices.size();
     for (size_t i = 0; i < anchors.size(); ++i) {
         const auto& a = anchors[i];
+        uint32_t z = std::min(a.zone_id, 6u);
+        if ((size_t)a.tri_id * 3 + 2 >= nidx) {
+            out_preds[i] = { simd::make_float4(0, -1, 0, 0.03f), simd::make_float4(0.05f, 0.10f, kZoneWid[z], 0.20f) };
+            continue;
+        }
         uint32_t i0 = indices[a.tri_id * 3 + 0], i1 = indices[a.tri_id * 3 + 1], i2 = indices[a.tri_id * 3 + 2];
+        if (i0 >= nv || i1 >= nv || i2 >= nv) {
+            out_preds[i] = { simd::make_float4(0, -1, 0, 0.03f), simd::make_float4(0.05f, 0.10f, kZoneWid[z], 0.20f) };
+            continue;
+        }
         float bw = std::max(0.0f, 1.0f - a.bary_u - a.bary_v);
         simd::float3 p_gl = verts[i0].pos_u.xyz * bw + verts[i1].pos_u.xyz * a.bary_u + verts[i2].pos_u.xyz * a.bary_v;
         simd::float3 n_gl = v3_norm(verts[i0].nrm_v.xyz * bw + verts[i1].nrm_v.xyz * a.bary_u + verts[i2].nrm_v.xyz * a.bary_v);
@@ -316,7 +328,6 @@ static inline bool eval_siren_mlp_v3(const std::string& weightsBinPath, const st
             x[idx++] = std::cos(fr * pb[0]); x[idx++] = std::cos(fr * pb[1]); x[idx++] = std::cos(fr * pb[2]);
         }
         x[idx++] = n_gl.x; x[idx++] = -n_gl.z; x[idx++] = n_gl.y;
-        uint32_t z = std::min(a.zone_id, 6u);
         for (uint32_t k = 0; k < 7; ++k) x[idx++] = (k == z) ? 1.0f : 0.0f;
 
         for (int j = 0; j < 160; ++j) { float s = b0[j]; for (int k = 0; k < 34; ++k) s += x[k] * W0[k*160 + j]; h0[j] = std::sin(s * w0); }
