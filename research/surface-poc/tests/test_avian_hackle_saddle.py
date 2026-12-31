@@ -265,7 +265,7 @@ def main() -> int:
             )
             assert all(math.isfinite(v) for v in vals), f"Non-finite output: {vals}"
             assert s.metallic == 0.0, f"metallic must be 0.0, got {s.metallic}"
-            assert 0.34 - 1e-5 <= s.roughness <= 0.68 + 1e-5, f"dry roughness {s.roughness:.4f} out of [0.34, 0.68]"
+            assert 0.30 - 1e-5 <= s.roughness <= 0.86 + 1e-5, f"dry roughness {s.roughness:.4f} out of [0.30, 0.86]"
             assert -12.0 <= s.height_mm <= 8.0, f"height_mm {s.height_mm:.3f} out of [-12, 8]"
             assert 0.0 <= s.ao <= 1.0 and 0.0 <= s.albedo_cav.w <= 1.0
             assert s.extra.y < 1e-5, f"evalAvianHackleSaddle(uv, seed) diverged from eco overload: {s.extra.y}"

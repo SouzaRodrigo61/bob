@@ -181,40 +181,40 @@ static MaterialEvalOut osp_eval_core(float2 uv01, float papilla_vs_pore, Materia
                    + (micro_grain - 0.5f) * 0.54f
                    + (ultra_grain - 0.5f) * 0.28f;
 
-    // Rich warm scarlet-crimson vascular comb albedo (strong tonal depth + pale crown sheen)
-    float3 comb_crevice = float3(0.028f, 0.0028f, 0.0020f); // deep velvety burgundy-crimson pocket
-    float3 comb_mid     = float3(0.335f, 0.024f, 0.013f);   // rich saturated scarlet flesh
-    float3 comb_crown   = float3(0.545f, 0.078f, 0.050f);   // bright translucent scarlet crown
-    float3 comb_tip     = float3(0.790f, 0.305f, 0.255f);   // pale pinkish-coral vascular/specular apex
-    float3 comb_deep    = float3(0.150f, 0.010f, 0.007f);   // deeper carmine vascular patch
+    // Natural arterial vascular crimson comb albedo (vibrant living red, zero neon pink/silicone!)
+    float3 comb_crevice = float3(0.026f, 0.0024f, 0.0018f); // deep arterial burgundy pocket
+    float3 comb_mid     = float3(0.285f, 0.020f, 0.011f);   // rich natural vascular crimson flesh
+    float3 comb_crown   = float3(0.465f, 0.052f, 0.030f);   // living blood-vascular scarlet crown
+    float3 comb_tip     = float3(0.640f, 0.175f, 0.125f);   // subtle moist dermal apex (no neon pink)
+    float3 comb_deep    = float3(0.125f, 0.008f, 0.005f);   // deeper venous carmine vascular patch
 
     float3 alb_pap = lerp(comb_crevice, comb_mid, smoothstep(0.04f, 0.50f, pap_comb));
     alb_pap = lerp(alb_pap, comb_crown, pap_crown * 0.88f);
-    // Subtle pale crown highlight + dry micro-keratin sheen on exposed dome tops
+    // Subtle translucent dermal apex + micro-keratin texture on exposed dome tops
     float tip_mask = smoothstep(0.62f, 0.92f, pap_comb) * (0.50f + 0.50f * macro_swell);
-    float pale_sheen = saturate(tip_mask * (0.48f + 0.32f * wear) + dry_speck * pap_crown * 0.44f);
-    alb_pap = lerp(alb_pap, comb_tip, pale_sheen * 0.62f);
+    float pale_sheen = saturate(tip_mask * (0.45f + 0.30f * wear) + dry_speck * pap_crown * 0.40f);
+    alb_pap = lerp(alb_pap, comb_tip, pale_sheen * 0.50f);
     // Vascular mottling, macro-fold tonal modeling & per-papilla hue shift
-    alb_pap = lerp(alb_pap, comb_deep, smoothstep(0.44f, 0.80f, vasc_mottle) * 0.48f);
-    alb_pap *= lerp(0.86f, 1.16f, macro_swell);
-    alb_pap *= lerp(float3(0.92f, 0.86f, 0.88f), float3(1.10f, 1.06f, 0.96f), pap_hue);
-    alb_pap *= lerp(0.76f, 1.26f, pap_var);
-    alb_pap *= lerp(0.82f, 1.18f, micro_grain);
-    alb_pap *= lerp(0.86f, 1.12f, epi_wrinkle);
-    // Warm subsurface wrap glow in crevices (rich crimson, never gray/black)
-    alb_pap += float3(0.020f, 0.002f, 0.0015f) * pap_valley * (0.45f + 0.55f * macro_swell);
-    alb_pap *= lerp(1.0f, 0.46f, macro_crease * 0.70f);
+    alb_pap = lerp(alb_pap, comb_deep, smoothstep(0.42f, 0.78f, vasc_mottle) * 0.52f);
+    alb_pap *= lerp(0.84f, 1.15f, macro_swell);
+    alb_pap *= lerp(float3(0.92f, 0.85f, 0.86f), float3(1.08f, 1.04f, 0.95f), pap_hue);
+    alb_pap *= lerp(0.74f, 1.24f, pap_var);
+    alb_pap *= lerp(0.80f, 1.18f, micro_grain);
+    alb_pap *= lerp(0.84f, 1.14f, epi_wrinkle);
+    // Warm subsurface wrap glow in crevices (rich arterial crimson, never gray/black)
+    alb_pap += float3(0.015f, 0.0015f, 0.0012f) * pap_valley * (0.45f + 0.55f * macro_swell);
+    alb_pap *= lerp(1.0f, 0.44f, macro_crease * 0.72f);
 
-    // Roughness: crisp glossy crowns [0.28, 0.46] vs matte-satin crevices [0.58, 0.72]
-    float pap_r_crown  = lerp(0.40f, 0.28f, saturate(pap_crown * 0.88f + tip_mask * 0.44f));
-    pap_r_crown       += (micro_grain - 0.5f) * 0.07f + dry_speck * 0.08f;
-    float pap_r_valley = lerp(0.58f, 0.72f, saturate(macro_crease * 0.55f + (1.0f - vasc_mottle) * 0.45f));
-    float rough_pap    = lerp(pap_r_crown, pap_r_valley, smoothstep(0.16f, 0.80f, pap_valley));
-    rough_pap          = clamp(rough_pap, 0.28f, 0.72f);
+    // Stronger roughness contrast: glossy moist papilla crowns [0.22, 0.36] vs matte micro-crevices [0.68, 0.84]
+    float pap_r_crown  = lerp(0.36f, 0.22f, saturate(pap_crown * 0.90f + tip_mask * 0.46f));
+    pap_r_crown       += (micro_grain - 0.5f) * 0.05f + dry_speck * 0.06f;
+    float pap_r_valley = lerp(0.68f, 0.84f, saturate(macro_crease * 0.55f + (1.0f - vasc_mottle) * 0.45f));
+    float rough_pap    = lerp(pap_r_crown, pap_r_valley, smoothstep(0.14f, 0.76f, pap_valley));
+    rough_pap          = clamp(rough_pap, 0.22f, 0.84f);
 
-    // Sculptural contact AO in inter-papilla pockets + macro-folds (warm SSS floor)
-    float ao_pap  = clamp(1.0f - pap_valley * 0.62f - macro_crease * 0.30f, 0.20f, 1.0f);
-    float cav_pap = saturate(pap_valley * 0.84f + macro_crease * 0.60f);
+    // Realistic crevice AO (0.20-0.35 in inter-papilla pockets + macro-folds)
+    float ao_pap  = clamp(1.0f - pap_valley * 0.72f - macro_crease * 0.32f, 0.20f, 1.0f);
+    float cav_pap = saturate(pap_valley * 0.86f + macro_crease * 0.62f);
 
     // -------------------------------------------------------------------------
     // MODE 0.0: Fine-Pored Natural Surface (micro-dimples + 2-scale micro-creases)

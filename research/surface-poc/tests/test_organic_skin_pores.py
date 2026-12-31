@@ -240,7 +240,7 @@ def test_physical_invariants(cpu_lib: Path) -> None:
         assert all(math.isfinite(v) for v in vals), f"Non-finite output: {vals}"
         assert s.metallic == 0.0, f"Organic skin must be dielectric (metallic == 0.0), got {s.metallic}"
         assert -12.0 <= s.height_mm <= 12.0, f"Height out of bounds: {s.height_mm}"
-        assert 0.27 <= s.roughness <= 0.74, f"Papilla roughness out of [0.28, 0.72]: {s.roughness}"
+        assert 0.21 <= s.roughness <= 0.85, f"Papilla roughness out of [0.22, 0.84]: {s.roughness}"
         assert 0.0149 <= s.albedo_cavity.x <= 0.951
         assert s.albedo_cavity.x > s.albedo_cavity.y and s.albedo_cavity.x > s.albedo_cavity.z, (
             f"Expected warm scarlet R > G, B; got {(s.albedo_cavity.x, s.albedo_cavity.y, s.albedo_cavity.z)}"
