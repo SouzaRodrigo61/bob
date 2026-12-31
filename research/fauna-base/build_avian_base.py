@@ -88,21 +88,40 @@ def _assign_analytical_atlas_uvs(p: PartSpec, variant: str) -> None:
     cx, cy, cz = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y), 0.5 * (min_z + max_z)
 
     if p.name == "AvianBody":
-        # 2 non-overlapping ultra-sharp hero islands (Front Chest+Neck+Face & Back+Saddle+Nape)
+        # 4 clean non-overlapping orthographic islands: Front Chest+Neck+Face, L/R Flanks+Thighs, Back+Saddle+Nape, Underside Belly
+        # ZERO vertical seam on chest/face, ZERO horizontal clamp line, 1:1 side-view aspect ratio on thighs!
         collar_z, neck_cy = (0.260, -0.118) if is_hen else (0.298, -0.138)
+        belly_z_lo = 0.165 if is_hen else 0.198
         for poly in mesh.polygons:
-            c = poly.center
-            is_front = (c.y < neck_cy) if (c.z > collar_z) else (c.y < -0.015 or c.z < (0.215 if is_hen else 0.252))
-            u0, u1 = (0.012, 0.292) if is_front else (0.308, 0.588)
+            c, n = poly.center, poly.normal
+            if c.z >= collar_z:
+                is_front = (c.y < neck_cy)
+                u0, u1, v0, v1 = (0.012, 0.292, 0.420, 0.985) if is_front else (0.308, 0.588, 0.420, 0.985)
+                mode = "front" if is_front else "back"
+            elif n.y < -0.35 and c.y < -0.020:
+                u0, u1, v0, v1, mode = 0.012, 0.292, 0.420, 0.985, "front"
+            elif abs(n.x) >= abs(n.z) and abs(c.x) > 0.018:
+                u0, u1 = (0.012, 0.146) if c.x >= 0.0 else (0.158, 0.292)
+                v0, v1, mode = 0.015, 0.400, "side"
+            elif n.z >= 0.0:
+                u0, u1, v0, v1, mode = 0.308, 0.588, 0.420, 0.985, "back"
+            else:
+                u0, u1, v0, v1, mode = 0.308, 0.588, 0.015, 0.400, "bottom"
             for li in poly.loop_indices:
                 co = mesh.vertices[mesh.loops[li].vertex_index].co
-                if is_front:
-                    ul = 0.5 + math.atan2(co.x, max(0.015, -(co.y - (neck_cy + 0.04)))) / math.pi
-                    vl = (co.z - min_z) / dz
-                else:
+                if mode == "front":
+                    ul = 0.5 + (co.x / max(max_x, 1e-4)) * 0.46
+                    vl = (co.z - belly_z_lo) / max(max_z - belly_z_lo, 1e-4)
+                elif mode == "side":
+                    ul = (co.y - min_y) / dy
+                    vl = (co.z - min_z) / max(collar_z - min_z, 1e-4)
+                elif mode == "back":
                     ul = (co.x - min_x) / dx
                     vl = 0.55 * ((co.z - min_z) / dz) + 0.45 * (1.0 - (co.y - min_y) / dy)
-                uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), 0.015 + max(0.0, min(1.0, vl)) * 0.970)
+                else:
+                    ul = (co.x - min_x) / dx
+                    vl = (co.y - min_y) / dy
+                uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), v0 + max(0.0, min(1.0, vl)) * (v1 - v0))
         return
 
     slot, aid = _part_slot_and_atlas_id(p.name)
@@ -126,14 +145,11 @@ def _assign_analytical_atlas_uvs(p: PartSpec, variant: str) -> None:
     # Dedicated high-texel Atlas tiles for Wings (aid=3), Tarsus (aid=4), Toes (aid=5), Head Skin/Beak (aid=1,2)
     is_left = ("_L" in p.name)
     if aid == 3:
-        # Wings & primaries: L in [0.605..0.988, 0.765..0.985], R in [0.605..0.988, 0.530..0.750]
-        u0, u1 = 0.605, 0.988
-        v0, v1 = (0.765, 0.985) if is_left else (0.530, 0.750)
+        u0, u1, v0, v1 = (0.605, 0.988, 0.765, 0.985) if is_left else (0.605, 0.988, 0.530, 0.750)
         for poly in mesh.polygons:
             for li in poly.loop_indices:
                 co = mesh.vertices[mesh.loops[li].vertex_index].co
-                ul, vl = (co.y - min_y) / dy, (co.z - min_z) / dz
-                uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), v0 + max(0.0, min(1.0, vl)) * (v1 - v0))
+                uv_data[li].uv = (u0 + max(0.0, min(1.0, (co.y - min_y) / dy)) * (u1 - u0), v0 + max(0.0, min(1.0, (co.z - min_z) / dz)) * (v1 - v0))
         return
     if aid == 4:
         y_top = sum(v.co.y for v in mesh.vertices if v.co.z > max_z - 0.15 * dz) / max(1, sum(1 for v in mesh.vertices if v.co.z > max_z - 0.15 * dz))
@@ -149,27 +165,18 @@ def _assign_analytical_atlas_uvs(p: PartSpec, variant: str) -> None:
                 uv_data[li].uv = (u0 + max(0.0, min(1.0, 0.5 + ang / (2.0 * math.pi))) * (u1 - u0), v0 + zf * (v1 - v0))
         return
     if aid == 5:
-        # Toes: clean side-by-side strips in [0.605..0.988, 0.235..0.332]
-        u0, u1 = (0.605, 0.790) if is_left else (0.802, 0.988)
-        v0, v1 = 0.235, 0.332
+        u0, u1, v0, v1 = (0.605, 0.790, 0.235, 0.332) if is_left else (0.802, 0.988, 0.235, 0.332)
         for poly in mesh.polygons:
             for li in poly.loop_indices:
                 co = mesh.vertices[mesh.loops[li].vertex_index].co
                 ul = (co.y - min_y) / dy if dy >= dx else (co.x - min_x) / dx
-                vl = (co.z - min_z) / dz
-                uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), v0 + max(0.0, min(1.0, vl)) * (v1 - v0))
+                uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), v0 + max(0.0, min(1.0, (co.z - min_z) / dz)) * (v1 - v0))
         return
-
-    # Comb, Wattles, Earlobes, Eyelids (aid=1) & Beak, Claws, Spurs (aid=2): clean planar tiles in [0.605..0.988, 0.015..0.222]
-    if aid == 1:
-        u0, u1, v0, v1 = (0.605, 0.790, 0.115, 0.222) if "Comb" in p.name else (0.605, 0.790, 0.015, 0.105)
-    else:
-        u0, u1, v0, v1 = (0.802, 0.988, 0.115, 0.222) if "Beak" in p.name else (0.802, 0.988, 0.015, 0.105)
+    u0, u1, v0, v1 = ((0.605, 0.790, 0.115, 0.222) if "Comb" in p.name else (0.605, 0.790, 0.015, 0.105)) if aid == 1 else ((0.802, 0.988, 0.115, 0.222) if "Beak" in p.name else (0.802, 0.988, 0.015, 0.105))
     for poly in mesh.polygons:
         for li in poly.loop_indices:
             co = mesh.vertices[mesh.loops[li].vertex_index].co
-            ul, vl = (co.y - min_y) / dy, (co.z - min_z) / dz
-            uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), v0 + max(0.0, min(1.0, vl)) * (v1 - v0))
+            uv_data[li].uv = (u0 + max(0.0, min(1.0, (co.y - min_y) / dy)) * (u1 - u0), v0 + max(0.0, min(1.0, (co.z - min_z) / dz)) * (v1 - v0))
 
 
 def _build_3_materials(
@@ -425,20 +432,10 @@ def main() -> int:
         bpy.ops.wm.save_as_mainfile(filepath=str(args.blend))
 
     bpy.ops.export_scene.gltf(
-        filepath=str(args.out),
-        export_format="GLB",
-        export_yup=True,
-        export_apply=False,
-        export_skins=True,
-        export_morph=True,
-        export_animations=True,
-        export_animation_mode="NLA_TRACKS",
-        export_nla_strips=True,
-        export_extras=True,
-        export_vertex_color="ACTIVE",
-        export_texcoords=True,
-        export_normals=True,
-        export_materials="EXPORT",
+        filepath=str(args.out), export_format="GLB", export_yup=True, export_apply=False,
+        export_skins=True, export_morph=True, export_animations=True, export_animation_mode="NLA_TRACKS",
+        export_nla_strips=True, export_extras=True, export_vertex_color="ACTIVE",
+        export_texcoords=True, export_normals=True, export_materials="EXPORT",
     )
     _patch_glb_contract(args.out, args.variant, cooked)
     shutil.rmtree(cook_tmp, ignore_errors=True)

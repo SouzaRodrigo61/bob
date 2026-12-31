@@ -218,13 +218,38 @@ def bake_avian_atlas(
         eye_y, eye_z = (-0.136, 0.370) if is_hen else (-0.155, 0.432)
         sad_z = 0.232 if is_hen else 0.270
 
-        # 1. Body plumage UV: arc-length chest->belly->rump (ZERO pole, ZERO vertical chest stretch, ZERO seam!)
-        u_body = 0.5 + px / 0.19
+        # 1. Body plumage UV: conformal arc-length across chest/flanks + diagonal chest->belly->rump (ZERO stretch/seam!)
+        u_body = 0.5 + np.arcsin(np.clip(px / 0.095, -0.98, 0.98)) / math.pi
         v_body = (py - 0.85 * pz + 0.38) / 0.34
         b_alb = _sample_tile(maps["corpo_peito"]["alb"], u_body, v_body) * gain_body
         b_nrm = _scale_normal(_sample_tile(maps["corpo_peito"]["nrm"], u_body, v_body), 0.42)
         b_orm = _remap_roughness(_sample_tile(maps["corpo_peito"]["orm"], u_body, v_body), 0.74, 0.90)
         b_hgt = _sample_tile(maps["corpo_peito"]["hgt"], u_body, v_body)[:, 0]
+
+        # 1b. Thigh / drumstick vertical cylindrical UV along thigh->shin bone (ZERO horizontal stripes!)
+        th_z_top = 0.195 if is_hen else 0.232
+        th_h = 0.095 if is_hen else 0.114
+        in_th_box = (pz < th_z_top + 0.018) & (np.abs(px) > 0.014) & (py > -0.045) & (py < 0.080)
+        if np.any(in_th_box):
+            cx_th = np.where(px >= 0.0, 0.045 if is_hen else 0.047, -0.045 if is_hen else -0.047)
+            zf_th = np.clip((th_z_top - pz) / th_h, 0.0, 1.0)
+            cy_th = 0.008 + 0.016 * zf_th
+            u_th = 0.5 + np.arctan2(px - cx_th, -(py - cy_th)) / (2.0 * math.pi)
+            v_th = np.clip((th_z_top + 0.018 - pz) / 0.19, 0.0, 1.0)
+            t_alb = _sample_tile(maps["corpo_peito"]["alb"], u_th, v_th) * gain_body
+            t_nrm = _scale_normal(_sample_tile(maps["corpo_peito"]["nrm"], u_th, v_th), 0.42)
+            t_orm = _remap_roughness(_sample_tile(maps["corpo_peito"]["orm"], u_th, v_th), 0.74, 0.90)
+            t_hgt = _sample_tile(maps["corpo_peito"]["hgt"], u_th, v_th)[:, 0]
+            # Smooth height_blend at hip/flank crease
+            m_th_z = np.clip((th_z_top + 0.012 - pz) / 0.036, 0.0, 1.0)
+            m_th_x = np.clip((np.abs(px) - 0.018) / 0.018, 0.0, 1.0)
+            m_th_y = np.clip((py + 0.040) / 0.025, 0.0, 1.0) * np.clip((0.075 - py) / 0.025, 0.0, 1.0)
+            m_th = m_th_z * m_th_x * m_th_y
+            w_th = np.clip(m_th + (t_hgt - b_hgt) * 0.35 * (4.0 * m_th * (1.0 - m_th)), 0.0, 1.0)
+            b_alb = b_alb * (1.0 - w_th[:, None]) + t_alb * w_th[:, None]
+            b_nrm = b_nrm * (1.0 - w_th[:, None]) + t_nrm * w_th[:, None]
+            b_orm = b_orm * (1.0 - w_th[:, None]) + t_orm * w_th[:, None]
+            b_hgt = b_hgt * (1.0 - w_th) + t_hgt * w_th
 
         # 2. Neck hackles UV: branch cut ONLY at back of nape; V=0 head -> V=1 shoulder (tips cascade DOWNWARD!)
         u_neck = 0.5 + np.arctan2(px, -(py - neck_cy)) / (2.0 * math.pi)
@@ -252,14 +277,13 @@ def bake_avian_atlas(
         # Smooth anatomical hackle U-collar draping down over upper chest & sweeping over shoulders
         chest_dip = 0.022 * np.exp(-((px / 0.062) ** 2)) * np.clip((-py - 0.05) / 0.09, 0.0, 1.0)
         z_collar = z_col0 - chest_dip
-        # Directional feather-strand modulation so hackle tips interlock organically over dark breast!
+        # Smooth C1 height-blend: perturbation vanishes cleanly at 0 and 1 (ZERO straight horizontal cutoff line!)
         strand_wave = 0.5 * np.sin(u_neck * 46.0 * math.pi) + 0.35 * np.sin(u_neck * 94.0 * math.pi + 1.3)
-        m_neck_raw = np.clip((pz - (z_collar - 0.024)) / 0.048, 0.0, 1.0)
-        # Height-blend: golden hackle peaks (h_hgt > b_hgt) extend feather-by-feather over dark chest!
-        hb_neck = m_neck_raw + (h_hgt - b_hgt) * 0.42 + strand_wave * 0.06
-        w_neck = np.clip((hb_neck - 0.5) / 0.12 + 0.5, 0.0, 1.0)
-        # Clamp pure regions so far from collar there is zero bleed
-        w_neck = np.where(pz > z_collar + 0.032, 1.0, np.where(pz < z_collar - 0.034, 0.0, w_neck))
+        m_neck_raw = np.clip((pz - (z_collar - 0.036)) / 0.068, 0.0, 1.0)
+        env = 4.0 * m_neck_raw * (1.0 - m_neck_raw)
+        hb_neck = m_neck_raw + ((h_hgt - b_hgt) * 0.46 + strand_wave * 0.08) * env
+        w_neck = np.clip((hb_neck - 0.5) / 0.14 + 0.5, 0.0, 1.0)
+        w_neck = np.where(m_neck_raw <= 1e-4, 0.0, np.where(m_neck_raw >= 1.0 - 1e-4, 1.0, w_neck))
 
         alb = b_alb * (1.0 - w_neck[:, None]) + h_alb * w_neck[:, None]
         nrm = b_nrm * (1.0 - w_neck[:, None]) + h_nrm * w_neck[:, None]
