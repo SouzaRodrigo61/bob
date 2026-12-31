@@ -5,6 +5,7 @@ material("carnivoro_lobo_completo")
   zone("juba_pescoco", "fur_layered", tint=#645e58, scale=1.0, piloerection=0.55),
   zone("flanco_cauda", "fur_layered", tint=#8c8478, scale=1.2, piloerection=0.30),
   zone("garras_presas", "avian_beak_horn", tint=#d4cab8, scale=1.5, rough_bias=-0.08))
-|> weather(wetness=0.08, puddle=0.0, porosity=0.34)
-|> deform(regime="elastic", yield_stress_kpa=20.0, stiffness_kpa=88.0, recovery_rate=0.84)
-|> physical(friction=0.52, density_kg_m3=220.0, elasticity=0.58, flammability=0.48, acoustic="fur", bend_stiffness=0.20, stretch_resistance=0.52)
+|> weather(wetness=0.08, porosity=0.34)
+|> deform(regime="elastic", yield_stress_kpa=20, stiffness_kpa=88, recovery_rate=0.84)
+|> physical(friction=0.52, density_kg_m3=220, elasticity=0.58, flammability=0.48, acoustic="fur", bend_stiffness=0.20, stretch_resistance=0.52)
+|> optics(anisotropy=0.62, sheen_color=#c8bfb4, sheen_roughness=0.72, horizon_ao_strength=1.20, physical_tile_cm=12.0)
