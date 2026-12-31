@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Headless Blender 5.3 generator for canonical avian base mesh (plumb.fauna_asset.v1).
+"""Headless Blender 5.3 generator for canonical avian PBR GLB (plumb.fauna_asset.v1).
 
 Usage:
   /opt/homebrew/bin/blender --background --factory-startup \
     --python research/fauna-base/build_avian_base.py -- \
-    --variant rooster --out /tmp/bob-runs/avian/rooster_base.glb
+    --variant rooster --res 512 --out /tmp/bob-runs/avian/rooster_pr111.glb
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import shutil
 import struct
 import sys
-import zlib
 from pathlib import Path
+from typing import Any
 
 import bpy
 
@@ -22,94 +23,67 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from avian_mesh import UV_TILES, PartSpec, build_all_avian_parts
+from avian_materials import (
+    ZONE_IDS,
+    cook_avian_zone_maps,
+    get_gltf_base_color_factors,
+    get_gltf_optical_extensions,
+    get_normal_strength,
+)
+from avian_mesh import MAT_NAMES, PartSpec, build_all_avian_parts
 from avian_rig import JOINT_LIMITS_DEG, add_morph_targets, assign_anatomical_weights, build_animations, build_armature
 
-# Map our 7 canonical material slot names to viewer3d-pr111 ZONE_DEFS + neutral Gate-1 clay/tint colors
-MATERIAL_DEFS: tuple[tuple[str, str, tuple[float, float, float]], ...] = (
-    ("crista_barbela",  "crista_barbela_rosto_pele", (0.76, 0.72, 0.72)),
-    ("bico_corneo",     "bico_unhas_esporas",        (0.75, 0.74, 0.70)),
-    ("pescoco_hackles", "pescoco_hackles_sela",      (0.74, 0.73, 0.71)),
-    ("corpo_peito",     "corpo_peito_dorso_coxa",    (0.72, 0.72, 0.72)),
-    ("asa_voo",         "asa_voo_coberteiras",       (0.70, 0.72, 0.71)),
-    ("cauda_foice",     "cauda_foices",              (0.71, 0.70, 0.73)),
-    ("pata_podoteca",   "pata_podoteca",             (0.74, 0.72, 0.69)),
-)
-
 PHYSICAL_PROFILE: dict[str, object] = {
-    "friction": 0.62,
-    "density_kg_m3": 940.0,
-    "elasticity": 0.18,
+    "friction": 0.42,
+    "density_kg_m3": 320.0,
+    "elasticity": 0.56,
     "acoustic": "organic_feathered_avian",
 }
 
 
-def _make_png_bytes(rgba: tuple[int, int, int, int], size: int = 8) -> bytes:
-    """Create a minimal valid RGBA PNG in pure Python stdlib (no external deps)."""
-    raw = b"".join(b"\x00" + bytes(rgba) * size for _ in range(size))
-
-    def _chunk(tag: bytes, data: bytes) -> bytes:
-        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
-
-    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + _chunk(b"IHDR", ihdr)
-        + _chunk(b"IDAT", zlib.compress(raw, level=6))
-        + _chunk(b"IEND", b"")
-    )
-
-
-def _load_packed_png(name: str, rgba: tuple[int, int, int, int], colorspace: str, tmp_dir: Path) -> bpy.types.Image:
-    p = tmp_dir / f"{name}.png"
-    p.write_bytes(_make_png_bytes(rgba))
-    img = bpy.data.images.load(str(p))
+def _load_packed_img(name: str, path: Path, colorspace: str) -> bpy.types.Image:
+    img = bpy.data.images.load(str(path))
     img.name = name
     img.colorspace_settings.name = colorspace
     img.pack()
     return img
 
 
-def build_materials(tmp_dir: Path) -> list[bpy.types.Material]:
-    """Create the 7 canonical material slots with neutral flat Gate-1 PBR textures."""
-    normal_img = _load_packed_png("gate1_flat_normal", (128, 128, 255, 255), "Non-Color", tmp_dir)
-    orm_img = _load_packed_png("gate1_neutral_orm", (255, 204, 0, 255), "Non-Color", tmp_dir)
+def build_materials(cooked: dict[str, dict[str, Any]], variant: str) -> list[bpy.types.Material]:
+    """Create the 7 canonical PBR materials wired directly to mat_cook.py baked maps."""
     mats: list[bpy.types.Material] = []
-    for name, zone_id, rgb in MATERIAL_DEFS:
+    for name in MAT_NAMES:
+        c = cooked[name]
         mat = bpy.data.materials.new(name=name)
-        mat["bob_material_zone"] = zone_id
-        mat["bob_material_physical"] = PHYSICAL_PROFILE
+        mat["bob_material_zone"] = ZONE_IDS[name]
+        mat["bob_material_physical"] = c["physical"]
         nt = mat.node_tree
         bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
-        alb_img = _load_packed_png(
-            f"gate1_alb_{name}",
-            (int(rgb[0] * 255), int(rgb[1] * 255), int(rgb[2] * 255), 255),
-            "sRGB",
-            tmp_dir,
-        )
+
         tex_alb = nt.nodes.new("ShaderNodeTexImage")
-        tex_alb.image = alb_img
+        tex_alb.image = _load_packed_img(f"{variant}_{name}_albedo", c["albedo"], "sRGB")
         nt.links.new(tex_alb.outputs["Color"], bsdf.inputs["Base Color"])
 
         tex_orm = nt.nodes.new("ShaderNodeTexImage")
-        tex_orm.image = orm_img
+        tex_orm.image = _load_packed_img(f"{variant}_{name}_orm", c["orm"], "Non-Color")
         sep = nt.nodes.new("ShaderNodeSeparateColor")
         nt.links.new(tex_orm.outputs["Color"], sep.inputs["Color"])
         nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
         nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
 
         tex_nrm = nt.nodes.new("ShaderNodeTexImage")
-        tex_nrm.image = normal_img
+        tex_nrm.image = _load_packed_img(f"{variant}_{name}_normal", c["normal"], "Non-Color")
         nmap = nt.nodes.new("ShaderNodeNormalMap")
+        nmap.inputs["Strength"].default_value = get_normal_strength(name)
         nt.links.new(tex_nrm.outputs["Color"], nmap.inputs["Color"])
         nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
         mats.append(mat)
     return mats
 
 
-def _assign_part_uvs(parts: list[PartSpec]) -> None:
-    """Assign non-overlapping zonal UV0 in [0, 1] preserving pre-Subsurf smooth material boundaries."""
+def _assign_part_uvs(parts: list[PartSpec], variant: str = "rooster") -> None:
+    """Assign anatomical full-[0.01, 0.99] UV0 per material zone obeying plumb-material-binding."""
+    neck_cy = -0.118 if variant == "hen" else -0.138
     for p in parts:
         mesh = p.obj.data
         uv_layer = mesh.uv_layers.new(name="UVMap")
@@ -124,29 +98,59 @@ def _assign_part_uvs(parts: list[PartSpec]) -> None:
         dz = max(max_z - min_z, 1e-5)
         cx, cy, cz = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y), 0.5 * (min_z + max_z)
 
+        # For leaning tarsus, compute top & bottom centerline Y so U=0.5 stays strictly on front!
+        y_top = sum(v.co.y for v in mesh.vertices if v.co.z > max_z - 0.15 * dz) / max(1, sum(1 for v in mesh.vertices if v.co.z > max_z - 0.15 * dz))
+        y_bot = sum(v.co.y for v in mesh.vertices if v.co.z < min_z + 0.15 * dz) / max(1, sum(1 for v in mesh.vertices if v.co.z < min_z + 0.15 * dz))
+
+        hackle_zs = [mesh.vertices[vi].co.z for poly in mesh.polygons if poly.material_index == 2 for vi in poly.vertices]
+        h_zmin = min(hackle_zs) if hackle_zs else min_z
+        h_dz = max((max(hackle_zs) - h_zmin) if hackle_zs else dz, 1e-5)
+
         for poly in mesh.polygons:
             m_idx = poly.material_index if p.preserve_face_mats else p.mat_idx
             poly.material_index = m_idx
-            u0, v0, u1, v1 = UV_TILES[m_idx]
             for li in poly.loop_indices:
                 co = mesh.vertices[mesh.loops[li].vertex_index].co
                 if p.uv_mode == "cyl_leg":
-                    ang = math.atan2(co.x - cx, -(co.y - cy))
+                    # Cylindrical UV following leaning tarsus axis: U=0.5 strictly front (-Y) scutes, V=0 knee -> 1 ankle
+                    zf = max(0.0, min(1.0, (co.z - min_z) / dz))
+                    cy_local = y_bot + (y_top - y_bot) * zf
+                    ang = math.atan2(co.x - cx, -(co.y - cy_local))
                     u_loc = 0.5 + ang / (2.0 * math.pi)
-                    v_loc = (co.z - min_z) / dz
+                    v_loc = 1.0 - zf
+                elif p.uv_mode == "toe":
+                    # Toe UV: U=0.5 dorsal top (transverse scutes), V runs along toe length base -> claw
+                    u_loc = 0.5 + 0.25 * ((co.x - cx) / max(dx, 1e-4) if dy >= dx else (co.y - cy) / max(dy, 1e-4))
+                    v_loc = (co.y - min_y) / dy if dy >= dx else (co.x - min_x) / dx
+                elif p.uv_mode == "tube" and m_idx == 2:
+                    if co.y < -0.02:
+                        # Neck hackles: wrap cleanly around actual neck centerline, V strictly head (0) -> shoulder (1)
+                        ang = math.atan2(co.x, -(co.y - neck_cy))
+                        u_loc = 0.5 + ang / (2.0 * math.pi)
+                        v_loc = 1.0 - (co.z - h_zmin) / h_dz
+                    else:
+                        # Rear saddle mantle: V flows smoothly front -> tail
+                        u_loc = 0.5 + (co.x / max(dx, 1e-4))
+                        v_loc = (co.y - 0.02) / max(max_y - 0.02, 1e-4)
                 elif p.uv_mode == "tube":
                     ang = math.atan2(co.x, co.z - cz)
                     u_loc = 0.5 + ang / (2.0 * math.pi)
                     v_loc = (co.y - min_y) / dy
-                elif p.uv_mode in ("wing", "feather"):
+                elif p.uv_mode == "wing":
+                    u_loc = (co.z - min_z) / dz
+                    v_loc = (co.y - min_y) / dy
+                elif p.uv_mode == "feather":
+                    u_loc = (co.x - min_x) / dx if dx >= dz else (co.z - min_z) / dz
+                    v_loc = (co.y - min_y) / dy
+                elif m_idx == 1:
+                    u_loc = (co.x - min_x) / dx
+                    v_loc = 1.0 - (co.y - min_y) / dy
+                else:
                     u_loc = (co.y - min_y) / dy
                     v_loc = (co.z - min_z) / dz
-                else:
-                    u_loc = (co.x - min_x) / dx
-                    v_loc = (co.z - min_z) / dz
-                u_clamped = max(0.0, min(1.0, u_loc))
-                v_clamped = max(0.0, min(1.0, v_loc))
-                uv_layer.data[li].uv = (u0 + u_clamped * (u1 - u0), v0 + v_clamped * (v1 - v0))
+                u_c = 0.008 + max(0.0, min(1.0, u_loc)) * 0.984
+                v_c = 0.008 + max(0.0, min(1.0, v_loc)) * 0.984
+                uv_layer.data[li].uv = (u_c, v_c)
 
 
 def _paint_color_0(mesh_obj: bpy.types.Object, variant: str = "rooster") -> None:
@@ -205,8 +209,8 @@ def _join_parts(parts: list[PartSpec], variant: str = "rooster") -> tuple[bpy.ty
     return joined, vert_groups
 
 
-def _patch_glb_contract(glb_path: Path) -> None:
-    """Guarantee plumb_rig_contract, bob_material_physical, and bob_material_zone in GLB JSON."""
+def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str, Any]]) -> None:
+    """Embed plumb_rig_contract, bob_material_physical, occlusionTexture, and glTF anti-plastic extensions."""
     raw = glb_path.read_bytes()
     magic, version, _ = struct.unpack("<4sII", raw[:12])
     jlen, jtype = struct.unpack("<II", raw[12:20])
@@ -219,13 +223,29 @@ def _patch_glb_contract(glb_path: Path) -> None:
         "joint_limits_deg": JOINT_LIMITS_DEG,
     }
     gltf["extras"]["bob_material_physical"] = PHYSICAL_PROFILE
-    zone_map = {name: zid for name, zid, _ in MATERIAL_DEFS}
+
+    opt_exts = get_gltf_optical_extensions(variant)
+    bcf_map = get_gltf_base_color_factors(variant)
+    used_exts: set[str] = set(gltf.get("extensionsUsed", []))
     for mat in gltf.get("materials", []):
         mname = str(mat.get("name", ""))
         extras = mat.setdefault("extras", {})
-        if mname in zone_map:
-            extras["bob_material_zone"] = zone_map[mname]
-        extras["bob_material_physical"] = PHYSICAL_PROFILE
+        if mname in ZONE_IDS:
+            extras["bob_material_zone"] = ZONE_IDS[mname]
+        extras["bob_material_physical"] = cooked[mname]["physical"] if mname in cooked else PHYSICAL_PROFILE
+        pbr = mat.setdefault("pbrMetallicRoughness", {})
+        if mname in bcf_map:
+            pbr["baseColorFactor"] = bcf_map[mname]
+        mr_tex = pbr.get("metallicRoughnessTexture")
+        if isinstance(mr_tex, dict) and "index" in mr_tex:
+            mat["occlusionTexture"] = {"index": mr_tex["index"], "strength": 0.85}
+        if mname in opt_exts:
+            exts = mat.setdefault("extensions", {})
+            for ek, ev in opt_exts[mname].items():
+                exts[ek] = ev
+                used_exts.add(ek)
+    if used_exts:
+        gltf["extensionsUsed"] = sorted(used_exts)
 
     jbytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
     pad = (4 - (len(jbytes) % 4)) % 4
@@ -237,20 +257,21 @@ def _patch_glb_contract(glb_path: Path) -> None:
 
 def main() -> int:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    ap = argparse.ArgumentParser(description="Build canonical avian base GLB in Blender 5.3")
+    ap = argparse.ArgumentParser(description="Build canonical avian PBR GLB in Blender 5.3")
     ap.add_argument("--variant", choices=("rooster", "hen"), default="rooster", help="Avian variant to generate")
+    ap.add_argument("--res", type=int, default=512, choices=(256, 512, 1024), help="Cooked PBR texture resolution")
     ap.add_argument("--out", type=Path, required=True, help="Output .glb path")
     ap.add_argument("--blend", type=Path, default=None, help="Optional .blend debug output")
     args = ap.parse_args(argv)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    tex_tmp = args.out.parent / f"_gate1_tex_tmp_{args.variant}"
-    tex_tmp.mkdir(parents=True, exist_ok=True)
+    cook_tmp = args.out.parent / f"_gate2_cook_{args.variant}"
+    cooked = cook_avian_zone_maps(args.variant, cook_tmp, res=args.res)
 
-    mats = build_materials(tex_tmp)
+    mats = build_materials(cooked, variant=args.variant)
     parts = build_all_avian_parts(mats, variant=args.variant)
-    _assign_part_uvs(parts)
+    _assign_part_uvs(parts, variant=args.variant)
     mesh_obj, vert_groups = _join_parts(parts, variant=args.variant)
     _paint_color_0(mesh_obj, variant=args.variant)
     add_morph_targets(mesh_obj, variant=args.variant)
@@ -278,11 +299,8 @@ def main() -> int:
         export_normals=True,
         export_materials="EXPORT",
     )
-    _patch_glb_contract(args.out)
-
-    for f in tex_tmp.glob("*.png"):
-        f.unlink(missing_ok=True)
-    tex_tmp.rmdir()
+    _patch_glb_contract(args.out, args.variant, cooked)
+    shutil.rmtree(cook_tmp, ignore_errors=True)
     print(f"[build_avian_base:{args.variant}] exported {args.out} ({args.out.stat().st_size} bytes)")
     return 0
 

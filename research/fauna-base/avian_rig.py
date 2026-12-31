@@ -308,13 +308,13 @@ def build_animations(arm_obj: bpy.types.Object) -> None:
     def _scratch(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
         s = math.sin(2.0 * math.pi * p)
         return {
-            "pelvis": ((14.0, 0.0, -6.0), (0.0, 0.0, -0.010)),
+            "pelvis": ((12.0, 0.0, -5.0), (0.0, 0.0, 0.012)),
             "neck_01": ((28.0, 0.0, 0.0), None),
             "neck_02": ((18.0, 0.0, 0.0), None),
             "head": ((10.0, 5.0 * s, 0.0), None),
-            "leg_r_thigh": ((24.0 * s + 12.0, 0.0, 0.0), None),
-            "leg_r_shin": ((-22.0 * max(0.0, s), 0.0, 0.0), None),
-            "leg_r_tarsus": ((18.0 * s, 0.0, 0.0), None),
+            "leg_r_thigh": ((22.0 * s + 10.0, 0.0, 0.0), None),
+            "leg_r_shin": ((-24.0 * max(0.0, s), 0.0, 0.0), None),
+            "leg_r_tarsus": ((16.0 * s, 0.0, 0.0), None),
         }
 
     def _eat(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
@@ -332,44 +332,51 @@ def build_animations(arm_obj: bpy.types.Object) -> None:
     def _jump_flap(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
         air = math.sin(math.pi * p)
         flap = math.sin(4.0 * math.pi * p) * air
-        spread = min(1.0, air * 1.35)
+        spread = min(1.0, air * 1.45)
         return {
-            "pelvis": ((-12.0 * air, 0.0, 0.0), (0.0, 0.0, 0.11 * air)),
+            "pelvis": ((-10.0 * air, 0.0, 0.0), (0.0, 0.0, 0.13 * air)),
             "spine_02": ((-8.0 * air, 0.0, 0.0), None),
             "neck_01": ((-10.0 * air, 0.0, 0.0), None),
-            "tail_01": ((-16.0 * air, 0.0, 0.0), None),
-            "wing_l_shoulder": ((14.0 * spread + 22.0 * flap, +68.0 * spread, -78.0 * spread), None),
-            "wing_l_elbow": ((8.0 * flap, +8.0 * spread, -12.0 * spread), None),
-            "wing_l_wrist": ((6.0 * flap, +6.0 * spread, -8.0 * spread), None),
-            "wing_r_shoulder": ((14.0 * spread + 22.0 * flap, -68.0 * spread, +78.0 * spread), None),
-            "wing_r_elbow": ((8.0 * flap, -8.0 * spread, +12.0 * spread), None),
-            "wing_r_wrist": ((6.0 * flap, -6.0 * spread, +8.0 * spread), None),
-            "leg_l_thigh": ((-22.0 * air, 0.0, 0.0), None),
-            "leg_l_shin": ((26.0 * air, 0.0, 0.0), None),
-            "leg_r_thigh": ((-22.0 * air, 0.0, 0.0), None),
-            "leg_r_shin": ((26.0 * air, 0.0, 0.0), None),
+            "tail_01": ((-14.0 * air, 0.0, 0.0), None),
+            # Full cambered avian wing spread: shoulder + opened elbow + fanned wrist (zero penguin flipper!)
+            "wing_l_shoulder": ((12.0 * spread + 22.0 * flap, +72.0 * spread, -80.0 * spread), None),
+            "wing_l_elbow": ((12.0 * flap, +14.0 * spread, -24.0 * spread), None),
+            "wing_l_wrist": ((10.0 * flap, +10.0 * spread, -20.0 * spread), None),
+            "wing_r_shoulder": ((12.0 * spread + 22.0 * flap, -72.0 * spread, +80.0 * spread), None),
+            "wing_r_elbow": ((12.0 * flap, -14.0 * spread, +24.0 * spread), None),
+            "wing_r_wrist": ((10.0 * flap, -10.0 * spread, +20.0 * spread), None),
+            "leg_l_thigh": ((-20.0 * air, 0.0, 0.0), None),
+            "leg_l_shin": ((36.0 * air, 0.0, 0.0), None),
+            "leg_l_tarsus": ((-16.0 * air, 0.0, 0.0), None),
+            "leg_r_thigh": ((-20.0 * air, 0.0, 0.0), None),
+            "leg_r_shin": ((36.0 * air, 0.0, 0.0), None),
+            "leg_r_tarsus": ((-16.0 * air, 0.0, 0.0), None),
         }
 
     def _attack(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
         s = math.sin(math.pi * p)
         return {
-            "pelvis": ((-16.0 * s, 0.0, 0.0), (0.0, -0.04 * s, 0.06 * s)),
-            "neck_01": ((24.0 * s, 0.0, 0.0), None),
+            "pelvis": ((-12.0 * s, 0.0, 0.0), (0.0, -0.03 * s, 0.11 * s)),
+            "neck_01": ((22.0 * s, 0.0, 0.0), None),
             "head": ((-12.0 * s, 0.0, 0.0), None),
-            "wing_l_shoulder": ((18.0 * s, 0.0, -58.0 * s), None),
-            "wing_r_shoulder": ((18.0 * s, 0.0, +58.0 * s), None),
-            "leg_l_thigh": ((42.0 * s, 0.0, 0.0), None),
-            "leg_r_thigh": ((36.0 * s, 0.0, 0.0), None),
+            "wing_l_shoulder": ((16.0 * s, +52.0 * s, -64.0 * s), None),
+            "wing_l_elbow": ((6.0 * s, +10.0 * s, -16.0 * s), None),
+            "wing_r_shoulder": ((16.0 * s, -52.0 * s, +64.0 * s), None),
+            "wing_r_elbow": ((6.0 * s, -10.0 * s, +16.0 * s), None),
+            "leg_l_thigh": ((36.0 * s, 0.0, 0.0), None),
+            "leg_l_shin": ((28.0 * s, 0.0, 0.0), None),
+            "leg_r_thigh": ((30.0 * s, 0.0, 0.0), None),
+            "leg_r_shin": ((24.0 * s, 0.0, 0.0), None),
         }
 
     def _tpose(_p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
         return {
             "wing_l_shoulder": ((6.0, +72.0, -82.0), None),
-            "wing_l_elbow": ((0.0, +6.0, -10.0), None),
-            "wing_l_wrist": ((0.0, +4.0, -6.0), None),
+            "wing_l_elbow": ((0.0, +14.0, -22.0), None),
+            "wing_l_wrist": ((0.0, +10.0, -18.0), None),
             "wing_r_shoulder": ((6.0, -72.0, +82.0), None),
-            "wing_r_elbow": ((0.0, -6.0, +10.0), None),
-            "wing_r_wrist": ((0.0, -4.0, +6.0), None),
+            "wing_r_elbow": ((0.0, -14.0, +22.0), None),
+            "wing_r_wrist": ((0.0, -10.0, +18.0), None),
         }
 
     clips = [
@@ -382,8 +389,32 @@ def build_animations(arm_obj: bpy.types.Object) -> None:
         ("attack", 16, _attack),
         ("tpose", 6, _tpose),
     ]
+    pelvis_inv = arm_obj.data.bones["pelvis"].matrix_local.to_3x3().inverted()
+    foot_bones = ("leg_l_toe", "leg_r_toe", "leg_l_tarsus", "leg_r_tarsus")
     for cname, nf, fn in clips:
         act = _create_action(arm_obj, cname, nf, fn)
+        # Mathematically clamp pelvis Z so NO foot/toe ever sinks below ground (Z >= 0.004m) on ANY frame!
+        arm_obj.animation_data.action = act
+        arm_obj.animation_data.action_slot = act.slots[0]
+        cb = anim_utils.action_ensure_channelbag_for_slot(act, act.slots[0])
+        lpath = 'pose.bones["pelvis"].location'
+        lcurves = [cb.fcurves.find(lpath, index=idx) for idx in range(3)]
+        for f in range(nf + 1):
+            frame = 1.0 + f * 2.0
+            bpy.context.scene.frame_set(int(frame))
+            bpy.context.view_layer.update()
+            min_z = min(min(arm_obj.pose.bones[b].head.z, arm_obj.pose.bones[b].tail.z) for b in foot_bones)
+            if min_z < 0.0045:
+                lift = pelvis_inv @ Vector((0.0, 0.0, 0.0045 - min_z))
+                for idx in range(3):
+                    if lcurves[idx] is None:
+                        lcurves[idx] = cb.fcurves.new(lpath, index=idx, group_name="pelvis")
+                        for ff in range(nf + 1):
+                            kp0 = lcurves[idx].keyframe_points.insert(1.0 + ff * 2.0, 0.0)
+                            kp0.interpolation = "LINEAR"
+                    cur_v = lcurves[idx].evaluate(frame)
+                    kp = lcurves[idx].keyframe_points.insert(frame, cur_v + lift[idx])
+                    kp.interpolation = "LINEAR"
         track = arm_obj.animation_data.nla_tracks.new()
         track.name = cname
         strip = track.strips.new(cname, start=1, action=act)

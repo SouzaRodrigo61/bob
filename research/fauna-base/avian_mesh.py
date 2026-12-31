@@ -325,7 +325,7 @@ def _build_wattles_and_earlobes(variant: str) -> list[PartSpec]:
         bmesh.ops.create_icosphere(bm_eye, subdivisions=2, radius=eye_r)
         for v in bm_eye.verts:
             v.co += eye_c
-        parts.append(PartSpec(f"AvianEye_{side}", link_mesh(f"AvianEye_{side}", bm_eye), "head", mat_idx=1, subsurf=1))
+        parts.append(PartSpec(f"AvianEye_{side}", link_mesh(f"AvianEye_{side}", bm_eye), "head", mat_idx=5, subsurf=1))
     return parts
 
 

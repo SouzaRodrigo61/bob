@@ -47,24 +47,25 @@ def build_wings(variant: str = "rooster") -> list[PartSpec]:
                     v.co.x = sgn * (abs(v.co.x) * (1.0 - 0.12 * t) + (xc - 0.003) * (0.12 * t))
         parts.append(PartSpec(f"AvianWing_{side}", link_mesh(f"AvianWing_{side}", bm), f"wing_{side.lower()}", mat_idx=4, subsurf=2, uv_mode="wing"))
 
-        for p_idx in range(4):
-            f = p_idx / 3.0
-            y0 = (0.045 + 0.015 * f) * sy
-            z0 = 0.248 + dz + 0.008 * f
-            x0 = sgn * (0.083 - 0.005 * f) * sx
+        # 6 broader layered secondary/primary flight-feather blades for real open avian wing silhouette in Jump Flap
+        for p_idx in range(6):
+            f = p_idx / 5.0
+            y0 = (0.012 + 0.052 * f) * sy
+            z0 = 0.240 + dz + 0.014 * f
+            x0 = sgn * (0.084 - 0.009 * f) * sx
             p_pts = [
                 Vector((x0, y0, z0)),
-                Vector((sgn * (abs(x0) - 0.006), y0 + 0.042 * sy, z0 - 0.005 + 0.005 * f)),
-                Vector((sgn * (abs(x0) - 0.016), y0 + 0.082 * sy, z0 + 0.003 + 0.008 * f)),
-                Vector((sgn * (abs(x0) - 0.025), y0 + (0.114 - 0.010 * f) * sy, z0 + 0.012 + 0.008 * f)),
+                Vector((sgn * (abs(x0) - 0.005), y0 + (0.044 + 0.010 * f) * sy, z0 - 0.006 + 0.005 * f)),
+                Vector((sgn * (abs(x0) - 0.014), y0 + (0.088 + 0.014 * f) * sy, z0 + 0.001 + 0.009 * f)),
+                Vector((sgn * (abs(x0) - 0.024), y0 + (0.126 + 0.006 * f) * sy, z0 + 0.012 + 0.010 * f)),
             ]
             parts.append(
                 _build_feather_blade(
                     f"AvianPrimary_{side}_{p_idx}",
                     p_pts,
-                    [0.012, 0.013, 0.010, 0.0035],
+                    [0.014, 0.017, 0.014, 0.0045],
                     0.0024,
-                    sgn * math.radians(82.0),
+                    sgn * math.radians(78.0 + 6.0 * f),
                     mat_idx=4,
                     rig_group=f"wing_{side.lower()}",
                 )
@@ -220,7 +221,7 @@ def _build_articulated_toe_and_claw(
         for i in range(len(t_pts))
     ]
     add_loft_tube(bm_toe, t_rings, segs=10)
-    toe_spec = PartSpec(f"AvianToe_{side}_{tname}", link_mesh(f"AvianToe_{side}_{tname}", bm_toe), rg, mat_idx=6, subsurf=1, uv_mode="cyl_leg")
+    toe_spec = PartSpec(f"AvianToe_{side}_{tname}", link_mesh(f"AvianToe_{side}_{tname}", bm_toe), rg, mat_idx=6, subsurf=1, uv_mode="toe")
 
     # 5-station smooth curved talon emerging continuously from the distal phalanx tip
     p_tip = t_pts[-1]
