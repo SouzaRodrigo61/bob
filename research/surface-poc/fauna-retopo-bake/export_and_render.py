@@ -21,7 +21,11 @@ import numpy as np
 THIS_DIR = Path(__file__).resolve().parent
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
-from render_materials import assign_anatomical_material_slots, patch_glb_khr_extensions  # noqa: E402
+from render_materials import (  # noqa: E402
+    add_3d_eyeballs,
+    assign_anatomical_material_slots,
+    patch_glb_khr_extensions,
+)
 
 
 def _configure_cycles_agx(samples: int = 64, res_x: int = 1280, res_y: int = 960) -> str:
@@ -125,35 +129,29 @@ def _setup_outdoor_world_and_ground() -> None:
 
     tc = gnt.nodes.new("ShaderNodeTexCoord")
     n1 = gnt.nodes.new("ShaderNodeTexNoise")
-    n1.inputs["Scale"].default_value = 3.5
-    n1.inputs["Detail"].default_value = 12.0
-    n1.inputs["Roughness"].default_value = 0.78
+    n1.inputs["Scale"].default_value = 2.8
+    n1.inputs["Detail"].default_value = 14.0
+    n1.inputs["Roughness"].default_value = 0.80
     n2 = gnt.nodes.new("ShaderNodeTexNoise")
-    n2.inputs["Scale"].default_value = 28.0
-    n2.inputs["Detail"].default_value = 12.0
-    n2.inputs["Roughness"].default_value = 0.85
-
-    mix_n = gnt.nodes.new("ShaderNodeMix")
-    mix_n.data_type = "FLOAT"
-    mix_n.inputs["Factor"].default_value = 0.45
+    n2.inputs["Scale"].default_value = 26.0
+    n2.inputs["Detail"].default_value = 15.0
+    n2.inputs["Roughness"].default_value = 0.88
 
     ramp = gnt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.34
+    ramp.color_ramp.elements[0].position = 0.36
     ramp.color_ramp.elements[0].color = (0.09, 0.06, 0.035, 1.0)
-    e_mid = ramp.color_ramp.elements.new(0.52)
-    e_mid.color = (0.28, 0.21, 0.13, 1.0)
-    ramp.color_ramp.elements[1].position = 0.68
-    ramp.color_ramp.elements[1].color = (0.12, 0.17, 0.05, 1.0)
+    e_mid = ramp.color_ramp.elements.new(0.50)
+    e_mid.color = (0.31, 0.23, 0.145, 1.0)
+    ramp.color_ramp.elements[1].position = 0.63
+    ramp.color_ramp.elements[1].color = (0.12, 0.18, 0.045, 1.0)
 
     bump = gnt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.85
-    bump.inputs["Distance"].default_value = 0.035
+    bump.inputs["Strength"].default_value = 0.95
+    bump.inputs["Distance"].default_value = 0.040
 
     gnt.links.new(tc.outputs["Object"], n1.inputs["Vector"])
     gnt.links.new(tc.outputs["Object"], n2.inputs["Vector"])
-    gnt.links.new(n1.outputs["Fac"], mix_n.inputs[2])
-    gnt.links.new(n2.outputs["Fac"], mix_n.inputs[3])
-    gnt.links.new(mix_n.outputs[0], ramp.inputs["Fac"])
+    gnt.links.new(n1.outputs["Fac"], ramp.inputs["Fac"])
     gnt.links.new(ramp.outputs["Color"], gbsdf.inputs["Base Color"])
     gnt.links.new(n2.outputs["Fac"], bump.inputs["Height"])
     gnt.links.new(bump.outputs["Normal"], gbsdf.inputs["Normal"])
@@ -255,10 +253,13 @@ def main() -> None:
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
     assign_anatomical_material_slots(rooster, tex_dir)
+    eyes = add_3d_eyeballs(rooster, tex_dir)
 
     glb_out = showcase_dir / "rooster_hero_435k_baked.glb"
     bpy.ops.object.select_all(action="DESELECT")
     rooster.select_set(True)
+    for eye in eyes:
+        eye.select_set(True)
     bpy.context.view_layer.objects.active = rooster
     bpy.ops.export_scene.gltf(
         filepath=str(glb_out),

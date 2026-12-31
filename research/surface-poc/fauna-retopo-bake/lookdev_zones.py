@@ -44,10 +44,10 @@ def compute_zone_weights(
     w_spurs = w_legs * np.clip(spur_r + spur_l, 0.0, 1.0)
     w_horn_foot = np.clip(w_claws + w_spurs, 0.0, 1.0)
 
-    # 2. Beak (cone at +X tip of head: tip around [0.643, -0.038, 1.380])
-    w_beak_x = smoothstep(0.542, 0.572, x)
-    w_beak_z = smoothstep(1.335, 1.356, z) * (1.0 - smoothstep(1.402, 1.425, z))
-    w_beak_y = 1.0 - smoothstep(0.030, 0.055, dy_head)
+    # 2. Beak (cone at +X tip of head: tip around [0.643, -0.038, 1.380], tightly excluding chin/wattle)
+    w_beak_x = smoothstep(0.555, 0.580, x)
+    w_beak_z = smoothstep(1.356, 1.370, z) * (1.0 - smoothstep(1.404, 1.422, z))
+    w_beak_y = 1.0 - smoothstep(0.024, 0.044, dy_head)
     w_beak = w_beak_x * w_beak_z * w_beak_y
 
     # 3. Eye sockets (both -Y and +Y sides of head, right behind beak base)

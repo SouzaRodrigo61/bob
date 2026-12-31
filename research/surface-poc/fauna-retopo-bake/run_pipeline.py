@@ -69,7 +69,7 @@ def main() -> None:
                 _run([
                     sys.executable, str(MAT_COOK),
                     str(CATALOG_FAUNA / f"{arch}.mat.pipe"),
-                    "--out", str(out_a), "--res", "512",
+                    "--out", str(out_a), "--res", "1024",
                 ])
 
         # Step 2: Retopo + Seam-Hidden UV
@@ -83,14 +83,14 @@ def main() -> None:
             "--metrics-json", str(work / "retopo_metrics.json"),
         ])
 
-        # Step 3: 2K Real 3D Cage Bake
+        # Step 3: 4K Real 3D Cage Bake
         baked_dir = work / "baked"
         _run([
             "blender", "--background", "--python-exit-code", "1",
             "--python", str(THIS_DIR / "bake_3d_maps.py"), "--",
             "--blend", str(blend_path),
             "--out-dir", str(baked_dir),
-            "--res", "2048", "--ao-samples", "32",
+            "--res", "4096", "--ao-samples", "24",
         ])
 
         # Step 4: 2K PBR Lookdev Composer

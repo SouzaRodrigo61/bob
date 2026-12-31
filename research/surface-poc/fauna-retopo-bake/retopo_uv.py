@@ -146,8 +146,8 @@ def _mark_hidden_seams(obj: bpy.types.Object) -> int:
     return seam_count
 
 
-def _unwrap_and_pack(obj: bpy.types.Object, margin: float = 0.004) -> dict:
-    """Run seam-hidden LSCM unwrap, smart-split only dense tail/foot pockets, and pack at high density."""
+def _unwrap_and_pack(obj: bpy.types.Object, margin: float = 0.002) -> dict:
+    """Run seam-hidden LSCM unwrap, smart-split only genuinely collapsed pockets, and pack densely."""
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
 
@@ -161,7 +161,7 @@ def _unwrap_and_pack(obj: bpy.types.Object, margin: float = 0.004) -> dict:
     bpy.ops.uv.unwrap(method="ANGLE_BASED", margin=margin)
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    # Only fallback smart-project genuinely collapsed faces (area_uv < 1e-9), never fragmenting whole zones
+    # Only fallback smart-project genuinely collapsed faces (area_uv < 1e-9), keeping large islands intact
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     uv_lay = bm.loops.layers.uv.active
@@ -181,7 +181,7 @@ def _unwrap_and_pack(obj: bpy.types.Object, margin: float = 0.004) -> dict:
 
     if smart_faces > 0:
         bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.uv.smart_project(angle_limit=math.radians(82.0), island_margin=margin)
+        bpy.ops.uv.smart_project(angle_limit=math.radians(84.0), island_margin=margin)
         bpy.ops.object.mode_set(mode="OBJECT")
 
     bpy.ops.object.mode_set(mode="EDIT")
@@ -277,7 +277,7 @@ def main() -> None:
         me.update()
 
     seam_edges = _mark_hidden_seams(low_obj)
-    uv_stats = _unwrap_and_pack(low_obj, margin=0.004)
+    uv_stats = _unwrap_and_pack(low_obj, margin=0.002)
     low_health = _mesh_health(low_obj)
 
     out_blend = Path(args.out_blend).resolve()
