@@ -147,9 +147,8 @@ def _classify_triangle(
     u, v = uv
 
     if prim_idx == 1:
-        # Tail prim: only place lush draping tail-base coverts bridging saddle -> sickle arch
-        # (preserves clean sculpted curved sickle blades without porcupine spikes!)
-        if z > -0.172 and y < 0.355 and y > 0.255:
+        # Tail prim: ONLY sleek low-profile coverts right at the lower side tail root (0 spikes at saddle junction!)
+        if z > -0.148 and z < -0.105 and y < 0.305 and y > 0.258:
             return 5
         return -1
 
@@ -164,29 +163,34 @@ def _classify_triangle(
     # Exclude lower drumstick/hock transition into bare tarsus
     if y < 0.132:
         return -1
-    # Exclude bare red cheek/face skin around eyes & beak base & comb attachment
-    if z > 0.128 and y > 0.392:
-        # Allow crown top behind comb (z < 0.140) and upper neck behind cheek
-        if z > 0.148:
-            return -1
-        if abs(x) > 0.011 and 0.402 < y < 0.448 and z > 0.126:
-            return -1
+    # Organic elliptical exclusion around bare red eye/cheek/beak/wattle (eliminates straight vertical cut!)
+    eye_dx = (abs(x) - 0.020) / 0.022
+    eye_dy = (y - 0.428) / 0.034
+    eye_dz = (z - 0.156) / 0.038
+    cheek_r2 = eye_dy * eye_dy + eye_dz * eye_dz + max(0.0, eye_dx) * 0.4
+    # Subtle organic wobble along face border
+    face_jit = 0.12 * math.sin(y * 140.0 + x * 95.0)
+    if z > 0.152 and y > 0.380:
+        return -1
+    if cheek_r2 < (0.82 + face_jit) and z > 0.124:
+        return -1
     # Exclude throat wattle attachment pocket right under beak
-    if z > 0.142 and y > 0.365 and abs(x) < 0.022 and nz > 0.35:
+    if z > 0.138 and y > 0.362 and abs(x) < 0.024 and nz > 0.30:
         return -1
 
-    # Zone 0: Crown & upper head micro-feathers
-    if y >= 0.402:
+    # Exclude body skin occluded directly behind the folded wing (prevents saddle tips poking through wing bar!)
+    if abs(x) > 0.052 and 0.215 < y < 0.288 and -0.140 < z < 0.025:
+        return -1
+
+    # Zone 0: Crown, ear-covert & cheek-margin micro-feathers
+    if y >= 0.392 or (y >= 0.372 and z > 0.105):
         return 0
     # Zone 1: Neck hackles (collar & full neck cascading down to chest/shoulders)
-    if y >= 0.305 and z > 0.018:
+    if y >= 0.305 and z > 0.015:
         return 1
-    # Zone 3: Back & saddle cascade (upper rear torso & saddle draping flanks)
-    if (y >= 0.275 and z <= 0.025 and ny > -0.15) or (y >= 0.245 and z < -0.055 and ny > 0.05):
+    # Zone 3: Back & saddle cascade (extends cleanly to tail root so golden saddle drapes over tail base!)
+    if (y >= 0.272 and z <= 0.025 and ny > -0.18) or (y >= 0.242 and z < -0.050 and ny > 0.0):
         return 3
-    # Zone 5: Tail root cushion at very rear of body
-    if z < -0.105 and y >= 0.255:
-        return 5
     # Zone 2: Chest, flanks, belly, thighs
     return 2
 
@@ -300,8 +304,8 @@ def generate_groom_anchors(
                 r3 = _hash01(k * 251 + 83, tier_seed + 7)
                 r4 = _hash01(k * 313 + 11, tier_seed + 19)
                 r5 = _hash01(k * 389 + 29, tier_seed + 37)
-                sc = (0.78 + 0.44 * r3) * scale_mult
-                pitch = pitch_rad * (0.75 + 0.50 * r4)
+                sc = (0.84 + 0.32 * r3) * scale_mult
+                pitch = pitch_rad * (0.78 + 0.44 * r4)
                 yaw = (r5 * 2.0 - 1.0) * splay_rad
                 aseed = _pcg32((k * 1664525 + z.zone_id * 1013904223 + tier_seed) & 0xFFFFFFFF)
                 buf += struct.pack("<IfffffII", tri_id, bu, bv, sc, pitch, yaw, z.zone_id, aseed)

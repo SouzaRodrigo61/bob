@@ -36,7 +36,7 @@ DEFAULT_REF = Path(
 )
 DEFAULT_SHOWCASE = Path(
     "/Users/rodrigosouza/Library/Application Support/orca/chat-scratch/"
-    "20be8cfed94881edf31f131a146600d1/showcase/plumb-gpu-groom-v1"
+    "20be8cfed94881edf31f131a146600d1/showcase/plumb-gpu-groom-v2"
 )
 
 

@@ -1,5 +1,5 @@
-// Plumb GPU Groom — Cross-API Compute + DrawProceduralIndirect Feather & Undercoat Shaders
-// Reuses DrawProceduralIndirect + Bezier + wind + PCF + AgX patterns from grass_gpu.slang & surface_lod.slang.
+// Plumb GPU Groom v2 — Conformal Shingle Laydown + Coherent Clump Flow + Fluid GPU Wind + 80% Normal Blending
+// Reuses DrawProceduralIndirect + Bezier + PCF + AgX from grass_gpu.slang & surface_lod.slang.
 // Targets: Metal MSL (macOS), Vulkan SPIR-V, D3D12 HLSL SM 6.0 (Windows). License: MIT / Apache-2.0.
 
 module groom_gpu;
@@ -20,7 +20,13 @@ public struct GroomFrameUniforms {
     public float4 frustum_planes[4];
     public GroomZoneParam zones[6];
 };
-public struct FeatherInstance { public float4 root_len, dir_wid, body_nrm_arch, tint_meta; };
+public struct FeatherInstance {
+    public float4 root_len;       // xyz = world root pos, w = length_m
+    public float4 dir_wid;        // xyz = unit conformal spine dir, w = width_m
+    public float4 body_nrm_arch;  // xyz = smooth body normal, w = arch
+    public float4 tint_meta;      // rgb = linear tint mod, w = slot_id + rnd01 * 0.94
+    public float4 sway_flex;      // xyz = fluid tip wind sway (m), w = max_elev_m
+};
 public struct DrawIndirectArgs { public uint vertexCount, instanceCount, vertexStart, baseInstance; };
 
 static uint gr_pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
@@ -40,7 +46,7 @@ static float gr_sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, flo
     float3 p = lclip.xyz / max(lclip.w, 1e-5f);
     float2 uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);
     if (uv.x < 0.01f || uv.x > 0.99f || uv.y < 0.01f || uv.y > 0.99f || p.z <= 0.0f || p.z >= 1.0f) return 1.0f;
-    float t = 1.0f / 2048.0f, z = p.z - bias;
+    float t = 1.5f / 2048.0f, z = p.z - bias;
     float vis = ((z <= smap.SampleLevel(ssamp, uv, 0.0f)) ? 1.0f : 0.0f)
               + ((z <= smap.SampleLevel(ssamp, uv + float2( t,  t), 0.0f)) ? 1.0f : 0.0f)
               + ((z <= smap.SampleLevel(ssamp, uv + float2(-t,  t), 0.0f)) ? 1.0f : 0.0f)
@@ -50,12 +56,12 @@ static float gr_sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, flo
 }
 
 static float3 gr_anatomical_flow(float3 p, uint zid) {
-    if (zid == 0u) return normalize(float3(p.x * 0.25f, -0.45f, -0.88f));
-    if (zid == 1u) return normalize(float3(p.x * 0.48f, -0.88f, -0.22f));
-    if (zid == 2u) return normalize(float3(p.x * 0.16f, -0.82f, -0.52f));
-    if (zid == 3u) return normalize(float3(p.x * 0.65f, -0.56f, -0.68f));
-    if (zid == 4u) return normalize(float3(p.x * 0.10f, -0.28f, -0.95f));
-    return normalize(float3(p.x * 0.22f, -0.34f, -0.92f));
+    if (zid == 0u) return normalize(float3(p.x * 0.22f, -0.52f, -0.84f));
+    if (zid == 1u) return normalize(float3(p.x * 0.44f, -0.90f, -0.20f));
+    if (zid == 2u) return normalize(float3(p.x * 0.14f, -0.84f, -0.50f));
+    if (zid == 3u) return normalize(float3(p.x * 0.58f, -0.56f, -0.72f));
+    if (zid == 4u) return normalize(float3(p.x * 0.08f, -0.26f, -0.96f));
+    return normalize(float3(p.x * 0.18f, -0.40f, -0.90f));
 }
 
 static float3 gr_rotate_around_axis(float3 v, float3 axis, float ang) {
@@ -63,7 +69,7 @@ static float3 gr_rotate_around_axis(float3 v, float3 axis, float ang) {
     return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c));
 }
 
-// --- 1. Compute: Clear Indirect & Skin Simulation / Culling / LOD ---
+// --- 1. Compute: Clear Indirect & Conformal Skin Simulation + Fluid Wind + Clumping ---
 
 [shader("compute")] [numthreads(2, 1, 1)]
 public void cs_groom_clear_indirect(uint3 tid : SV_DispatchThreadID, RWStructuredBuffer<DrawIndirectArgs> args) {
@@ -101,40 +107,80 @@ public void cs_groom_skin_sim(
 
     uint zid = min(a.zone_id, 5u);
     GroomZoneParam zp = u.zones[zid];
+
+    // Coherent spatial clumping (neighboring feathers align into silky flowing locks)
+    int3 c_cell = int3(floor(root_p * 30.0f));
+    uint c_hash = gr_pcg(asuint(c_cell.x) ^ gr_pcg(asuint(c_cell.y) ^ gr_pcg(asuint(c_cell.z))));
+    float clump_yaw = (gr_hash01(c_hash ^ 0xA341316Cu) - 0.5f) * 0.14f;
+    float clump_phase = gr_hash01(c_hash ^ 0xC8013EA4u) * 6.28318f;
+
     float3 raw_flow = gr_anatomical_flow(root_p, zid);
     float3 tang_flow = raw_flow - body_n * dot(raw_flow, body_n);
     float tlen = length(tang_flow);
     tang_flow = (tlen > 1e-4f) ? (tang_flow / tlen) : normalize(cross(body_n, float3(1.0f, 0.0f, 0.0f)) + float3(0.0f, -1.0f, 0.0f));
-    tang_flow = normalize(gr_rotate_around_axis(tang_flow, body_n, a.yaw));
+    tang_flow = normalize(gr_rotate_around_axis(tang_flow, body_n, a.yaw * 0.65f + clump_yaw));
 
-    float time = u.camera_fwd_time.w, rnd0 = gr_hash01(a.seed ^ 0x9E3779B9u), rnd1 = gr_hash01(a.seed ^ 0x85EBCA6Bu);
-    float gust = sin(time * u.wind_pilo_col.y + root_p.z * 9.5f + root_p.y * 5.2f + rnd0 * 6.28f) * 0.65f
-               + sin(time * (u.wind_pilo_col.y * 2.3f) + root_p.x * 14.0f) * 0.35f;
-    float3 wind_v = float3(0.35f, -0.10f, -0.92f) * (gust * u.wind_pilo_col.x * 0.22f);
-    float3 grav_v = float3(0.0f, -u.lod_cfg.w * 0.16f, 0.0f);
-    float lift = clamp(a.pitch + u.wind_pilo_col.z * 0.14f, 0.06f, 0.28f);
-    float3 spine = normalize(tang_flow + body_n * lift + wind_v + grav_v);
-
-    // Body collision clamp: 0 torso piercing (<0.06) and 0 porcupine spikes (>0.32)
+    // Conformal shingle laydown: 2-6 deg tangent lift (ZERO porcupine spikes!)
+    float lift = clamp(a.pitch + u.wind_pilo_col.z * 0.05f, 0.030f, 0.095f);
+    float3 spine = normalize(tang_flow + body_n * lift + float3(0.0f, -u.lod_cfg.w * 0.08f, 0.0f));
+    // Wing leading-edge shoulder guard: wing feathers NEVER point upward above horizontal!
+    if (zid == 4u && spine.y > -0.04f) spine = normalize(float3(spine.x, -0.04f, spine.z));
     float nd = dot(spine, body_n);
-    if (nd < 0.06f)      spine = normalize(spine + body_n * (0.06f - nd));
-    else if (nd > 0.32f) spine = normalize(spine - body_n * (nd - 0.32f));
+    if (nd < 0.028f)      spine = normalize(spine + body_n * (0.028f - nd));
+    else if (nd > 0.095f) spine = normalize(spine - body_n * (nd - 0.095f));
 
-    float zone_taper = (zid == 1u) ? lerp(1.08f, 0.42f, smoothstep(0.33f, 0.415f, root_p.y)) : 1.0f;
-    float f_len = zp.len_wid_arch_slot.x * a.scale * zone_taper;
-    float f_wid = zp.len_wid_arch_slot.y * a.scale * lerp(1.0f, 0.65f, 1.0f - saturate(zone_taper)) * ((active_lod == 1u) ? 1.38f : 1.0f);
-    float f_arch = zp.len_wid_arch_slot.z * lerp(0.82f, 1.22f, rnd1);
+    // Multi-frequency traveling GPU wind wave + coherent clump sway + zone stiffness
+    float time = u.camera_fwd_time.w, rnd0 = gr_hash01(a.seed ^ 0x9E3779B9u), rnd1 = gr_hash01(a.seed ^ 0x85EBCA6Bu);
+    float flex = (zid == 1u) ? 0.92f : ((zid == 3u) ? 1.00f : ((zid == 5u) ? 0.80f : ((zid == 2u) ? 0.36f : 0.14f)));
+    float wave1 = sin(time * u.wind_pilo_col.y * 2.1f - root_p.z * 11.5f + root_p.y * 6.5f);
+    float wave2 = sin(time * u.wind_pilo_col.y * 4.4f - root_p.z * 21.0f + clump_phase) * 0.42f;
+    float gust_env = 0.65f + 0.35f * sin(time * 1.45f + root_p.y * 3.0f);
+    float wind_mag = (0.45f + 0.55f * (wave1 + wave2) * 0.72f) * gust_env * u.wind_pilo_col.x * flex;
+    // Lateral + trailing breeze projected strictly onto skin tangent plane so wind NEVER lifts spikes!
+    float3 breeze_dir = normalize(float3(0.26f, -0.16f, -0.95f));
+    float3 breeze_tan = breeze_dir - body_n * dot(breeze_dir, body_n);
+    float3 side_axis = normalize(cross(body_n, spine) + float3(1e-5f, 0.0f, 0.0f));
+    float3 tip_sway = (breeze_tan * wind_mag + side_axis * (wave2 * u.wind_pilo_col.x * flex * 0.55f)) * 0.038f;
+
+    // Smooth cheek/crown & upper-neck length taper (eliminates hard vertical line at cheek!)
+    float taper = 1.0f;
+    if (zid == 0u) taper = lerp(0.42f, 1.05f, smoothstep(0.148f, 0.092f, root_p.z));
+    else if (zid == 1u) taper = lerp(1.06f, 0.46f, smoothstep(0.325f, 0.412f, root_p.y));
+
+    float f_len = zp.len_wid_arch_slot.x * a.scale * taper;
+    float f_wid = zp.len_wid_arch_slot.y * a.scale * lerp(1.0f, 0.68f, 1.0f - saturate(taper)) * ((active_lod == 1u) ? 1.38f : 1.0f);
+    float f_arch = zp.len_wid_arch_slot.z * lerp(0.86f, 1.14f, rnd1);
     float3 root_pushed = root_p + body_n * u.wind_pilo_col.w;
-    float3 tint = zp.tint_irid.rgb * lerp(0.84f, 1.16f, rnd0);
+
+    // Authentic heritage wing palette: copper wing bow -> iridescent petrol-blue wing bar -> deep mahogany primaries
+    float atlas_slot = zp.len_wid_arch_slot.w;
+    float3 tint = float3(1.0f);
+    if (zid == 4u) {
+        if (root_p.z > -0.094f && root_p.z < -0.012f && root_p.y < 0.286f) {
+            atlas_slot = 5.0f; // Dark petrol-blue / emerald iridescent wing bar!
+            tint = float3(0.88f, 1.02f, 1.18f);
+        } else if (root_p.y >= 0.278f || root_p.z >= -0.012f) {
+            tint = float3(1.18f, 0.94f, 0.78f); // Warm burnished copper lesser coverts
+        } else {
+            tint = float3(0.92f, 0.76f, 0.66f); // Deep cinnamon-mahogany primaries
+        }
+    }
+    tint *= lerp(0.88f, 1.12f, rnd0);
+
+    // Hard tip elevation cap (3.5-5.5 mm above skin plane -> ZERO porcupine spikes!)
+    float max_elev = (zid == 1u || zid == 3u) ? 0.0052f : 0.0034f;
 
     uint slot = 0u;
     InterlockedAdd(io_args[active_lod].instanceCount, 1u, slot);
     if (slot >= u.counts.z) return;
-    FeatherInstance inst = { float4(root_pushed, f_len), float4(spine, f_wid), float4(body_n, f_arch), float4(tint, zp.len_wid_arch_slot.w + rnd1 * 0.94f) };
+    FeatherInstance inst = {
+        float4(root_pushed, f_len), float4(spine, f_wid), float4(body_n, f_arch),
+        float4(tint, atlas_slot + rnd1 * 0.94f), float4(tip_sway, max_elev)
+    };
     out_instances[slot] = inst;
 }
 
-// --- 2. Feather 3D Arched Geometry Evaluation (Bezier Rachis + Transverse U-Concavity) ---
+// --- 2. Conformal Body-Hugging 3D Feather Geometry (Inward Curvature + Quadratic Wind Bend) ---
 
 static void gr_eval_feather_vertex(
     FeatherInstance f, uint vid, uint lod_id,
@@ -144,24 +190,31 @@ static void gr_eval_feather_vertex(
     float v = float(min(vid / 2u, segs)) / float(segs);
     float side = ((vid & 1u) == 0u) ? -1.0f : 1.0f;
     float3 root = f.root_len.xyz, spine = normalize(f.dir_wid.xyz), bn = normalize(f.body_nrm_arch.xyz);
-    float len_m = f.root_len.w, wid_m = f.dir_wid.w, arch = f.body_nrm_arch.w;
+    float len_m = f.root_len.w, wid_m = f.dir_wid.w, arch = f.body_nrm_arch.w, max_elev = f.sway_flex.w;
 
     float3 side_raw = cross(bn, spine);
     float3 side_v = (length(side_raw) > 1e-4f) ? normalize(side_raw) : normalize(cross(float3(0.0f, 1.0f, 0.0f), spine));
     float3 lift_n = normalize(cross(spine, side_v));
     if (dot(lift_n, bn) < 0.0f) { lift_n = -lift_n; side_v = -side_v; }
 
+    // Conformal body-hugging Bezier: tiny mid-rise (<=2.2mm), then hugs INWARD along body contour & gravity!
+    float mid_lift = min(len_m * arch * 0.08f, 0.0022f);
     float3 p0 = float3(0.0f);
-    float3 p1 = spine * (len_m * 0.50f) + lift_n * (len_m * arch * 0.22f);
-    float3 p2 = spine * len_m + lift_n * (len_m * arch * 0.03f) + float3(0.0f, -len_m * arch * 0.16f, 0.0f);
+    float3 p1 = spine * (len_m * 0.50f) + lift_n * mid_lift;
+    float3 p2 = spine * len_m - lift_n * (len_m * arch * 0.14f) + float3(0.0f, -len_m * arch * 0.12f, 0.0f);
     float omv = 1.0f - v;
-    float3 center_loc = (omv * omv) * p0 + (2.0f * omv * v) * p1 + (v * v) * p2;
-    float3 t_sp = normalize(2.0f * omv * (p1 - p0) + 2.0f * v * (p2 - p1));
+    float3 center_loc = (omv * omv) * p0 + (2.0f * omv * v) * p1 + (v * v) * p2 + f.sway_flex.xyz * (v * v);
+
+    // Hard conformal elevation clamp: tip NEVER projects more than max_elev (3.4-5.2mm) off body!
+    float elev = dot(center_loc, bn);
+    if (elev > max_elev) center_loc -= bn * (elev - max_elev);
+
+    float3 t_sp = normalize(2.0f * omv * (p1 - p0) + 2.0f * v * (p2 - p1) + f.sway_flex.xyz * (2.0f * v));
     float3 n_vane = normalize(cross(t_sp, side_v));
     if (dot(n_vane, bn) < 0.0f) n_vane = -n_vane;
 
-    out_wp = root + center_loc + side_v * (side * wid_m * 0.5f) - n_vane * (wid_m * 0.14f * sin(v * GR_PI));
-    out_n_geom = normalize(n_vane + side_v * (side * 0.24f));
+    out_wp = root + center_loc + side_v * (side * wid_m * 0.5f) - n_vane * (wid_m * 0.10f * sin(v * GR_PI));
+    out_n_geom = normalize(n_vane + side_v * (side * 0.16f));
     out_t_spine = t_sp; out_b_side = side_v;
     out_uv_local = float2(side * 0.5f + 0.5f, v);
 }
@@ -210,47 +263,50 @@ public float4 fs_groom_feather(
     float2 auv = float2((float(slot % 3u) + local_uv.x) / 3.0f, (float(slot / 3u) + (1.0f - local_uv.y)) / 2.0f);
 
     float4 s_alb = atlas_alb.Sample(lin_samp, auv);
-    if (s_alb.a < 0.24f) discard;
+    if (s_alb.a < 0.20f) discard;
     float4 s_nrm = atlas_nrm.Sample(lin_samp, auv);
-    float3 alb = float3(lod_srgb_to_linear_h(half3(s_alb.rgb))) * lerp(0.84f, 1.16f, inp.uv_meta.w);
+    float3 alb = float3(lod_srgb_to_linear_h(half3(s_alb.rgb))) * inp.tint_lin * lerp(0.90f, 1.10f, inp.uv_meta.w);
 
     float3 V = normalize(u.camera_pos_exp.xyz - inp.world_pos), L = normalize(u.light_dir_sun.xyz), H = normalize(V + L);
     float2 nxy = s_nrm.rg * 2.0f - 1.0f;
-    float3 n_ts = normalize(float3(nxy.x * 0.75f, nxy.y * 0.75f, sqrt(saturate(1.0f - dot(nxy, nxy)))));
+    float3 n_ts = normalize(float3(nxy.x * 0.60f, nxy.y * 0.60f, sqrt(saturate(1.0f - dot(nxy, nxy)))));
     float3 T = normalize(inp.tang_spine), B = normalize(inp.bitang_sid), Ng = normalize(inp.geom_nrm);
     if (dot(Ng, V) < 0.0f) Ng = -Ng;
     float3 N_detail = normalize(B * n_ts.x + T * n_ts.y + Ng * n_ts.z);
-    float3 N = normalize(lerp(N_detail, normalize(inp.body_nrm), clamp(u.shade_cfg.x, 0.45f, 0.65f)));
+    // AAA 75-85% Smooth Body Normal Transfer -> fuses 12,000 feathers into one continuous silky coat!
+    float3 N = normalize(lerp(N_detail, normalize(inp.body_nrm), clamp(u.shade_cfg.x, 0.72f, 0.86f)));
 
-    float rgh = clamp(s_nrm.b, 0.22f, 0.84f), sss_m = s_nrm.a;
-    float root_ao = lerp(u.shade_cfg.y, 1.0f, smoothstep(0.04f, 0.52f, local_uv.y));
-    float shd = lerp(0.28f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0022f));
-    float NdotL = saturate(dot(N, L) * 0.82f + 0.18f), NdotV = max(dot(N, V), 0.06f), d_vis = saturate(dot(N, L) + 0.15f);
+    float rgh = clamp(s_nrm.b, 0.22f, 0.82f), sss_m = s_nrm.a;
+    // Soft analytical root->tip occlusion + macro base-mesh shadow (ZERO zebra stripes on wing!)
+    float ao_base = (slot == 1u) ? max(u.shade_cfg.y, 0.50f) : u.shade_cfg.y;
+    float root_ao = lerp(ao_base, 1.0f, smoothstep(0.0f, 0.62f, local_uv.y));
+    float shd = lerp(0.42f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0055f));
+    float NdotL = saturate(dot(N, L) * 0.84f + 0.16f), NdotV = max(dot(N, V), 0.06f), d_vis = saturate(dot(N, L) + 0.18f);
 
     float3 T_barb = normalize(T * 0.84f + B * ((local_uv.x >= 0.5f ? 1.0f : -1.0f) * 0.54f));
     float kk = gr_kajiya_kay(T_barb, H, rgh) * u.shade_cfg.w;
-    float3 spec_tint = (slot == 1u || slot == 3u) ? float3(0.75f, 0.36f, 0.08f)
-                     : ((slot == 5u) ? float3(0.06f, 0.26f, 0.18f) : float3(0.22f, 0.16f, 0.12f));
-    float3 spec = spec_tint * (kk * 0.22f * d_vis);
+    float3 spec_tint = (slot == 1u || slot == 3u) ? float3(0.76f, 0.36f, 0.08f)
+                     : ((slot == 5u) ? float3(0.05f, 0.22f, 0.28f) : float3(0.22f, 0.15f, 0.10f));
+    float3 spec = spec_tint * (kk * 0.24f * d_vis);
 
-    float irid_amt = u.zones[slot].tint_irid.w;
+    float irid_amt = (slot == 5u) ? 0.78f : u.zones[slot].tint_irid.w;
     if (irid_amt > 0.01f) {
-        float3 irid_c = lerp(float3(0.012f, 0.075f, 0.115f), float3(0.010f, 0.120f, 0.055f), smoothstep(0.15f, 0.85f, NdotV));
-        spec += irid_c * (irid_amt * (0.20f + 0.80f * kk) * 0.26f * d_vis);
+        float3 irid_c = lerp(float3(0.010f, 0.068f, 0.135f), float3(0.010f, 0.115f, 0.065f), smoothstep(0.15f, 0.85f, NdotV));
+        spec += irid_c * (irid_amt * (0.24f + 0.76f * kk) * 0.28f * d_vis);
     }
 
     float backlit = pow(saturate(dot(V, -(L + N * 0.22f))), 3.2f);
     float rim_sss = pow(1.0f - NdotV, 2.6f) * pow(saturate(dot(L, -V) * 0.5f + 0.5f), 2.0f);
     float3 sss_tint = (slot == 1u || slot == 3u || slot == 0u) ? float3(0.95f, 0.34f, 0.03f)
-                    : ((slot == 4u) ? float3(0.55f, 0.16f, 0.03f) : float3(0.18f, 0.10f, 0.05f));
-    float3 sss = sss_tint * (sss_m * u.shade_cfg.z * (backlit * 1.65f + rim_sss * 0.35f));
+                    : ((slot == 4u) ? float3(0.55f, 0.16f, 0.03f) : float3(0.16f, 0.10f, 0.06f));
+    float3 sss = sss_tint * (sss_m * u.shade_cfg.z * (backlit * 1.70f + rim_sss * 0.34f));
 
     float3 sun_rad = u.light_col_amb.rgb * (u.light_dir_sun.w * shd);
     float3 direct = (alb * (NdotL * LOD_INV_PI) + spec + sss) * sun_rad * root_ao;
     float3 env_d = lerp(float3(0.14f, 0.11f, 0.08f), float3(0.24f, 0.34f, 0.48f), saturate(N.y * 0.5f + 0.5f));
-    float3 env_s = float3(lod_sky_eval_h(half3(reflect(-V, N)), half3(L))) * (0.025f * (1.0f - rgh * 0.7f));
+    float3 env_s = float3(lod_sky_eval_h(half3(reflect(-V, N)), half3(L))) * (0.022f * (1.0f - rgh * 0.7f));
     float3 rad = direct + (alb * env_d + env_s) * (u.light_col_amb.w * root_ao);
-    return float4(float3(lod_agx_h(half3(rad) * half(u.camera_pos_exp.w))), saturate((s_alb.a - 0.24f) / 0.62f));
+    return float4(float3(lod_agx_h(half3(rad) * half(u.camera_pos_exp.w))), saturate((s_alb.a - 0.20f) / 0.65f));
 }
 
 // --- 3. Undercoat / LOD 2 Base Mesh Shader (PR #116 2K Atlas + Tail + Living Eye) ---
@@ -284,7 +340,7 @@ public float4 fs_undercoat(
     float3 alb = float3(lod_srgb_to_linear_h(half3(alb_tex.Sample(lin_samp, inp.uv).rgb)));
     float4 orm = orm_tex.Sample(lin_samp, inp.uv);
     float ao = max(orm.r, 0.25f), rgh = clamp(orm.g, 0.08f, 0.94f);
-    if (mat_id == 1u) alb *= 0.09f;
+    if (mat_id == 1u) alb *= 0.045f;
 
     float3 N = normalize(inp.normal_w), n_map = nrm_tex.Sample(lin_samp, inp.uv).xyz * 2.0f - 1.0f;
     float3 dpx = ddx(inp.world_pos), dpy = ddy(inp.world_pos);
@@ -295,12 +351,12 @@ public float4 fs_undercoat(
 
     float3 V = normalize(u.camera_pos_exp.xyz - inp.world_pos), L = normalize(u.light_dir_sun.xyz), H = normalize(V + L);
     float NdotL = saturate(dot(N, L)), NdotV = max(dot(N, V), 0.05f);
-    float shd = lerp(0.28f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0020f));
+    float shd = lerp(0.32f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0024f));
 
     half3 spec = lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), half(rgh), half3(0.04h));
     if (mat_id == 1u) {
-        float3 irid = lerp(float3(0.007f, 0.038f, 0.060f), float3(0.006f, 0.062f, 0.032f), smoothstep(0.15f, 0.85f, NdotV));
-        spec += half3(irid * (0.28f + 0.72f * pow(saturate(dot(N, H)), 12.0f)));
+        float3 irid = lerp(float3(0.004f, 0.024f, 0.040f), float3(0.004f, 0.038f, 0.020f), smoothstep(0.15f, 0.85f, NdotV));
+        spec += half3(irid * (0.28f + 0.72f * pow(saturate(dot(N, H)), 14.0f)));
     } else if (mat_id == 2u) {
         spec = lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), 0.04h, half3(0.05h)) * 1.4h;
     }

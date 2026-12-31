@@ -87,7 +87,7 @@ int main(int argc, const char** argv) {
     id<MTLBuffer> vBuf = [dev newBufferWithBytes:rooster.verts.data() length:rooster.verts.size()*sizeof(MeshVert) options:MTLResourceStorageModeShared];
     id<MTLBuffer> iBuf = [dev newBufferWithBytes:rooster.indices.data() length:rooster.indices.size()*sizeof(uint32_t) options:MTLResourceStorageModeShared];
     id<MTLBuffer> aBuf = [dev newBufferWithBytes:anchors.data() length:anchors.size()*sizeof(RootAnchor) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> instBuf = [dev newBufferWithLength:(size_t)kMaxFeathers * 64 options:MTLResourceStorageModePrivate];
+    id<MTLBuffer> instBuf = [dev newBufferWithLength:(size_t)kMaxFeathers * 80 options:MTLResourceStorageModePrivate];
     id<MTLBuffer> argsBuf = [dev newBufferWithLength:sizeof(DrawIndirectArgs) * 2 options:MTLResourceStorageModeShared];
 
     auto mkT = [&](MTLPixelFormat f, uint32_t w, uint32_t h, bool mip, NSUInteger sc, MTLTextureUsage u, MTLStorageMode s) {
@@ -182,12 +182,8 @@ int main(int argc, const char** argv) {
             [re setVertexBytes:&off length:sizeof(off) atIndex:14];
             [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:rooster.prim_idx_count[p]];
         }
-        [re setRenderPipelineState:psoGroomShd];
-        [re setVertexBytes:&u length:sizeof(u) atIndex:8]; [re setVertexBuffer:instBuf offset:0 atIndex:9];
-        for (uint32_t lod = 0; lod < 2; ++lod) {
-            [re setVertexBytes:&lod length:sizeof(lod) atIndex:7];
-            [re drawPrimitives:MTLPrimitiveTypeTriangleStrip indirectBuffer:argsBuf indirectBufferOffset:lod * sizeof(DrawIndirectArgs)];
-        }
+        // Macro base-mesh shadow only (eliminates hard cardboard zebra stripes from card-on-card self-shadowing!)
+        (void)psoGroomShd;
         [re endEncoding]; [cb commit]; [cb waitUntilCompleted];
         return (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
     };
@@ -253,41 +249,44 @@ int main(int argc, const char** argv) {
     id<MTLTexture> sMsaaC, sMsaaD, sResC;
     make_targets(kShotW, kShotH, sMsaaC, sMsaaD, sResC);
     auto capture_shot = [&](simd::float3 eye, simd::float3 tgt, float fov, simd::float3 sun,
-                            float sun_i, float amb_i, float exp_v, float force_lod) -> std::vector<uint8_t> {
-        GroomFrameUniforms u = make_groom_uniforms(eye, tgt, fov, kShotW, kShotH, sun, sun_i, amb_i, exp_v, 0.85f, force_lod, n0, n1);
+                            float sun_i, float amb_i, float exp_v, float force_lod,
+                            float wind_t = 0.85f, float wind_str = 0.18f) -> std::vector<uint8_t> {
+        GroomFrameUniforms u = make_groom_uniforms(eye, tgt, fov, kShotW, kShotH, sun, sun_i, amb_i, exp_v, wind_t, force_lod, n0, n1, wind_str);
         run_skin_sim(u); run_shadow(u); run_undercoat(u, sMsaaC, sMsaaD); run_groom_draw(u, sMsaaC, sMsaaD, sResC);
         std::vector<uint8_t> px((size_t)kShotW * kShotH * 4);
         [sResC getBytes:px.data() bytesPerRow:kShotW * 4 fromRegion:MTLRegionMake2D(0, 0, kShotW, kShotH) mipmapLevel:0];
-        // Alpha-to-coverage writes fractional coverage into framebuffer alpha; force opaque 255 for premultiplied PNG!
         for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
         return px;
     };
 
-    // Camera on -X so rooster faces RIGHT, matching heritage_rooster_ref_1798500475118.jpg!
     simd::float3 sunMain = simd::make_float3(-0.62f, 0.56f, 0.54f);
     simd::float3 sunBack = simd::make_float3( 0.78f, 0.34f, -0.52f);
 
-    // 1) Side profile in warm sunlight (LOD 0: 12k 3D feathers, facing right like reference photo)
+    // 1) Side profile in warm sunlight (LOD 0: 12k conformal 3D feathers, facing right like reference photo)
     auto px_side = capture_shot(simd::make_float3(-0.96f, 0.29f, 0.02f), simd::make_float3(0.0f, 0.255f, -0.02f), 34.0f, sunMain, 4.6f, 0.34f, 1.18f, 0.0f);
     save_rgba_png(outDir + "/groom_rooster_side.png", px_side.data(), kShotW, kShotH);
 
-    // 2) Macro head + neck hackles (0 feathers on comb, wattles, beak, eye)
+    // 2) Front 3/4 view (full comb to legs framed cleanly)
+    auto px_front = capture_shot(simd::make_float3(-0.42f, 0.31f, 0.74f), simd::make_float3(0.0f, 0.275f, 0.02f), 38.0f, simd::make_float3(-0.48f, 0.54f, 0.68f), 4.6f, 0.36f, 1.20f, 0.0f);
+    save_rgba_png(outDir + "/groom_rooster_front_34.png", px_front.data(), kShotW, kShotH);
+
+    // 3) Rear 3/4 view (proving smooth conformal saddle->tail drape, zero green spikes!)
+    auto px_rear = capture_shot(simd::make_float3(-0.68f, 0.34f, -0.68f), simd::make_float3(0.0f, 0.27f, -0.04f), 36.0f, simd::make_float3(-0.60f, 0.55f, -0.45f), 4.6f, 0.36f, 1.20f, 0.0f);
+    save_rgba_png(outDir + "/groom_rooster_rear_34.png", px_rear.data(), kShotW, kShotH);
+
+    // 4) Macro head + neck hackles (smooth organic cheek transition, silky hackles, 0 feathers on comb/beak/eye)
     auto px_head = capture_shot(simd::make_float3(-0.34f, 0.415f, 0.16f), simd::make_float3(0.0f, 0.39f, 0.095f), 32.0f, sunMain, 4.6f, 0.36f, 1.18f, 0.0f);
     save_rgba_png(outDir + "/groom_rooster_macro_head_neck.png", px_head.data(), kShotW, kShotH);
 
-    // 3) Macro wing + back + saddle (overlapping 3D feather layers)
+    // 5) Macro wing + back + saddle (conformal layered wing + petrol-blue wing bar, 0 zebra stripes, 0 spikes!)
     auto px_wing = capture_shot(simd::make_float3(-0.40f, 0.33f, -0.06f), simd::make_float3(0.0f, 0.275f, -0.04f), 32.0f, sunMain, 4.6f, 0.36f, 1.20f, 0.0f);
     save_rgba_png(outDir + "/groom_rooster_macro_wing_back.png", px_wing.data(), kShotW, kShotH);
 
-    // 4) Front / chest 3/4 view (full comb to legs framed cleanly)
-    auto px_front = capture_shot(simd::make_float3(-0.38f, 0.31f, 0.74f), simd::make_float3(0.0f, 0.275f, 0.03f), 38.0f, simd::make_float3(-0.48f, 0.54f, 0.68f), 4.6f, 0.36f, 1.20f, 0.0f);
-    save_rgba_png(outDir + "/groom_rooster_front_chest.png", px_front.data(), kShotW, kShotH);
-
-    // 5) Backlit SSS silhouette rim shot
+    // 6) Backlit SSS silhouette rim shot
     auto px_sss = capture_shot(simd::make_float3(-0.92f, 0.29f, 0.04f), simd::make_float3(0.0f, 0.255f, -0.02f), 34.0f, sunBack, 5.8f, 0.22f, 1.28f, 0.0f);
     save_rgba_png(outDir + "/groom_rooster_backlit_sss.png", px_sss.data(), kShotW, kShotH);
 
-    // 7) LOD 0 vs LOD 1 vs LOD 2 comparison (wider framing so entire rooster fits in all 3 vertical panels!)
+    // 7) LOD 0 vs LOD 1 vs LOD 2 comparison
     auto px_lod0_w = capture_shot(simd::make_float3(-1.48f, 0.28f, -0.02f), simd::make_float3(0.0f, 0.255f, -0.03f), 44.0f, sunMain, 4.6f, 0.34f, 1.18f, 0.0f);
     auto px_lod1_w = capture_shot(simd::make_float3(-1.48f, 0.28f, -0.02f), simd::make_float3(0.0f, 0.255f, -0.03f), 44.0f, sunMain, 4.6f, 0.34f, 1.18f, 1.0f);
     auto px_lod2_w = capture_shot(simd::make_float3(-1.48f, 0.28f, -0.02f), simd::make_float3(0.0f, 0.255f, -0.03f), 44.0f, sunMain, 4.6f, 0.34f, 1.18f, 2.0f);
@@ -295,7 +294,7 @@ int main(int argc, const char** argv) {
                       { px_lod0_w, px_lod1_w, px_lod2_w },
                       { "LOD0 12K FEATHERS", "LOD1 3K CLUSTERS", "LOD2 2K ATLAS ONLY" }, kShotW, kShotH);
 
-    // 8) Real Photo vs Plumb GPU Groom LOD 0 (full rooster cleanly framed in right half!)
+    // 8) Real Photo vs Plumb GPU Groom LOD 0
     if (!refPath.empty()) {
         auto px_ref = load_image_resized(refPath, kShotW / 2, kShotH);
         auto px_side_cmp = capture_shot(simd::make_float3(-1.08f, 0.28f, 0.02f), simd::make_float3(0.0f, 0.255f, -0.025f), 38.0f, sunMain, 4.6f, 0.34f, 1.18f, 0.0f);
@@ -304,8 +303,15 @@ int main(int argc, const char** argv) {
         for (uint32_t y = 0; y < kShotH; ++y)
             std::memcpy(&px_groom_crop[(size_t)y * hw * 4], &px_side_cmp[((size_t)y * kShotW + x0) * 4], (size_t)hw * 4);
         compose_strip_png(outDir + "/groom_vs_ref_side.png", kShotW, kShotH,
-                          { px_ref, px_groom_crop }, { "REAL PHOTO REF", "PLUMB GPU GROOM LOD0" }, hw, kShotH);
+                          { px_ref, px_groom_crop }, { "REAL PHOTO REF", "PLUMB GPU GROOM V2" }, hw, kShotH);
     }
+
+    // 9) Fluid Dynamic GPU Wind Motion Compare (3 frames: calm -> breeze -> gust showing fluid hackle/saddle flow)
+    auto px_w0 = capture_shot(simd::make_float3(-1.12f, 0.30f, 0.02f), simd::make_float3(0.0f, 0.28f, -0.01f), 38.0f, sunMain, 4.6f, 0.34f, 1.18f, 0.0f, 0.0f, 0.05f);
+    auto px_w1 = capture_shot(simd::make_float3(-1.12f, 0.30f, 0.02f), simd::make_float3(0.0f, 0.28f, -0.01f), 38.0f, sunMain, 4.6f, 0.34f, 1.18f, 0.0f, 0.6f, 0.85f);
+    auto px_w2 = capture_shot(simd::make_float3(-1.12f, 0.30f, 0.02f), simd::make_float3(0.0f, 0.28f, -0.01f), 38.0f, sunMain, 4.6f, 0.34f, 1.18f, 0.0f, 1.2f, 1.35f);
+    compose_strip_png(outDir + "/groom_wind_motion_compare.png", kShotW, kShotH,
+                      { px_w0, px_w1, px_w2 }, { "T:0.0S CALM", "T:0.6S BREEZE", "T:1.2S GUST" }, kShotW, kShotH);
 
     // 3. Benchmark 60 frames @ 100% 1080p (1920x1080, 4x MSAA, LOD 0)
     id<MTLTexture> bMsaaC, bMsaaD, bResC;

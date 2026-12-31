@@ -221,7 +221,7 @@ static inline simd::float4 gr_norm_plane(simd::float4 p) {
 static inline GroomFrameUniforms make_groom_uniforms(
     simd::float3 eye, simd::float3 target, float fov_deg, uint32_t w, uint32_t h,
     simd::float3 sun_dir, float sun_int, float amb_int, float exp_v,
-    float wind_t, float force_lod, uint32_t n0, uint32_t n1
+    float wind_t, float force_lod, uint32_t n0, uint32_t n1, float wind_str = 0.18f
 ) {
     simd::float3 r, u, f;
     float aspect = (float)w / (float)h;
@@ -246,22 +246,22 @@ static inline GroomFrameUniforms make_groom_uniforms(
     g.light_col_amb    = simd::make_float4(1.00f, 0.94f, 0.84f, amb_int);
     g.sky_right_aspect = simd::make_float4(r.x, r.y, r.z, aspect);
     g.sky_up_tanfov    = simd::make_float4(u.x, u.y, u.z, std::tan(fov_deg * 0.5f * 3.1415926535f / 180.0f));
-    g.wind_pilo_col    = simd::make_float4(0.14f, 1.85f, 0.18f, 0.0022f);
-    g.shade_cfg        = simd::make_float4(0.56f, 0.34f, 0.92f, 0.78f);
-    g.lod_cfg          = simd::make_float4(3.0f, 12.0f, force_lod, 0.38f);
+    g.wind_pilo_col    = simd::make_float4(wind_str, 2.20f, 0.04f, 0.0008f);
+    g.shade_cfg        = simd::make_float4(0.80f, 0.38f, 0.95f, 0.82f);
+    g.lod_cfg          = simd::make_float4(3.0f, 12.0f, force_lod, 0.52f);
     g.counts           = simd::make_uint4(n0, n1, kMaxFeathers, 1337u);
     g.frustum_planes[0] = gr_norm_plane(r3 + r0);
     g.frustum_planes[1] = gr_norm_plane(r3 - r0);
     g.frustum_planes[2] = gr_norm_plane(r3 + r1);
     g.frustum_planes[3] = gr_norm_plane(r3 - r1);
 
-    // 6 anatomical zones matching rooster_groom.groom.pipe
-    g.zones[0] = { simd::make_float4(0.015f, 0.0075f, 0.22f, 0.0f), simd::make_float4(0.50f, 0.14f, 0.02f, 0.00f) };
-    g.zones[1] = { simd::make_float4(0.056f, 0.0135f, 0.34f, 1.0f), simd::make_float4(0.68f, 0.24f, 0.03f, 0.00f) };
-    g.zones[2] = { simd::make_float4(0.036f, 0.0195f, 0.28f, 2.0f), simd::make_float4(0.05f, 0.04f, 0.03f, 0.05f) };
-    g.zones[3] = { simd::make_float4(0.058f, 0.0155f, 0.38f, 3.0f), simd::make_float4(0.52f, 0.12f, 0.02f, 0.00f) };
-    g.zones[4] = { simd::make_float4(0.044f, 0.0175f, 0.26f, 4.0f), simd::make_float4(0.26f, 0.07f, 0.02f, 0.35f) };
-    g.zones[5] = { simd::make_float4(0.050f, 0.0165f, 0.34f, 5.0f), simd::make_float4(0.01f, 0.05f, 0.04f, 0.65f) };
+    // 6 anatomical zones matching rooster_groom.groom.pipe v2 (conformal silky laydown)
+    g.zones[0] = { simd::make_float4(0.013f, 0.0068f, 0.10f, 0.0f), simd::make_float4(0.48f, 0.13f, 0.02f, 0.00f) };
+    g.zones[1] = { simd::make_float4(0.052f, 0.0120f, 0.14f, 1.0f), simd::make_float4(0.66f, 0.22f, 0.02f, 0.00f) };
+    g.zones[2] = { simd::make_float4(0.034f, 0.0185f, 0.12f, 2.0f), simd::make_float4(0.04f, 0.03f, 0.03f, 0.04f) };
+    g.zones[3] = { simd::make_float4(0.056f, 0.0140f, 0.15f, 3.0f), simd::make_float4(0.50f, 0.12f, 0.02f, 0.00f) };
+    g.zones[4] = { simd::make_float4(0.038f, 0.0165f, 0.10f, 4.0f), simd::make_float4(0.24f, 0.06f, 0.02f, 0.28f) };
+    g.zones[5] = { simd::make_float4(0.040f, 0.0155f, 0.12f, 5.0f), simd::make_float4(0.01f, 0.04f, 0.05f, 0.78f) };
     return g;
 }
 
