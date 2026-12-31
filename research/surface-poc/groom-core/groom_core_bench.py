@@ -100,7 +100,7 @@ def compile_core_shaders(build_dir: Path, verify_cross_api: bool = True) -> Path
     build_dir.mkdir(parents=True, exist_ok=True)
     sc = _slangc()
     sl = CORE_DIR / "groom_core.slang"
-    inc = ["-I", str(CORE_DIR)]
+    inc = ["-I", str(CORE_DIR), "-I", str(SURFACE_DIR)]
     mt = build_dir / "groom_core.metal"
     air = build_dir / "groom_core.air"
     lib = build_dir / "groom_core.metallib"

@@ -16,7 +16,9 @@ static void bind_common_buffers(
     id<MTLRenderCommandEncoder> re, const GroomCoreUniformsGPU& u,
     id<MTLBuffer> vBuf, id<MTLBuffer> iBuf, id<MTLBuffer> tBuf,
     id<MTLBuffer> sBuf, id<MTLBuffer> mBuf, id<MTLBuffer> dBuf, id<MTLBuffer> pBuf,
-    id<MTLTexture> domDep, id<MTLTexture> domOp, id<MTLSamplerState> samp
+    id<MTLTexture> domDep, id<MTLTexture> domOp,
+    id<MTLTexture> baseAlb, id<MTLTexture> baseNrm, id<MTLTexture> baseOrm,
+    id<MTLTexture> tractAlb, id<MTLTexture> tractNrm, id<MTLSamplerState> samp
 ) {
     [re setVertexBytes:&u length:sizeof(u) atIndex:0];
     [re setVertexBuffer:vBuf offset:0 atIndex:1];
@@ -35,14 +37,21 @@ static void bind_common_buffers(
     [re setFragmentBuffer:mBuf offset:0 atIndex:5];
     [re setFragmentBuffer:dBuf offset:0 atIndex:6];
     [re setFragmentBuffer:pBuf offset:0 atIndex:7];
-    if (domDep) [re setFragmentTexture:domDep atIndex:0];
-    if (domOp)  [re setFragmentTexture:domOp  atIndex:1];
+    if (domDep)   [re setFragmentTexture:domDep   atIndex:0];
+    if (domOp)    [re setFragmentTexture:domOp    atIndex:1];
+    if (baseAlb)  [re setFragmentTexture:baseAlb  atIndex:2];
+    if (baseNrm)  [re setFragmentTexture:baseNrm  atIndex:3];
+    if (baseOrm)  [re setFragmentTexture:baseOrm  atIndex:4];
+    if (tractAlb) [re setFragmentTexture:tractAlb atIndex:5];
+    if (tractNrm) [re setFragmentTexture:tractNrm atIndex:6];
     [re setFragmentSamplerState:samp atIndex:0];
 }
 
 int main(int argc, const char** argv) {
 @autoreleasepool {
     std::string libPath, scenePath, outDir, metricsPath;
+    std::string baseAlbPath, baseNrmPath, baseOrmPath, atlasLibPath, atlasEntry = "cs_bake_tract_atlas";
+    uint32_t atlasVariant = 0u;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--compose-strip" && i + 3 < argc) {
@@ -67,6 +76,12 @@ int main(int argc, const char** argv) {
         else if (a == "--scene") scenePath = argv[++i];
         else if (a == "--out") outDir = argv[++i];
         else if (a == "--metrics") metricsPath = argv[++i];
+        else if (a == "--base-alb") baseAlbPath = argv[++i];
+        else if (a == "--base-nrm") baseNrmPath = argv[++i];
+        else if (a == "--base-orm") baseOrmPath = argv[++i];
+        else if (a == "--atlas-lib") atlasLibPath = argv[++i];
+        else if (a == "--atlas-entry") atlasEntry = argv[++i];
+        else if (a == "--atlas-variant") atlasVariant = (uint32_t)std::strtoul(argv[++i], nullptr, 10);
     }
     if (libPath.empty() || scenePath.empty() || outDir.empty()) {
         std::cerr << "Usage: groom_host_core --lib <metallib> --scene <scene.bin> --out <dir> [--metrics <json>]\n";
@@ -129,6 +144,13 @@ int main(int argc, const char** argv) {
     id<MTLRenderPipelineState>  psoShell    = mkR(@"vs_volumetric_shell", @"fs_volumetric_shell", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
     id<MTLRenderPipelineState>  psoFin      = mkR(@"vs_volumetric_fin", @"fs_volumetric_fin", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
     id<MTLRenderPipelineState>  psoTract    = mkR(@"vs_ordered_tract", @"fs_ordered_tract", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
+    MTLRenderPipelineDescriptor* tdA2c = [MTLRenderPipelineDescriptor new];
+    tdA2c.vertexFunction = [lib newFunctionWithName:@"vs_ordered_tract"];
+    tdA2c.fragmentFunction = [lib newFunctionWithName:@"fs_ordered_tract"];
+    tdA2c.rasterSampleCount = 4; tdA2c.alphaToCoverageEnabled = YES;
+    tdA2c.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    tdA2c.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    id<MTLRenderPipelineState> psoTractA2c = [dev newRenderPipelineStateWithDescriptor:tdA2c error:&err];
     id<MTLRenderPipelineState>  psoStrand   = mkR(@"vs_strand_curve", @"fs_strand_curve", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
 
     MTLDepthStencilDescriptor* ds = [MTLDepthStencilDescriptor new];
@@ -169,6 +191,41 @@ int main(int argc, const char** argv) {
     id<MTLTexture> domOp  = mkTex(MTLPixelFormatRGBA16Float,  kDomSize, kDomSize, 1, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
     id<MTLCommandQueue> q = [dev newCommandQueue];
 
+    bool hasBaseTex = !baseAlbPath.empty();
+    id<MTLTexture> baseAlb = hasBaseTex ? load_png_mtl_tex(dev, baseAlbPath) : make_1x1_tex(dev, 255, 255, 255, 255);
+    id<MTLTexture> baseNrm = !baseNrmPath.empty() ? load_png_mtl_tex(dev, baseNrmPath) : make_1x1_tex(dev, 128, 128, 255, 255);
+    id<MTLTexture> baseOrm = !baseOrmPath.empty() ? load_png_mtl_tex(dev, baseOrmPath) : make_1x1_tex(dev, 255, 138, 0, 255);
+    if (hasBaseTex) {
+        id<MTLCommandBuffer> mcb = [q commandBuffer]; id<MTLBlitCommandEncoder> be = [mcb blitCommandEncoder];
+        if (baseAlb.mipmapLevelCount > 1) [be generateMipmapsForTexture:baseAlb];
+        if (baseNrm.mipmapLevelCount > 1) [be generateMipmapsForTexture:baseNrm];
+        if (baseOrm.mipmapLevelCount > 1) [be generateMipmapsForTexture:baseOrm];
+        [be endEncoding]; [mcb commit]; [mcb waitUntilCompleted];
+    }
+    bool hasTractAtlas = !atlasLibPath.empty();
+    id<MTLTexture> tractAlb = make_1x1_tex(dev, 255, 255, 255, 255);
+    id<MTLTexture> tractNrm = make_1x1_tex(dev, 128, 128, 128, 128);
+    if (hasTractAtlas) {
+        id<MTLLibrary> alib = [dev newLibraryWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:atlasLibPath.c_str()]] error:&err];
+        id<MTLFunction> afn = alib ? [alib newFunctionWithName:[NSString stringWithUTF8String:atlasEntry.c_str()]] : nil;
+        if (afn) {
+            id<MTLComputePipelineState> apso = [dev newComputePipelineStateWithFunction:afn error:&err];
+            MTLTextureDescriptor* atd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1024 height:1024 mipmapped:YES];
+            atd.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead; atd.storageMode = MTLStorageModePrivate;
+            tractAlb = [dev newTextureWithDescriptor:atd]; tractNrm = [dev newTextureWithDescriptor:atd];
+            uint32_t ap[4] = { 1024u, 2026u, atlasVariant, 0u };
+            id<MTLCommandBuffer> acb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [acb computeCommandEncoder];
+            [ce setComputePipelineState:apso]; [ce setBytes:ap length:sizeof(ap) atIndex:0];
+            [ce setTexture:tractAlb atIndex:0]; [ce setTexture:tractNrm atIndex:1];
+            [ce dispatchThreads:MTLSizeMake(1024, 1024, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+            [ce endEncoding];
+            id<MTLBlitCommandEncoder> be = [acb blitCommandEncoder];
+            [be generateMipmapsForTexture:tractAlb]; [be generateMipmapsForTexture:tractNrm];
+            [be endEncoding]; [acb commit]; [acb waitUntilCompleted];
+        } else { hasTractAtlas = false; }
+    }
+    uint32_t extraFlags = (hasBaseTex ? 4u : 0u) | (hasTractAtlas ? 8u : 0u);
+
     auto encode_frame = [&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU& u,
                             id<MTLTexture> msaaCol, id<MTLTexture> msaaDep, id<MTLTexture> resCol) {
         // 1. Local-frame (T, B, N) dynamics compute pass
@@ -197,7 +254,7 @@ int main(int argc, const char** argv) {
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
             [re setDepthStencilState:dsWrite];
             [re setRenderPipelineState:psoDomDep];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, nil, nil, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, nil, nil, baseAlb, baseNrm, baseOrm, tractAlb, tractNrm, linSamp);
             [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sc.hdr.num_indices];
             [re endEncoding];
         }
@@ -209,7 +266,7 @@ int main(int argc, const char** argv) {
             rp.colorAttachments[0].storeAction = MTLStoreActionStore;
             rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, nil, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, nil, baseAlb, baseNrm, baseOrm, tractAlb, tractNrm, linSamp);
             if (sc.hdr.mode == 0u && sc.hdr.shell_count > 0u) {
                 uint32_t shIdx = (sc.hdr.num_shell_indices > 0u && sc.hdr.num_shell_indices <= sc.hdr.num_indices) ? sc.hdr.num_shell_indices : sc.hdr.num_indices;
                 [re setRenderPipelineState:psoDomShell];
@@ -236,7 +293,7 @@ int main(int argc, const char** argv) {
             rp.depthAttachment.clearDepth = 1.0;
 
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, domOp, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, domOp, baseAlb, baseNrm, baseOrm, tractAlb, tractNrm, linSamp);
             // Sky + Ground
             [re setDepthStencilState:dsOff];
             [re setRenderPipelineState:psoSky];
@@ -260,8 +317,8 @@ int main(int argc, const char** argv) {
                     [re drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:(shIdx / 3u)];
                 }
             } else if (sc.hdr.mode == 1u && sc.hdr.num_tracts > 0u) {
-                [re setDepthStencilState:dsTestOnly];
-                [re setRenderPipelineState:psoTract];
+                [re setDepthStencilState:(hasTractAtlas ? dsWrite : dsTestOnly)];
+                [re setRenderPipelineState:(hasTractAtlas ? psoTractA2c : psoTract)];
                 [re drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:12 instanceCount:sc.hdr.num_tracts];
             } else if (sc.hdr.mode == 2u && sc.hdr.num_strands > 0u) {
                 [re setDepthStencilState:dsWrite];
@@ -280,6 +337,7 @@ int main(int argc, const char** argv) {
 
     for (const auto& shot : sc.shots) {
         GroomCoreUniformsGPU u = build_frame_uniforms(sc.hdr, shot, kShotW, kShotH);
+        u.counts.w |= extraFlags;
         id<MTLCommandBuffer> cb = [q commandBuffer];
         encode_frame(cb, u, sCol, sDep, sRes);
         [cb commit]; [cb waitUntilCompleted];
@@ -293,6 +351,7 @@ int main(int argc, const char** argv) {
         id<MTLTexture> bDep = mkTex(MTLPixelFormatDepth32Float, kBenchW, kBenchH, 4, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
         id<MTLTexture> bRes = mkTex(MTLPixelFormatRGBA8Unorm, kBenchW, kBenchH, 1, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
         GroomCoreUniformsGPU bu = build_frame_uniforms(sc.hdr, sc.shots[0], kBenchW, kBenchH);
+        bu.counts.w |= extraFlags;
         std::vector<double> times;
         times.reserve(40);
         for (int f = 0; f < 52; ++f) {

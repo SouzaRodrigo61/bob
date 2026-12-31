@@ -18,7 +18,7 @@ static constexpr uint32_t kShotW = 1280u;
 static constexpr uint32_t kShotH = 960u;
 static constexpr uint32_t kBenchW = 1920u;
 static constexpr uint32_t kBenchH = 1080u;
-static constexpr uint32_t kDomSize = 512u;
+static constexpr uint32_t kDomSize = 1024u;
 static constexpr uint32_t kSceneMagic = 0x56324D47u; // "GM2V"
 static constexpr uint32_t kMaxVerts = 2000000u;
 static constexpr uint32_t kMaxIndices = 6000000u;
@@ -220,6 +220,38 @@ static inline GroomCoreUniformsGPU build_frame_uniforms(
     u.counts = simd::make_uint4(hdr.mode, hdr.shell_count, prim_cnt, flags);
     u.proxy_counts = simd::make_uint4(hdr.num_proxy_anchors, hdr.num_verts, hdr.num_indices, 0u);
     return u;
+}
+
+static inline id<MTLTexture> make_1x1_tex(id<MTLDevice> dev, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:NO];
+    td.usage = MTLTextureUsageShaderRead; td.storageMode = MTLStorageModeShared;
+    id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+    uint8_t px[4] = { r, g, b, a };
+    [tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:px bytesPerRow:4];
+    return tex;
+}
+
+static inline id<MTLTexture> load_png_mtl_tex(id<MTLDevice> dev, const std::string& path) {
+    if (path.empty()) return nil;
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, nullptr);
+    if (!src) return nil;
+    CGImageRef img = CGImageSourceCreateImageAtIndex(src, 0, nullptr);
+    CFRelease(src);
+    if (!img) return nil;
+    size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+    std::vector<uint8_t> rgba(w * h * 4, 255);
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(rgba.data(), w, h, 8, w * 4, cs,
+                                             (uint32_t)kCGImageAlphaPremultipliedLast | (uint32_t)kCGBitmapByteOrder32Big);
+    if (!ctx) { CGColorSpaceRelease(cs); CGImageRelease(img); return nil; }
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+    CGContextRelease(ctx); CGColorSpaceRelease(cs); CGImageRelease(img);
+    MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:YES];
+    td.usage = MTLTextureUsageShaderRead; td.storageMode = MTLStorageModeShared;
+    id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+    [tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:rgba.data() bytesPerRow:w * 4];
+    return tex;
 }
 
 // --- Image Load & Side-by-Side / 3-Panel Composers ---
