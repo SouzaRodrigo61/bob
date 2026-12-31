@@ -63,7 +63,9 @@ fn load_obj(path: &Path) -> Result<LoadedMesh, String> {
 fn read_glb_slice<'a>(g: &serde_json::Value, bin: &'a [u8], acc_idx: usize) -> Result<(&'a [u8], usize, usize, u64), String> {
     let acc = g["accessors"].get(acc_idx).ok_or("Missing accessor")?;
     let bv = g["bufferViews"].get(acc["bufferView"].as_u64().ok_or("Missing bufferView")? as usize).ok_or("Bad bufferView")?;
-    let off = bv["byteOffset"].as_u64().unwrap_or(0) as usize + acc["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let bv_off = bv["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let acc_off = acc["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let off = bv_off.checked_add(acc_off).ok_or("GLB bufferView offset overflow")?;
     let count = acc["count"].as_u64().ok_or("Missing count")? as usize;
     let comp = acc["componentType"].as_u64().ok_or("Missing componentType")?;
     let sz = match (acc["type"].as_str().unwrap_or(""), comp) {
@@ -71,19 +73,28 @@ fn read_glb_slice<'a>(g: &serde_json::Value, bin: &'a [u8], acc_idx: usize) -> R
         (t, c) => return Err(format!("Unsupported accessor {t}/{c}")),
     };
     let stride = bv["byteStride"].as_u64().map(|s| s as usize).unwrap_or(sz);
-    if count > 0 && off + (count - 1) * stride + sz > bin.len() { return Err("GLB bufferView out of bounds".into()); }
-    Ok((&bin[off..], count, stride, comp))
+    let end = if count == 0 {
+        off
+    } else {
+        let span = (count - 1).checked_mul(stride).and_then(|s| s.checked_add(sz)).ok_or("GLB bufferView length overflow")?;
+        off.checked_add(span).ok_or("GLB bufferView end overflow")?
+    };
+    let slice = bin.get(off..end).ok_or("GLB bufferView out of bounds")?;
+    Ok((slice, count, stride, comp))
 }
 
 fn load_glb(path: &Path) -> Result<LoadedMesh, String> {
     let bytes = fs::read(path).map_err(|e| format!("Read GLB {}: {e}", path.display()))?;
-    if bytes.len() < 20 || &bytes[0..4] != b"glTF" { return Err("Invalid GLB header".into()); }
+    if bytes.len() < 20 || bytes.get(0..4) != Some(b"glTF") { return Err("Invalid GLB header".into()); }
     let jlen = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
-    let g: serde_json::Value = serde_json::from_slice(&bytes[20..20 + jlen]).map_err(|e| e.to_string())?;
-    let b_hdr = 20 + jlen;
-    if b_hdr + 8 > bytes.len() { return Err("Missing GLB BIN chunk".into()); }
-    let blen = u32::from_le_bytes(bytes[b_hdr..b_hdr + 4].try_into().unwrap()) as usize;
-    let bin = &bytes[b_hdr + 8..b_hdr + 8 + blen];
+    let jend = 20usize.checked_add(jlen).ok_or("GLB JSON chunk length overflow")?;
+    let jslice = bytes.get(20..jend).ok_or("Truncated GLB JSON chunk")?;
+    let g: serde_json::Value = serde_json::from_slice(jslice).map_err(|e| e.to_string())?;
+    let b_data = jend.checked_add(8).ok_or("GLB BIN chunk header overflow")?;
+    let b_hdr = bytes.get(jend..b_data).ok_or("Missing or truncated GLB BIN chunk header")?;
+    let blen = u32::from_le_bytes(b_hdr[0..4].try_into().unwrap()) as usize;
+    let bend = b_data.checked_add(blen).ok_or("GLB BIN chunk length overflow")?;
+    let bin = bytes.get(b_data..bend).ok_or("Truncated GLB BIN chunk")?;
     let (mut positions, mut normals_all, mut faces, mut materials) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut has_normals, mut seen_mats) = (true, HashSet::new());
     let material_names: Vec<String> = g["materials"].as_array().map(|a| {
@@ -117,7 +128,7 @@ fn load_glb(path: &Path) -> Result<LoadedMesh, String> {
                     }
                 }).collect()
             } else { (0..pcnt).map(|i| base + i).collect() };
-            for tri in idx.chunks_exact(3) { faces.push([tri[0], tri[1], tri[2]]); materials.push(mat_id); }
+            for &tri in idx.as_chunks::<3>().0 { faces.push(tri); materials.push(mat_id); }
         }
     }
     if seen_mats.len() <= 1 && material_names.is_empty() { materials.clear(); }
@@ -130,7 +141,7 @@ fn write_glb(path: &Path, uv: &UvOutput, normals: Option<&[[f32; 3]]>, mats: &[u
     for fi in 0..uv.face_positions.len() { groups.entry(mats.get(fi).copied().unwrap_or(0)).or_default().push(fi); }
     let (mut bin, mut views, mut accs, mut prims, mut gltf_mats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let push = |bin: &mut Vec<u8>, views: &mut Vec<serde_json::Value>, data: &[u8], target: u32| -> usize {
-        while bin.len() % 4 != 0 { bin.push(0); }
+        while !bin.len().is_multiple_of(4) { bin.push(0); }
         let off = bin.len();
         bin.extend_from_slice(data);
         views.push(serde_json::json!({"buffer": 0, "byteOffset": off, "byteLength": data.len(), "target": target}));
@@ -147,7 +158,7 @@ fn write_glb(path: &Path, uv: &UvOutput, normals: Option<&[[f32; 3]]>, mats: &[u
                     let id = (pos_b.len() / 12) as u32;
                     let p = uv.positions[pi].map(|x| x as f32);
                     for a in 0..3 { pmin[a] = pmin[a].min(p[a]); pmax[a] = pmax[a].max(p[a]); pos_b.extend_from_slice(&p[a].to_le_bytes()); }
-                    if let Some(n) = normals { for a in 0..3 { nrm_b.extend_from_slice(&n[pi][a].to_le_bytes()); } }
+                    if let Some(n) = normals { for x in n[pi] { nrm_b.extend_from_slice(&x.to_le_bytes()); } }
                     for x in uv.uvs[ti].map(|x| x as f32) { uv_b.extend_from_slice(&x.to_le_bytes()); }
                     id
                 });
@@ -171,7 +182,7 @@ fn write_glb(path: &Path, uv: &UvOutput, normals: Option<&[[f32; 3]]>, mats: &[u
         prims.push(serde_json::json!({"attributes": attrs, "indices": ia, "material": gltf_mats.len()}));
         gltf_mats.push(serde_json::json!({"name": m_name}));
     }
-    while bin.len() % 4 != 0 { bin.push(0); }
+    while !bin.len().is_multiple_of(4) { bin.push(0); }
     let gltf = serde_json::json!({
         "asset": {"version": "2.0", "generator": "plumb-uv-foil"},
         "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
@@ -179,7 +190,7 @@ fn write_glb(path: &Path, uv: &UvOutput, normals: Option<&[[f32; 3]]>, mats: &[u
         "materials": gltf_mats, "accessors": accs, "bufferViews": views, "buffers": [{"byteLength": bin.len()}]
     });
     let mut jb = serde_json::to_vec(&gltf).map_err(|e| e.to_string())?;
-    while jb.len() % 4 != 0 { jb.push(b' '); }
+    while !jb.len().is_multiple_of(4) { jb.push(b' '); }
     let total = 28 + jb.len() + bin.len();
     let mut out = Vec::with_capacity(total);
     for chunk in [b"glTF".as_slice(), &2u32.to_le_bytes(), &(total as u32).to_le_bytes(), &(jb.len() as u32).to_le_bytes(), b"JSON", &jb, &(bin.len() as u32).to_le_bytes(), b"BIN\0", &bin] {
@@ -206,6 +217,15 @@ fn build_protected_edges(mesh: &MeshInput, spec: &str, front: &str, materials: &
         "y" => [0.0, 1.0, 0.0], "-z" => [0.0, 0.0, -1.0], _ => [0.0, 0.0, 1.0],
     };
     let zones: Vec<&str> = spec.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    const VALID_ZONES: &[&str] = &["face", "chest", "bust", "glute", "front-hero"];
+    if zones.is_empty() {
+        return Err(format!("Empty --protected-regions spec. Valid regions: {} (or an edge-list file path)", VALID_ZONES.join(", ")));
+    }
+    for &z in &zones {
+        if !VALID_ZONES.contains(&z) {
+            return Err(format!("Unknown --protected-regions token '{z}'. Valid regions: {} (or an edge-list file path)", VALID_ZONES.join(", ")));
+        }
+    }
     let in_zone = |c: [f64; 3], n: [f64; 3]| -> bool {
         let h = (c[1] - lo[1]) / ext[1];
         let x_n = ((c[0] - 0.5 * (lo[0] + hi[0])) / (0.5 * ext[0])).abs();
@@ -280,9 +300,21 @@ fn main() {
                 diagnose_flag = true;
                 if args.get(i + 1).is_some_and(|v| !v.starts_with('-')) { i += 1; diag_p = Some(PathBuf::from(&args[i])); }
             }
-            "--res" => { i += 1; if let Some(v) = args.get(i) { config.resolution = v.parse().unwrap_or(config.resolution); } }
-            "--margin-px" => { i += 1; if let Some(v) = args.get(i) { config.margin_px = v.parse().unwrap_or(config.margin_px); } }
-            "--sd-limit" => { i += 1; if let Some(v) = args.get(i) { config.sd_limit = v.parse().unwrap_or(config.sd_limit); } }
+            "--res" => {
+                i += 1;
+                let v = args.get(i).unwrap_or_else(|| { eprintln!("Missing value for --res"); std::process::exit(2); });
+                config.resolution = v.parse().unwrap_or_else(|e| { eprintln!("Invalid value for --res '{v}': {e}"); std::process::exit(2); });
+            }
+            "--margin-px" => {
+                i += 1;
+                let v = args.get(i).unwrap_or_else(|| { eprintln!("Missing value for --margin-px"); std::process::exit(2); });
+                config.margin_px = v.parse().unwrap_or_else(|e| { eprintln!("Invalid value for --margin-px '{v}': {e}"); std::process::exit(2); });
+            }
+            "--sd-limit" => {
+                i += 1;
+                let v = args.get(i).unwrap_or_else(|| { eprintln!("Missing value for --sd-limit"); std::process::exit(2); });
+                config.sd_limit = v.parse().unwrap_or_else(|e| { eprintln!("Invalid value for --sd-limit '{v}': {e}"); std::process::exit(2); });
+            }
             "--no-weld" => { config.weld_positions = false; }
             other => { eprintln!("Unknown argument: {other}"); std::process::exit(2); }
         }
@@ -345,7 +377,7 @@ fn main() {
         let diag = diagnostics::diagnose(&loaded.input, &corner_uvs, config.resolution, config.margin_px, 16.0, 2.0, config.weld_positions)
             .unwrap_or_else(|e| { eprintln!("Diagnose failed: {e}"); std::process::exit(1); });
         let mut stretches: Vec<f64> = diag.faces.iter().filter(|f| f.stretch > 0.0).map(|f| f.stretch).collect();
-        stretches.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        stretches.sort_by(f64::total_cmp);
         let mean_stretch = if stretches.is_empty() { 0.0 } else { stretches.iter().sum::<f64>() / stretches.len() as f64 };
         let p95_stretch = if stretches.is_empty() { 0.0 } else { stretches[(stretches.len() - 1) * 95 / 100] };
         let uv_area: f64 = uv_out.face_uvs.iter().map(|f| {
