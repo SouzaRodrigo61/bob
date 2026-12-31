@@ -11,18 +11,43 @@ namespace fs = std::filesystem;
 int main(int argc, const char** argv) {
 @autoreleasepool {
     std::string atlasLibPath, groomLibPath, glbPath, anchorsPath, sirenPath, refPath, outDir, metricsPath;
-    for (int i = 1; i + 1 < argc; i += 2) {
+    std::string speciesStr = "rooster", familyPanelPath, windCalmPath, windGustPath;
+    for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--atlas-lib") atlasLibPath = argv[i+1];
-        else if (a == "--groom-lib") groomLibPath = argv[i+1];
-        else if (a == "--glb") glbPath = argv[i+1];
-        else if (a == "--anchors") anchorsPath = argv[i+1];
-        else if (a == "--siren-weights") sirenPath = argv[i+1];
-        else if (a == "--ref") refPath = argv[i+1];
-        else if (a == "--out") outDir = argv[i+1];
-        else if (a == "--metrics") metricsPath = argv[i+1];
+        if (a == "--compose-trio" && i + 4 < argc) {
+            uint32_t pw = kShotW / 3;
+            auto p0 = load_image_resized(argv[i+2], pw, kShotH);
+            auto p1 = load_image_resized(argv[i+3], pw, kShotH);
+            auto p2 = load_image_resized(argv[i+4], pw, kShotH);
+            compose_strip_png(argv[i+1], kShotW, kShotH, { p0, p1, p2 },
+                              { "ROOSTER 52CM", "HEN 40CM", "CHICK 3D 12CM" }, pw, kShotH);
+            return 0;
+        }
+        if (a == "--compose-wind" && i + 5 < argc) {
+            uint32_t hw = kShotW / 2, hh = kShotH / 2;
+            auto p0 = load_image_resized(argv[i+2], hw, hh), p1 = load_image_resized(argv[i+3], hw, hh);
+            auto p2 = load_image_resized(argv[i+4], hw, hh), p3 = load_image_resized(argv[i+5], hw, hh);
+            compose_grid2x2_png(argv[i+1], kShotW, kShotH, { p0, p1, p2, p3 },
+                                { "HEN CALM", "HEN GUST", "CHICK CALM", "CHICK GUST" }, hw, hh);
+            return 0;
+        }
+        if (i + 1 >= argc) break;
+        if (a == "--atlas-lib") atlasLibPath = argv[++i];
+        else if (a == "--groom-lib") groomLibPath = argv[++i];
+        else if (a == "--glb") glbPath = argv[++i];
+        else if (a == "--anchors") anchorsPath = argv[++i];
+        else if (a == "--siren-weights") sirenPath = argv[++i];
+        else if (a == "--ref") refPath = argv[++i];
+        else if (a == "--out") outDir = argv[++i];
+        else if (a == "--metrics") metricsPath = argv[++i];
+        else if (a == "--species") speciesStr = argv[++i];
+        else if (a == "--family-panel") familyPanelPath = argv[++i];
+        else if (a == "--wind-calm") windCalmPath = argv[++i];
+        else if (a == "--wind-gust") windGustPath = argv[++i];
     }
-    if (atlasLibPath.empty() || groomLibPath.empty() || glbPath.empty() || anchorsPath.empty() || sirenPath.empty() || outDir.empty()) return 2;
+    uint32_t species = (speciesStr == "hen") ? 1u : ((speciesStr == "chick") ? 2u : 0u);
+    if (atlasLibPath.empty() || groomLibPath.empty() || outDir.empty()) return 2;
+    if (species != 2u && (glbPath.empty() || anchorsPath.empty() || sirenPath.empty())) return 2;
     fs::create_directories(outDir);
 
     id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
@@ -79,12 +104,21 @@ int main(int argc, const char** argv) {
     id<MTLSamplerState> shdSamp = [dev newSamplerStateWithDescriptor:ssd];
 
     LoadedRooster rooster;
-    if (!load_rooster_glb(dev, glbPath, rooster)) { std::cerr << "GLB load failed\n"; return 3; }
     std::vector<RootAnchor> anchors; uint32_t n0 = 0, n1 = 0;
-    if (!load_anchors_bin(anchorsPath, anchors, n0, n1)) { std::cerr << "Anchors load failed\n"; return 4; }
     std::vector<SirenAnchorPred> sirenPreds;
-    if (!eval_siren_mlp_v3(sirenPath, rooster.verts, rooster.indices, anchors, sirenPreds)) {
-        std::cerr << "SIREN MLP load/eval failed\n"; return 5;
+    if (species == 2u) {
+        build_chick_procedural_mesh(rooster.verts, rooster.indices, rooster.prim_idx_offset, rooster.prim_idx_count,
+                                    anchors, sirenPreds, n0, n1, 12000u, 3000u);
+        id<MTLTexture> wTex = make_1x1_rgba_tex(dev, 255, 255, 255, 255);
+        id<MTLTexture> nTex = make_1x1_rgba_tex(dev, 128, 128, 255, 255);
+        id<MTLTexture> oTex = make_1x1_rgba_tex(dev, 255, 200, 0, 255);
+        for (int m = 0; m < 3; ++m) { rooster.alb[m] = wTex; rooster.nrm[m] = nTex; rooster.orm[m] = oTex; }
+    } else {
+        if (!load_rooster_glb(dev, glbPath, rooster, species)) { std::cerr << "GLB load failed\n"; return 3; }
+        if (!load_anchors_bin(anchorsPath, anchors, n0, n1)) { std::cerr << "Anchors load failed\n"; return 4; }
+        bool ok = (species == 1u) ? eval_hen_siren_preds(sirenPath, rooster.verts, rooster.indices, anchors, sirenPreds)
+                                  : eval_siren_mlp_v3(sirenPath, rooster.verts, rooster.indices, anchors, sirenPreds);
+        if (!ok) { std::cerr << "SIREN MLP load/eval failed\n"; return 5; }
     }
 
     id<MTLBuffer> vBuf = [dev newBufferWithBytes:rooster.verts.data() length:rooster.verts.size()*sizeof(MeshVert) options:MTLResourceStorageModeShared];
@@ -111,7 +145,7 @@ int main(int argc, const char** argv) {
     {
         id<MTLCommandBuffer> cb = [q commandBuffer];
         id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
-        AtlasBakeParams ap = { kAtlasSize, 401u, 0u, 0u };
+        AtlasBakeParams ap = { kAtlasSize, 401u + species * 37u, species, 0u };
         [ce setComputePipelineState:psoAtlas];
         [ce setBytes:&ap length:sizeof(ap) atIndex:0];
         [ce setTexture:atlasAlb atIndex:0]; [ce setTexture:atlasNrm atIndex:1];
@@ -120,9 +154,9 @@ int main(int argc, const char** argv) {
         id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
         [be generateMipmapsForTexture:atlasAlb]; [be generateMipmapsForTexture:atlasNrm];
         for (int m = 0; m < 3; ++m) {
-            if (rooster.alb[m]) [be generateMipmapsForTexture:rooster.alb[m]];
-            if (rooster.nrm[m]) [be generateMipmapsForTexture:rooster.nrm[m]];
-            if (rooster.orm[m]) [be generateMipmapsForTexture:rooster.orm[m]];
+            if (rooster.alb[m] && rooster.alb[m].mipmapLevelCount > 1) [be generateMipmapsForTexture:rooster.alb[m]];
+            if (rooster.nrm[m] && rooster.nrm[m].mipmapLevelCount > 1) [be generateMipmapsForTexture:rooster.nrm[m]];
+            if (rooster.orm[m] && rooster.orm[m].mipmapLevelCount > 1) [be generateMipmapsForTexture:rooster.orm[m]];
         }
         [be endEncoding]; [cb commit]; [cb waitUntilCompleted];
         atlas_bake_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
@@ -160,6 +194,7 @@ int main(int argc, const char** argv) {
         [re setVertexBytes:&u length:sizeof(u) atIndex:16];
         [re setVertexBuffer:vBuf offset:0 atIndex:17]; [re setVertexBuffer:iBuf offset:0 atIndex:18];
         for (int p = 0; p < 3; ++p) {
+            if (rooster.prim_idx_count[p] == 0u) continue;
             uint32_t off = rooster.prim_idx_offset[p];
             [re setVertexBytes:&off length:sizeof(off) atIndex:15];
             [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:rooster.prim_idx_count[p]];
@@ -190,6 +225,7 @@ int main(int argc, const char** argv) {
         [re setFragmentBytes:&u length:sizeof(u) atIndex:24];
         [re setFragmentTexture:shdTex atIndex:6]; [re setFragmentSamplerState:linSamp atIndex:2]; [re setFragmentSamplerState:shdSamp atIndex:3];
         for (uint32_t p = 0; p < 3; ++p) {
+            if (rooster.prim_idx_count[p] == 0u) continue;
             [re setCullMode:(p == 1u) ? MTLCullModeBack : MTLCullModeNone];
             uint32_t off = rooster.prim_idx_offset[p];
             [re setVertexBytes:&off length:sizeof(off) atIndex:19];
@@ -229,7 +265,7 @@ int main(int argc, const char** argv) {
     auto capture_shot = [&](simd::float3 eye, simd::float3 tgt, float fov, simd::float3 sun,
                             float sun_i, float amb_i, float exp_v, float force_lod,
                             float wind_t = 0.85f, float wind_str = 0.16f) -> std::vector<uint8_t> {
-        GroomFrameUniforms u = make_groom_uniforms(eye, tgt, fov, kShotW, kShotH, sun, sun_i, amb_i, exp_v, wind_t, force_lod, n0, n1, wind_str);
+        GroomFrameUniforms u = make_groom_uniforms(eye, tgt, fov, kShotW, kShotH, sun, sun_i, amb_i, exp_v, wind_t, force_lod, n0, n1, wind_str, species);
         run_skin_sim(u); run_shadow(u); run_undercoat(u, sMsaaC, sMsaaD); run_groom_draw(u, sMsaaC, sMsaaD, sResC);
         std::vector<uint8_t> px((size_t)kShotW * kShotH * 4);
         [sResC getBytes:px.data() bytesPerRow:kShotW * 4 fromRegion:MTLRegionMake2D(0, 0, kShotW, kShotH) mipmapLevel:0];
@@ -237,62 +273,90 @@ int main(int argc, const char** argv) {
         return px;
     };
 
-    // Warm golden-hour natural farm sun (low warm sun raking across plumage like heritage_rooster_ref!)
     simd::float3 sunGold = simd::make_float3(-0.66f, 0.44f, 0.60f);
     simd::float3 sunBack = simd::make_float3( 0.78f, 0.30f, -0.54f);
-
-    // 1) Side profile & 1:1 Ref vs Groom comparison
-    auto px_side = capture_shot(simd::make_float3(-0.94f, 0.25f, 0.01f), simd::make_float3(0.0f, 0.225f, -0.02f), 34.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
-    save_rgba_png(outDir + "/v35_rooster_side_full.png", px_side.data(), kShotW, kShotH);
-    if (!refPath.empty()) {
+    auto save_half_ref = [&](const std::string& dst, const std::string& lblL, const std::string& lblR, const std::vector<uint8_t>& cmp) {
         auto px_ref = load_image_resized(refPath, kShotW / 2, kShotH);
-        auto px_cmp = capture_shot(simd::make_float3(-1.04f, 0.25f, 0.01f), simd::make_float3(0.0f, 0.225f, -0.025f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
         uint32_t hw = kShotW / 2, x0 = (kShotW - hw) / 2;
         std::vector<uint8_t> px_crop((size_t)hw * kShotH * 4);
         for (uint32_t y = 0; y < kShotH; ++y)
-            std::memcpy(&px_crop[(size_t)y * hw * 4], &px_cmp[((size_t)y * kShotW + x0) * 4], (size_t)hw * 4);
-        compose_strip_png(outDir + "/v35_ref_vs_groom_side.png", kShotW, kShotH,
-                          { px_ref, px_crop }, { "REAL PHOTO REF", "PLUMB GPU GROOM V3.5" }, hw, kShotH);
+            std::memcpy(&px_crop[(size_t)y * hw * 4], &cmp[((size_t)y * kShotW + x0) * 4], (size_t)hw * 4);
+        compose_strip_png(dst, kShotW, kShotH, { px_ref, px_crop }, { lblL, lblR }, hw, kShotH);
+    };
+
+    if (!familyPanelPath.empty()) {
+        // Shared 1:1 physical-scale golden-hour camera framing full Rooster (~52cm), Hen (~40cm), Chick (~12cm)
+        auto px_fam = capture_shot(simd::make_float3(-1.62f, 0.25f, 0.22f), simd::make_float3(0.0f, 0.23f, -0.02f), 36.0f, sunGold, 5.2f, 0.38f, 1.24f, 0.0f);
+        save_rgba_png(familyPanelPath, px_fam.data(), kShotW, kShotH);
     }
 
-    // 2) 3/4 Hero shot
-    auto px_hero = capture_shot(simd::make_float3(-0.76f, 0.27f, 0.46f), simd::make_float3(0.0f, 0.23f, -0.01f), 35.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
-    save_rgba_png(outDir + "/v35_rooster_34_hero.png", px_hero.data(), kShotW, kShotH);
-
-    // 3) Macro Head, Beak, Eye, Comb & Hackles
-    auto px_head = capture_shot(simd::make_float3(-0.34f, 0.385f, 0.16f), simd::make_float3(0.0f, 0.360f, 0.095f), 32.0f, sunGold, 5.2f, 0.38f, 1.22f, 0.0f);
-    save_rgba_png(outDir + "/v35_macro_head_hackles.png", px_head.data(), kShotW, kShotH);
-
-    // 4) Macro Wing, Petrol Bar, Saddle & Iridescent Tail
-    auto px_wing = capture_shot(simd::make_float3(-0.46f, 0.30f, -0.07f), simd::make_float3(0.0f, 0.245f, -0.055f), 34.0f, sunGold, 5.2f, 0.38f, 1.24f, 0.0f);
-    save_rgba_png(outDir + "/v35_macro_wing_saddle_tail.png", px_wing.data(), kShotW, kShotH);
-
-    // 5) NEW: Macro Legs, Podotheca Scales, Spurs & Feet
-    auto px_legs = capture_shot(simd::make_float3(-0.28f, 0.095f, 0.18f), simd::make_float3(0.0f, 0.060f, 0.00f), 34.0f, sunGold, 5.2f, 0.38f, 1.24f, 0.0f);
-    save_rgba_png(outDir + "/v35_macro_legs_feet.png", px_legs.data(), kShotW, kShotH);
-
-    // 6) Front + Rear 360 split (proving ZERO hole behind left tarsus!)
-    auto px_fr = capture_shot(simd::make_float3(-0.26f, 0.27f, 0.82f), simd::make_float3(0.0f, 0.235f, 0.02f), 38.0f, simd::make_float3(-0.45f, 0.48f, 0.75f), 5.2f, 0.38f, 1.24f, 0.0f);
-    auto px_rr = capture_shot(simd::make_float3(-0.56f, 0.31f, -0.78f), simd::make_float3(0.0f, 0.235f, -0.04f), 38.0f, simd::make_float3(-0.60f, 0.48f, -0.45f), 5.2f, 0.38f, 1.24f, 0.0f);
-    compose_strip_png(outDir + "/v35_rooster_front_rear.png", kShotW, kShotH,
-                      { px_fr, px_rr }, { "FRONT 360", "REAR 360" }, kShotW, kShotH);
-
-    // 7) Backlit SSS
-    auto px_sss = capture_shot(simd::make_float3(-0.92f, 0.25f, 0.03f), simd::make_float3(0.0f, 0.225f, -0.02f), 34.0f, sunBack, 6.2f, 0.24f, 1.32f, 0.0f);
-    save_rgba_png(outDir + "/v35_backlit_sss.png", px_sss.data(), kShotW, kShotH);
-
-    // 8) Wind Motion Compare (0.0s Calm | 0.6s Breeze | 1.2s Gust)
-    auto px_w0 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 0.0f, 0.05f);
-    auto px_w1 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 0.6f, 0.85f);
-    auto px_w2 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 1.2f, 1.35f);
-    compose_strip_png(outDir + "/v35_wind_motion_compare.png", kShotW, kShotH,
-                      { px_w0, px_w1, px_w2 }, { "0.0S CALM", "0.6S BREEZE", "1.2S GUST" }, kShotW, kShotH);
+    if (species == 1u) {
+        simd::float3 sunHen = simd::make_float3(0.66f, 0.44f, 0.60f);
+        auto px_cmp = capture_shot(simd::make_float3(0.94f, 0.21f, 0.06f), simd::make_float3(0.0f, 0.200f, -0.01f), 36.0f, sunHen, 5.2f, 0.38f, 1.26f, 0.0f);
+        if (!refPath.empty()) save_half_ref(outDir + "/hen_ref_vs_groom_side.png", "REAL HEN REF", "PLUMB GPU GROOM HEN", px_cmp);
+        else save_rgba_png(outDir + "/hen_ref_vs_groom_side.png", px_cmp.data(), kShotW, kShotH);
+        auto px_hero = capture_shot(simd::make_float3(0.66f, 0.23f, 0.42f), simd::make_float3(0.0f, 0.195f, 0.00f), 35.0f, sunHen, 5.2f, 0.38f, 1.26f, 0.0f);
+        save_rgba_png(outDir + "/hen_34_hero.png", px_hero.data(), kShotW, kShotH);
+        auto px_head = capture_shot(simd::make_float3(0.30f, 0.345f, 0.15f), simd::make_float3(0.0f, 0.315f, 0.095f), 32.0f, sunHen, 5.2f, 0.40f, 1.26f, 0.0f);
+        save_rgba_png(outDir + "/hen_macro_head_plumage.png", px_head.data(), kShotW, kShotH);
+        if (!windCalmPath.empty()) {
+            auto wc = capture_shot(simd::make_float3(0.88f, 0.21f, 0.06f), simd::make_float3(0.0f, 0.195f, -0.01f), 36.0f, sunHen, 5.2f, 0.38f, 1.26f, 0.0f, 0.0f, 0.04f);
+            save_rgba_png(windCalmPath, wc.data(), kShotW, kShotH);
+        }
+        if (!windGustPath.empty()) {
+            auto wg = capture_shot(simd::make_float3(0.88f, 0.21f, 0.06f), simd::make_float3(0.0f, 0.195f, -0.01f), 36.0f, sunHen, 5.2f, 0.38f, 1.26f, 0.0f, 1.1f, 1.35f);
+            save_rgba_png(windGustPath, wg.data(), kShotW, kShotH);
+        }
+    } else if (species == 2u) {
+        simd::float3 sunChick = simd::make_float3(-0.68f, 0.46f, -0.56f);
+        auto px_cmp = capture_shot(simd::make_float3(-0.26f, 0.090f, 0.14f), simd::make_float3(0.0f, 0.062f, 0.005f), 35.0f, sunChick, 4.8f, 0.52f, 1.18f, 0.0f);
+        if (!refPath.empty()) save_half_ref(outDir + "/chick_ref_vs_groom_side.png", "REAL CHICK REF", "PLUMB GPU GROOM CHICK", px_cmp);
+        else save_rgba_png(outDir + "/chick_ref_vs_groom_side.png", px_cmp.data(), kShotW, kShotH);
+        auto px_hero = capture_shot(simd::make_float3(-0.22f, 0.092f, 0.15f), simd::make_float3(0.0f, 0.064f, 0.008f), 34.0f, simd::make_float3(0.55f, 0.38f, -0.74f), 5.2f, 0.54f, 1.18f, 0.0f);
+        save_rgba_png(outDir + "/chick_34_hero_sss.png", px_hero.data(), kShotW, kShotH);
+        auto px_head = capture_shot(simd::make_float3(-0.115f, 0.104f, 0.082f), simd::make_float3(0.0f, 0.091f, 0.028f), 32.0f, sunChick, 4.8f, 0.52f, 1.18f, 0.0f);
+        save_rgba_png(outDir + "/chick_macro_head_down.png", px_head.data(), kShotW, kShotH);
+        if (!windCalmPath.empty()) {
+            auto wc = capture_shot(simd::make_float3(-0.25f, 0.090f, 0.14f), simd::make_float3(0.0f, 0.062f, 0.005f), 35.0f, sunChick, 4.8f, 0.52f, 1.18f, 0.0f, 0.0f, 0.04f);
+            save_rgba_png(windCalmPath, wc.data(), kShotW, kShotH);
+        }
+        if (!windGustPath.empty()) {
+            auto wg = capture_shot(simd::make_float3(-0.25f, 0.090f, 0.14f), simd::make_float3(0.0f, 0.062f, 0.005f), 35.0f, sunChick, 4.8f, 0.52f, 1.18f, 0.0f, 1.1f, 1.45f);
+            save_rgba_png(windGustPath, wg.data(), kShotW, kShotH);
+        }
+    } else if (familyPanelPath.empty()) {
+        // Default Rooster v3.5 showcase shots (100% preserved)
+        auto px_side = capture_shot(simd::make_float3(-0.94f, 0.25f, 0.01f), simd::make_float3(0.0f, 0.225f, -0.02f), 34.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
+        save_rgba_png(outDir + "/v35_rooster_side_full.png", px_side.data(), kShotW, kShotH);
+        if (!refPath.empty()) {
+            auto px_cmp = capture_shot(simd::make_float3(-1.04f, 0.25f, 0.01f), simd::make_float3(0.0f, 0.225f, -0.025f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
+            save_half_ref(outDir + "/v35_ref_vs_groom_side.png", "REAL PHOTO REF", "PLUMB GPU GROOM V3.5", px_cmp);
+        }
+        auto px_hero = capture_shot(simd::make_float3(-0.76f, 0.27f, 0.46f), simd::make_float3(0.0f, 0.23f, -0.01f), 35.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
+        save_rgba_png(outDir + "/v35_rooster_34_hero.png", px_hero.data(), kShotW, kShotH);
+        auto px_head = capture_shot(simd::make_float3(-0.34f, 0.385f, 0.16f), simd::make_float3(0.0f, 0.360f, 0.095f), 32.0f, sunGold, 5.2f, 0.38f, 1.22f, 0.0f);
+        save_rgba_png(outDir + "/v35_macro_head_hackles.png", px_head.data(), kShotW, kShotH);
+        auto px_wing = capture_shot(simd::make_float3(-0.46f, 0.30f, -0.07f), simd::make_float3(0.0f, 0.245f, -0.055f), 34.0f, sunGold, 5.2f, 0.38f, 1.24f, 0.0f);
+        save_rgba_png(outDir + "/v35_macro_wing_saddle_tail.png", px_wing.data(), kShotW, kShotH);
+        auto px_legs = capture_shot(simd::make_float3(-0.28f, 0.095f, 0.18f), simd::make_float3(0.0f, 0.060f, 0.00f), 34.0f, sunGold, 5.2f, 0.38f, 1.24f, 0.0f);
+        save_rgba_png(outDir + "/v35_macro_legs_feet.png", px_legs.data(), kShotW, kShotH);
+        auto px_fr = capture_shot(simd::make_float3(-0.26f, 0.27f, 0.82f), simd::make_float3(0.0f, 0.235f, 0.02f), 38.0f, simd::make_float3(-0.45f, 0.48f, 0.75f), 5.2f, 0.38f, 1.24f, 0.0f);
+        auto px_rr = capture_shot(simd::make_float3(-0.56f, 0.31f, -0.78f), simd::make_float3(0.0f, 0.235f, -0.04f), 38.0f, simd::make_float3(-0.60f, 0.48f, -0.45f), 5.2f, 0.38f, 1.24f, 0.0f);
+        compose_strip_png(outDir + "/v35_rooster_front_rear.png", kShotW, kShotH, { px_fr, px_rr }, { "FRONT 360", "REAR 360" }, kShotW, kShotH);
+        auto px_sss = capture_shot(simd::make_float3(-0.92f, 0.25f, 0.03f), simd::make_float3(0.0f, 0.225f, -0.02f), 34.0f, sunBack, 6.2f, 0.24f, 1.32f, 0.0f);
+        save_rgba_png(outDir + "/v35_backlit_sss.png", px_sss.data(), kShotW, kShotH);
+        auto px_w0 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 0.0f, 0.05f);
+        auto px_w1 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 0.6f, 0.85f);
+        auto px_w2 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 1.2f, 1.35f);
+        compose_strip_png(outDir + "/v35_wind_motion_compare.png", kShotW, kShotH, { px_w0, px_w1, px_w2 }, { "0.0S CALM", "0.6S BREEZE", "1.2S GUST" }, kShotW, kShotH);
+    }
 
     // 3. Benchmark 60 frames @ 100% 1080p (1920x1080, 4x MSAA, LOD 0)
     id<MTLTexture> bMsaaC, bMsaaD, bResC;
     make_targets(kBenchW, kBenchH, bMsaaC, bMsaaD, bResC);
-    GroomFrameUniforms ub = make_groom_uniforms(simd::make_float3(-0.94f, 0.25f, 0.01f), simd::make_float3(0.0f, 0.225f, -0.02f),
-                                                34.0f, kBenchW, kBenchH, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 0.0f, n0, n1);
+    simd::float3 bEye = (species == 2u) ? simd::make_float3(-0.32f, 0.095f, 0.17f) : ((species == 1u) ? simd::make_float3(0.94f, 0.21f, 0.06f) : simd::make_float3(-0.94f, 0.25f, 0.01f));
+    simd::float3 bTgt = (species == 2u) ? simd::make_float3(0.0f, 0.062f, 0.005f) : ((species == 1u) ? simd::make_float3(0.0f, 0.195f, -0.01f) : simd::make_float3(0.0f, 0.225f, -0.02f));
+    GroomFrameUniforms ub = make_groom_uniforms(bEye, bTgt, 35.0f, kBenchW, kBenchH, sunGold, 5.2f, 0.38f, 1.24f, 0.0f, 0.0f, n0, n1, 0.16f, species);
     for (int w = 0; w < 10; ++w) { run_skin_sim(ub); run_shadow(ub); run_undercoat(ub, bMsaaC, bMsaaD); run_groom_draw(ub, bMsaaC, bMsaaD, bResC); }
     std::vector<double> t_sim, t_shd, t_und, t_grm, t_tot;
     for (int f = 0; f < 60; ++f) {

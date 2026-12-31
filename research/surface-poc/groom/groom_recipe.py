@@ -85,36 +85,38 @@ def _read_glb_accessor(g: dict[str, Any], bin_data: bytes, acc_idx: int) -> list
 
 
 def _classify_vert_v3(
-    gname: str, pos_gl: tuple[float, float, float], nrm_gl: tuple[float, float, float], uv: tuple[float, float]
+    gname: str, pos_gl: tuple[float, float, float], nrm_gl: tuple[float, float, float], uv: tuple[float, float],
+    species: str = "rooster",
 ) -> int:
     """Return SIREN 7-zone ID (0..6) or -1 if bare skin/comb/wattle/beak/eye/leg."""
     if gname in EXCLUDED_BONES:
         return -1
     u, v = uv
-    # Exact UV exclusion of comb/wattle/beak/tarsus/toes (keep body u<0.595 and wings u>=0.595 & v<0.48)
     if u >= 0.595 and v >= 0.48:
         return -1
 
-    # Convert glTF Y-up -> Blender Z-up for exact rooster_zones_v2 thresholds
+    # Convert glTF Y-up -> Blender Z-up for exact anatomical thresholds
     x, y, z = pos_gl[0], -pos_gl[2], pos_gl[1]
     nz = nrm_gl[1]
-    if z < 0.120:
+    is_hen = (species == "hen")
+    if z < (0.098 if is_hen else 0.120):
         return -1
 
     if gname == "head":
-        if z > 0.448:
+        if z > (0.382 if is_hen else 0.448):
             return -1
-        # Organic elliptical exclusion around bare red eye/cheek/beak/wattle
-        dy = (z - 0.428) / 0.032
-        dz = (-y - 0.156) / 0.036
-        if (-y > 0.150 and z > 0.378) or (dy * dy + dz * dz < 0.85 and -y > 0.124):
+        ey_z = 0.370 if is_hen else 0.428
+        ey_y = 0.136 if is_hen else 0.156
+        dy = (z - ey_z) / (0.015 if is_hen else 0.032)
+        dz = (-y - ey_y) / (0.018 if is_hen else 0.036)
+        if (-y > (0.146 if is_hen else 0.150) and z > (0.346 if is_hen else 0.378)) or (dy * dy + dz * dz < 0.85 and -y > (0.122 if is_hen else 0.124)):
             return -1
-        if -y > 0.136 and z > 0.362 and abs(x) < 0.024:
+        if -y > (0.136 if is_hen else 0.136) and z > (0.338 if is_hen else 0.362) and abs(x) < 0.020:
             return -1
         return 0  # neck_hackle / crown-cheek
 
     if gname in ("neck_01", "neck_02"):
-        if z > 0.390 and -y > 0.145:
+        if z > (0.340 if is_hen else 0.390) and -y > (0.130 if is_hen else 0.145):
             return -1
         return 0
     if gname in ("wing_l_shoulder", "wing_l_elbow", "wing_l_wrist",
@@ -125,14 +127,14 @@ def _classify_vert_v3(
     if gname in ("tail_01", "tail_02"):
         return 6
     if gname in ("spine_02", "spine_01", "pelvis"):
-        # Exclude only upper-flank skin strictly inside the tucked wing (keep lower flank/thigh 100% feathered!)
-        if abs(x) > 0.064 and 0.242 < z < 0.286 and -0.018 < y < 0.102:
+        z_lo, z_hi = (0.205, 0.255) if is_hen else (0.242, 0.286)
+        if abs(x) > 0.064 and z_lo < z < z_hi and -0.018 < y < 0.102:
             return -1
-        if y > -0.005 and z > 0.248 and nz > -0.05:
+        if y > -0.005 and z > (0.215 if is_hen else 0.248) and nz > -0.05:
             return 3  # rump_saddle
         if nz > 0.14 and y > -0.140:
             return 2  # back_upper
-        if y < -0.020 and z > 0.175:
+        if y < -0.020 and z > (0.155 if is_hen else 0.175):
             return 1  # breast_chest
         return 5  # belly_thigh_fluff
     return -1
@@ -153,6 +155,7 @@ def generate_groom_anchors(
     recipe_path: Path = DEFAULT_RECIPE,
     out_path: Path | None = None,
     seed: int = 1337,
+    species: str = "rooster",
 ) -> dict[str, Any]:
     """Generate stratified area-weighted 32B RootAnchors for 7 SIREN zones on prim 0."""
     recipe = parse_groom_pipe(recipe_path)
@@ -183,7 +186,7 @@ def generate_groom_anchors(
         if wi[2] > wi[best_k]: best_k = 2
         if wi[3] > wi[best_k]: best_k = 3
         gname = joint_names[jnt[i][best_k]] if wi[best_k] > 0.0 else ""
-        v_zone[i] = _classify_vert_v3(gname, pos[i], nrm[i], uv[i])
+        v_zone[i] = _classify_vert_v3(gname, pos[i], nrm[i], uv[i], species=species)
 
     zone_tris: dict[int, list[tuple[int, float]]] = {z: [] for z in range(7)}
     ntris = len(idx) // 3
@@ -266,8 +269,9 @@ if __name__ == "__main__":
     ap.add_argument("--siren-npz", type=Path, default=DEFAULT_SIREN_NPZ)
     ap.add_argument("--out", type=Path, default=tmp_root / "rooster_anchors.bin")
     ap.add_argument("--siren-out", type=Path, default=tmp_root / "siren_weights.bin")
+    ap.add_argument("--species", choices=("rooster", "hen"), default="rooster")
     args = ap.parse_args()
     print(json.dumps({
-        "anchors": generate_groom_anchors(args.glb, args.recipe, args.out),
+        "anchors": generate_groom_anchors(args.glb, args.recipe, args.out, species=args.species),
         "siren": unpack_siren_npz(args.siren_npz, args.siren_out),
     }, indent=2))

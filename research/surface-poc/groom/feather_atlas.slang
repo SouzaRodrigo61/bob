@@ -9,7 +9,7 @@ module feather_atlas;
 import surface_lod;
 
 static const float FA_PI = 3.14159265358979323846f;
-public struct AtlasBakeParams { public uint atlas_size, seed, _pad0, _pad1; };
+public struct AtlasBakeParams { public uint atlas_size, seed, species, _pad1; };
 
 static uint fa_pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 static float fa_hash21(int2 p, uint seed) { return float(fa_pcg(asuint(p.x) ^ fa_pcg(asuint(p.y) ^ (seed * 0x9E3779B9u))) & 0x00FFFFFFu) * (1.0f / 16777216.0f); }
@@ -20,15 +20,74 @@ static float fa_fbm1d(float x, int key, uint seed) {
 
 struct FeatherEval { float3 albedo_lin; float alpha, height_mm, roughness, sss_mask; };
 
-static FeatherEval eval_individual_feather(float2 uv, uint slot, uint seed) {
+static FeatherEval eval_chick_down(float2 uv, uint slot, uint seed) {
+    FeatherEval o;
+    // Ultra-soft radial/fan cluster of 24 fine wispy golden down filaments (ZERO rigid feather cards!)
+    float2 p = float2(uv.x - 0.5f, uv.y - 0.06f);
+    float r = length(p);
+    float ang = atan2(p.x, max(p.y, 1e-4f)); // -pi/2 .. +pi/2
+    float fan_w = (slot == 4u) ? 0.68f : ((slot == 5u) ? 1.18f : 1.02f);
+    float fan_mask = smoothstep(fan_w, fan_w * 0.25f, abs(ang)) * smoothstep(-0.04f, 0.06f, p.y);
+
+    float n_strands = (slot == 5u) ? 28.0f : 22.0f;
+    float s_pos = (ang / max(fan_w, 0.1f) * 0.5f + 0.5f) * n_strands + float(slot) * 3.7f;
+    int s_id = int(floor(s_pos));
+    float s_f = frac(s_pos);
+    float s_rnd = fa_hash21(int2(s_id, int(slot) * 19 + 7), seed + 503u);
+    float s_rnd2 = fa_hash21(int2(s_id, int(slot) * 31 + 13), seed + 709u);
+
+    float bend = (s_rnd - 0.5f) * 0.22f * r * r;
+    float s_dist = abs((s_f - 0.5f) + bend);
+    float max_r = lerp(0.58f, 0.92f, s_rnd2) * (1.0f - 0.22f * abs(ang));
+    float r_norm = saturate(r / max(max_r, 0.1f));
+
+    // Fine wispy primary filament + fluffy secondary micro-barbules
+    float strand_w = lerp(0.32f, 0.08f, r_norm);
+    float filament = smoothstep(strand_w, strand_w * 0.18f, s_dist);
+    float micro = 0.62f + 0.38f * sin(r * 135.0f + s_rnd * 18.0f);
+    float soft_core = (1.0f - smoothstep(0.08f, 0.52f, r)) * 0.72f * smoothstep(fan_w * 0.95f, 0.1f, abs(ang));
+    float tip_fade = 1.0f - smoothstep(0.45f, 1.0f, r_norm);
+    float alpha = saturate((filament * micro * tip_fade * 0.92f + soft_core) * fan_mask) * smoothstep(0.0f, 0.05f, r);
+    if (uv.y < 0.02f || uv.y > 0.98f || uv.x < 0.02f || uv.x > 0.98f) alpha = 0.0f;
+
+    // 1:1 3-Day Golden Chick Palette (warm sunlit apricot-gold & pale cream-buff, linear RGB)
+    float3 root_c, tip_c;
+    if (slot == 0u)      { root_c = float3(0.46f, 0.28f, 0.080f); tip_c = float3(0.74f, 0.54f, 0.205f); }
+    else if (slot == 1u) { root_c = float3(0.52f, 0.35f, 0.125f); tip_c = float3(0.82f, 0.65f, 0.295f); }
+    else if (slot == 2u) { root_c = float3(0.48f, 0.32f, 0.105f); tip_c = float3(0.78f, 0.60f, 0.265f); }
+    else if (slot == 3u) { root_c = float3(0.42f, 0.24f, 0.062f); tip_c = float3(0.68f, 0.46f, 0.155f); }
+    else if (slot == 4u) { root_c = float3(0.46f, 0.29f, 0.095f); tip_c = float3(0.74f, 0.54f, 0.215f); }
+    else                 { root_c = float3(0.56f, 0.40f, 0.155f); tip_c = float3(0.88f, 0.74f, 0.375f); }
+
+    float3 col = lerp(root_c, tip_c, smoothstep(0.10f, 0.88f, r_norm)) * lerp(0.88f, 1.12f, s_rnd);
+    o.albedo_lin = col;
+    o.alpha = alpha;
+    o.height_mm = (1.0f - r_norm) * 0.35f + filament * 0.25f;
+    o.roughness = lerp(0.84f, 0.72f, r_norm);
+    o.sss_mask = lerp(0.82f, 1.00f, smoothstep(0.15f, 0.85f, r_norm));
+    return o;
+}
+
+static FeatherEval eval_individual_feather(float2 uv, uint slot, uint seed, uint species) {
+    if (species == 2u) return eval_chick_down(uv, slot, seed);
     FeatherEval o;
     float v = (uv.y - 0.03f) / 0.94f, vc = saturate(v);
-    float curve_amp = (slot == 4u) ? 0.042f : ((slot == 5u) ? 0.055f : ((slot == 1u || slot == 3u) ? 0.024f : 0.010f));
+    float curve_amp = (species == 1u) ? ((slot == 4u) ? 0.022f : 0.008f)
+                    : ((slot == 4u) ? 0.042f : ((slot == 5u) ? 0.055f : ((slot == 1u || slot == 3u) ? 0.024f : 0.010f)));
     float du = uv.x - (0.5f + curve_amp * (vc * vc - 0.35f * vc));
     float sgn = (du >= 0.0f) ? 1.0f : -1.0f, au = abs(du);
 
     float half_w = 0.30f, barb_angle = 0.48f, barb_freq = 96.0f, fringe_amt = 0.40f, split_amt = 0.22f;
-    if (slot == 0u) {
+    if (species == 1u) {
+        // Heritage Hen: ALL 6 slots softly rounded/oval (ZERO pointed rooster hackles or saddle spikes!)
+        float w_base = (slot == 0u) ? 0.36f : ((slot == 1u) ? 0.34f : ((slot == 5u) ? 0.44f : 0.42f));
+        float tip_p  = (slot == 1u) ? 0.56f : ((slot == 5u) ? 0.38f : 0.44f);
+        half_w = w_base * pow(max(vc, 1e-4f), 0.28f) * pow(max(1.0f - vc, 1e-4f), tip_p) * 1.88f;
+        barb_angle = (slot == 5u) ? 0.58f : 0.52f;
+        barb_freq = (slot == 5u) ? 118.0f : 132.0f;
+        fringe_amt = (slot == 5u) ? 0.82f : 0.56f;
+        split_amt = (slot == 5u) ? 0.28f : 0.16f;
+    } else if (slot == 0u) {
         half_w = 0.35f * pow(max(vc, 1e-4f), 0.34f) * pow(max(1.0f - vc, 1e-4f), 0.62f) * 1.96f;
         barb_angle = 0.50f; barb_freq = 112.0f; fringe_amt = 0.56f; split_amt = 0.18f;
     } else if (slot == 1u) {
@@ -81,10 +140,31 @@ static FeatherEval eval_individual_feather(float2 uv, uint slot, uint seed) {
     float r_arch = sqrt(saturate(1.0f - min(r_norm * r_norm, 1.0f)));
     if (v >= 0.0f && v <= 1.0f) alpha = max(alpha, rachis * smoothstep(0.0f, 0.04f, vc));
 
-    // 1:1 Photorealistic Heritage Rooster Palette (linear RGB — rich dark melanin & burnt copper!)
+    // 1:1 Photorealistic Palette (linear RGB) for Rooster (species 0) and Heritage Hen (species 1)
     float3 root_c, mid_c, tip_c, rach_c;
     float base_rgh = 0.48f;
-    if (slot == 0u) {
+    if (species == 1u) {
+        // Heritage Hen: deep rich warm reddish-chestnut / mahogany-russet (1:1 heritage_hen_reference)
+        if (slot == 0u) {
+            root_c = float3(0.028f, 0.008f, 0.002f); mid_c = float3(0.082f, 0.020f, 0.004f);
+            tip_c  = float3(0.135f, 0.036f, 0.007f); rach_c = float3(0.105f, 0.028f, 0.005f); base_rgh = 0.50f;
+        } else if (slot == 1u) {
+            root_c = float3(0.024f, 0.007f, 0.002f); mid_c = float3(0.098f, 0.024f, 0.004f);
+            tip_c  = float3(0.185f, 0.056f, 0.009f); rach_c = float3(0.155f, 0.046f, 0.008f); base_rgh = 0.46f;
+        } else if (slot == 2u) {
+            root_c = float3(0.022f, 0.006f, 0.002f); mid_c = float3(0.072f, 0.019f, 0.004f);
+            tip_c  = float3(0.118f, 0.035f, 0.008f); rach_c = float3(0.095f, 0.028f, 0.006f); base_rgh = 0.54f;
+        } else if (slot == 3u) {
+            root_c = float3(0.024f, 0.007f, 0.002f); mid_c = float3(0.086f, 0.022f, 0.005f);
+            tip_c  = float3(0.142f, 0.044f, 0.009f); rach_c = float3(0.112f, 0.034f, 0.007f); base_rgh = 0.50f;
+        } else if (slot == 4u) {
+            root_c = float3(0.020f, 0.006f, 0.002f); mid_c = float3(0.076f, 0.020f, 0.004f);
+            tip_c  = float3(0.128f, 0.038f, 0.008f); rach_c = float3(0.098f, 0.028f, 0.006f); base_rgh = 0.48f;
+        } else {
+            root_c = float3(0.042f, 0.015f, 0.004f); mid_c = float3(0.108f, 0.042f, 0.012f);
+            tip_c  = float3(0.168f, 0.072f, 0.022f); rach_c = float3(0.125f, 0.050f, 0.014f); base_rgh = 0.64f;
+        }
+    } else if (slot == 0u) {
         // Crown/cheek micro-feathers: smooth warm copper-auburn (0 dark nape step!)
         root_c = float3(0.055f, 0.014f, 0.003f); mid_c = float3(0.135f, 0.028f, 0.003f);
         tip_c  = float3(0.225f, 0.058f, 0.006f); rach_c = float3(0.155f, 0.038f, 0.004f); base_rgh = 0.46f;
@@ -135,11 +215,11 @@ public void cs_bake_feather_atlas(
     uint col = min(uint(floor(global_uv.x * 3.0f)), 2u), row = min(uint(floor(global_uv.y * 2.0f)), 1u);
     uint slot = row * 3u + col;
     float2 tile_uv = float2(global_uv.x * 3.0f - float(col), 1.0f - (global_uv.y * 2.0f - float(row)));
-    FeatherEval c = eval_individual_feather(tile_uv, slot, p.seed);
+    FeatherEval c = eval_individual_feather(tile_uv, slot, p.seed, p.species);
 
     float du = 3.0f / float(p.atlas_size), dv = 2.0f / float(p.atlas_size);
-    float hx = eval_individual_feather(tile_uv + float2(du, 0.0f), slot, p.seed).height_mm - eval_individual_feather(tile_uv - float2(du, 0.0f), slot, p.seed).height_mm;
-    float hy = eval_individual_feather(tile_uv + float2(0.0f, dv), slot, p.seed).height_mm - eval_individual_feather(tile_uv - float2(0.0f, dv), slot, p.seed).height_mm;
+    float hx = eval_individual_feather(tile_uv + float2(du, 0.0f), slot, p.seed, p.species).height_mm - eval_individual_feather(tile_uv - float2(du, 0.0f), slot, p.seed, p.species).height_mm;
+    float hy = eval_individual_feather(tile_uv + float2(0.0f, dv), slot, p.seed, p.species).height_mm - eval_individual_feather(tile_uv - float2(0.0f, dv), slot, p.seed, p.species).height_mm;
     float edge_fade = smoothstep(0.22f, 0.82f, c.alpha);
     float3 n_ts = normalize(float3(clamp(-hx * 0.95f, -0.65f, 0.65f) * edge_fade, clamp(-hy * 0.95f, -0.65f, 0.65f) * edge_fade, 1.0f));
     out_albedo_alpha[tid.xy] = float4(lod_linear_to_srgb(c.albedo_lin), c.alpha);

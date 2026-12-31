@@ -8,6 +8,7 @@
 #import <ImageIO/ImageIO.h>
 #include "arena_image.hpp"
 #include "groom_v3_geom.hpp"
+#include "groom_avian_variants.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -31,7 +32,7 @@ struct FeatherInstanceGPU { simd::float4 root_len, dir_wid, body_nrm_arch, tint_
 static_assert(sizeof(FeatherInstanceGPU) == 80, "FeatherInstanceGPU must match Slang 80B layout");
 struct MeshVert { simd::float4 pos_u, nrm_v, col_mat; };
 struct GroomZoneParam { simd::float4 len_wid_arch_slot, tint_irid; };
-struct AtlasBakeParams { uint32_t atlas_size, seed, _p0, _p1; };
+struct AtlasBakeParams { uint32_t atlas_size, seed, species, _p1; };
 struct DrawIndirectArgs { uint32_t vertexCount, instanceCount, vertexStart, baseInstance; };
 
 struct GroomFrameUniforms {
@@ -106,7 +107,17 @@ static inline std::vector<uint8_t> load_image_resized(const std::string& path, u
     return out;
 }
 
-static inline bool load_rooster_glb(id<MTLDevice> dev, const std::string& path, LoadedRooster& out) {
+static inline id<MTLTexture> make_1x1_rgba_tex(id<MTLDevice> dev, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                  width:1 height:1 mipmapped:NO];
+    td.usage = MTLTextureUsageShaderRead; td.storageMode = MTLStorageModeShared;
+    id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+    uint8_t px[4] = { r, g, b, a };
+    [tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:px bytesPerRow:4];
+    return tex;
+}
+
+static inline bool load_rooster_glb(id<MTLDevice> dev, const std::string& path, LoadedRooster& out, uint32_t species = 0u) {
     NSData* fileData = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path.c_str()]];
     if (!fileData || fileData.length < 28) return false;
     const size_t fileLen = (size_t)fileData.length;
@@ -220,8 +231,13 @@ static inline bool load_rooster_glb(id<MTLDevice> dev, const std::string& path, 
             out.indices.push_back(vbase + idx);
         }
     }
-    apply_rooster_silhouette_v3(out.verts, out.bone_groups, out.indices, out.prim_idx_offset[0], out.prim_idx_count[0]);
-    append_dense_tail_v3(out.verts, out.indices, out.prim_idx_offset[1], out.prim_idx_count[1]);
+    if (species == 1u) {
+        apply_hen_silhouette_v3(out.verts, out.bone_groups, out.indices, out.prim_idx_offset[0], out.prim_idx_count[0]);
+        append_hen_fan_tail_v3(out.verts, out.indices, out.prim_idx_offset[1], out.prim_idx_count[1]);
+    } else {
+        apply_rooster_silhouette_v3(out.verts, out.bone_groups, out.indices, out.prim_idx_offset[0], out.prim_idx_count[0]);
+        append_dense_tail_v3(out.verts, out.indices, out.prim_idx_offset[1], out.prim_idx_count[1]);
+    }
     return true;
 }
 
@@ -276,21 +292,22 @@ static inline simd::float4 gr_norm_plane(simd::float4 p) {
 static inline GroomFrameUniforms make_groom_uniforms(
     simd::float3 eye, simd::float3 target, float fov_deg, uint32_t w, uint32_t h,
     simd::float3 sun_dir, float sun_int, float amb_int, float exp_v,
-    float wind_t, float force_lod, uint32_t n0, uint32_t n1, float wind_str = 0.18f
+    float wind_t, float force_lod, uint32_t n0, uint32_t n1, float wind_str = 0.18f, uint32_t species = 0u
 ) {
     simd::float3 r, u, f;
     float aspect = (float)w / (float)h;
     simd::float4x4 V = gr_look_at(eye, target, simd::make_float3(0, 1, 0), r, u, f);
-    simd::float4x4 P = gr_persp(fov_deg, aspect, 0.03f, 60.0f);
+    simd::float4x4 P = gr_persp(fov_deg, aspect, (species == 2u) ? 0.01f : 0.03f, 60.0f);
     simd::float4x4 VP = simd_mul(P, V);
     auto row = [&](int i) { return simd::make_float4(VP.columns[0][i], VP.columns[1][i], VP.columns[2][i], VP.columns[3][i]); };
     simd::float4 r0 = row(0), r1 = row(1), r3 = row(3);
 
     simd::float3 sd = simd::normalize(sun_dir);
     simd::float3 lr, lu, lf;
-    simd::float3 ctr = simd::make_float3(0.0f, 0.25f, -0.02f);
+    simd::float3 ctr = (species == 2u) ? simd::make_float3(0.0f, 0.06f, 0.0f) : simd::make_float3(0.0f, 0.24f, -0.02f);
+    float s_ext = (species == 2u) ? 0.16f : 0.55f;
     simd::float4x4 LV = gr_look_at(ctr + sd * 2.4f, ctr, simd::make_float3(0, 1, 0), lr, lu, lf);
-    simd::float4x4 LP = gr_ortho(-0.55f, 0.55f, -0.55f, 0.55f, 0.2f, 5.5f);
+    simd::float4x4 LP = gr_ortho(-s_ext, s_ext, -s_ext, s_ext, 0.2f, 5.5f);
 
     GroomFrameUniforms g = {};
     g.view_proj        = VP;
@@ -301,10 +318,13 @@ static inline GroomFrameUniforms make_groom_uniforms(
     g.light_col_amb    = simd::make_float4(1.00f, 0.90f, 0.74f, amb_int);
     g.sky_right_aspect = simd::make_float4(r.x, r.y, r.z, aspect);
     g.sky_up_tanfov    = simd::make_float4(u.x, u.y, u.z, std::tan(fov_deg * 0.5f * 3.1415926535f / 180.0f));
-    g.wind_pilo_col    = simd::make_float4(wind_str, 2.20f, 0.04f, 0.0024f);
-    g.shade_cfg        = simd::make_float4(0.80f, 0.38f, 0.95f, 0.82f);
-    g.lod_cfg          = simd::make_float4(3.0f, 12.0f, force_lod, 0.52f);
-    g.counts           = simd::make_uint4(n0, n1, kMaxFeathers, 1337u);
+    g.wind_pilo_col    = (species == 2u) ? simd::make_float4(wind_str, 3.20f, 0.35f, 0.0005f)
+                                         : simd::make_float4(wind_str, 2.20f, 0.04f, 0.0020f);
+    g.shade_cfg        = (species == 2u) ? simd::make_float4(0.88f, 0.58f, 1.45f, 0.28f)
+                       : ((species == 1u) ? simd::make_float4(0.80f, 0.42f, 0.85f, 0.72f)
+                                          : simd::make_float4(0.80f, 0.38f, 0.95f, 0.82f));
+    g.lod_cfg          = simd::make_float4(3.0f, 12.0f, force_lod, (species == 2u) ? 0.18f : 0.52f);
+    g.counts           = simd::make_uint4(n0, n1, kMaxFeathers, species);
     g.frustum_planes[0] = gr_norm_plane(r3 + r0);
     g.frustum_planes[1] = gr_norm_plane(r3 - r0);
     g.frustum_planes[2] = gr_norm_plane(r3 + r1);
@@ -358,6 +378,30 @@ static inline void compose_strip_png(const std::string& out_path, uint32_t out_w
         }
         draw_label_badge(dst, out_w, out_h, ox + 14, 14, labels[i], 3);
     }
+    save_rgba_png(out_path, dst.data(), out_w, out_h);
+}
+
+static inline void compose_grid2x2_png(const std::string& out_path, uint32_t out_w, uint32_t out_h,
+                                       const std::vector<std::vector<uint8_t>>& panels,
+                                       const std::vector<std::string>& labels, uint32_t src_w, uint32_t src_h) {
+    if (panels.size() < 4 || labels.size() < 4 || src_w == 0 || src_h == 0) return;
+    uint32_t hw = out_w / 2, hh = out_h / 2;
+    std::vector<uint8_t> dst((size_t)out_w * out_h * 4, 18);
+    for (size_t i = 3; i < dst.size(); i += 4) dst[i] = 255;
+    for (uint32_t q = 0; q < 4; ++q) {
+        uint32_t ox = (q & 1u) * hw, oy = (q >> 1u) * hh;
+        for (uint32_t y = 0; y < hh; ++y) {
+            uint32_t sy = std::min(src_h - 1, (uint32_t)((double)y / hh * src_h));
+            for (uint32_t x = 0; x < hw; ++x) {
+                uint32_t sx = std::min(src_w - 1, (uint32_t)((double)x / hw * src_w));
+                size_t si = ((size_t)sy * src_w + sx) * 4, di = ((size_t)(oy + y) * out_w + (ox + x)) * 4;
+                dst[di+0] = panels[q][si+0]; dst[di+1] = panels[q][si+1]; dst[di+2] = panels[q][si+2]; dst[di+3] = 255;
+            }
+        }
+        draw_label_badge(dst, out_w, out_h, ox + 12, oy + 12, labels[q], 2);
+    }
+    for (uint32_t y = 0; y < out_h; ++y) { size_t di = ((size_t)y * out_w + hw) * 4; dst[di]=dst[di+1]=dst[di+2]=220; }
+    for (uint32_t x = 0; x < out_w; ++x) { size_t di = ((size_t)hh * out_w + x) * 4; dst[di]=dst[di+1]=dst[di+2]=220; }
     save_rgba_png(out_path, dst.data(), out_w, out_h);
 }
 
