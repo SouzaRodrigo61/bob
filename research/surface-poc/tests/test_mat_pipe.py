@@ -2,13 +2,7 @@
 """Automated validation suite for Bob .mat.pipe Industrial Compiler & Bekker-Wong Physics (MIT)."""
 from __future__ import annotations
 
-import json
-import shutil
-import struct
-import subprocess
-import sys
-import unittest
-import zlib
+import json, shutil, struct, subprocess, sys, unittest, zlib
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -149,12 +143,7 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
         self.assertEqual(hackle["physical"]["acoustic"], "feather")
         self.assertGreater(hackle["physical"]["stretch_resistance"], 0.5)
         # Reject invalid physical() values
-        for bad in (
-            'material("bad_fric") |> base("granite") |> physical(friction=3.5)',
-            'material("bad_dens") |> base("granite") |> physical(density_kg_m3=-10.0)',
-            'material("bad_acou") |> base("granite") |> physical(acoustic="plasma")',
-            'material("bad_key") |> base("granite") |> physical(unknown_field=0.5)',
-        ):
+        for bad in ('material("bad_fric") |> base("granite") |> physical(friction=3.5)', 'material("bad_dens") |> base("granite") |> physical(density_kg_m3=-10.0)', 'material("bad_acou") |> base("granite") |> physical(acoustic="plasma")', 'material("bad_key") |> base("granite") |> physical(unknown_field=0.5)'):
             with self.assertRaises(ValueError): mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
 
     def test_optics_dsl_and_all_31_archetype_defaults(self) -> None:
@@ -179,41 +168,21 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
         self.assertAlmostEqual(c["optics"]["anisotropy"], 0.65, places=4)
         self.assertEqual(c["optics"]["sheen_color"], "#d0a080")
         self.assertAlmostEqual(c["optics"]["physical_tile_cm"], 35.0, places=2)
-        for bad in (
-            'material("bo1") |> base("granite") |> optics(anisotropy=1.5)',
-            'material("bo2") |> base("granite") |> optics(iridescence_ior=0.8)',
-            'material("bo3") |> base("granite") |> optics(horizon_ao_strength=2.0)',
-            'material("bo4") |> base("granite") |> optics(unknown_opt=0.2)',
-            'material("bo5") |> base("granite") |> physical_tile_cm(-5.0)',
-        ):
+        for bad in ('material("bo1") |> base("granite") |> optics(anisotropy=1.5)', 'material("bo2") |> base("granite") |> optics(iridescence_ior=0.8)', 'material("bo3") |> base("granite") |> optics(horizon_ao_strength=2.0)', 'material("bo4") |> base("granite") |> optics(unknown_opt=0.2)', 'material("bo5") |> base("granite") |> physical_tile_cm(-5.0)'):
             with self.assertRaises(ValueError): mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
 
     def test_r2_rigid_zero_sinkage_under_110kg(self) -> None:
         """(a) 110 kg warrior on granite/ceramic/brick MUST sink 0.0 mm exact."""
-        for rel in (
-            "biomes/paredao_basalto_escuro.mat.pipe",
-            "rooms/bancada_granito_polido.mat.pipe",
-            "rooms/sala_porcelanato_acetinado.mat.pipe",
-            "rooms/loft_tijolinho_aparente.mat.pipe",
-        ):
-            c = _load_contract(rel)
-            self.assertEqual(c["deform"]["regime"], "rigid", rel)
-            sink_110, rim_110 = mat_pipe.compute_sinkage_mm(c, 110.0, 220.0, 1.35)
-            sink_wheel, _ = mat_pipe.compute_sinkage_mm(c, 400.0, 65.0, 1.15)
-            self.assertEqual(sink_110, 0.0, rel)
-            self.assertEqual(rim_110, 0.0, rel)
-            self.assertEqual(sink_wheel, 0.0, rel)
+        for rel in ("biomes/paredao_basalto_escuro.mat.pipe", "rooms/bancada_granito_polido.mat.pipe", "rooms/sala_porcelanato_acetinado.mat.pipe", "rooms/loft_tijolinho_aparente.mat.pipe"):
+            c = _load_contract(rel); self.assertEqual(c["deform"]["regime"], "rigid", rel)
+            sink_110, rim_110 = mat_pipe.compute_sinkage_mm(c, 110.0, 220.0, 1.35); sink_wheel, _ = mat_pipe.compute_sinkage_mm(c, 400.0, 65.0, 1.15)
+            self.assertEqual((sink_110, rim_110, sink_wheel), (0.0, 0.0, 0.0), rel)
 
     def test_r2_heavy_sinks_more_than_light(self) -> None:
         """(b) 110 kg sinks strictly deeper than 30 kg on snow, sand, and mud."""
-        for rel in (
-            "biomes/neve_alpina_pegadas.mat.pipe",
-            "biomes/duna_areia_pegadas.mat.pipe",
-            "biomes/trilha_carroca_umida.mat.pipe",
-        ):
+        for rel in ("biomes/neve_alpina_pegadas.mat.pipe", "biomes/duna_areia_pegadas.mat.pipe", "biomes/trilha_carroca_umida.mat.pipe"):
             c = _load_contract(rel)
-            s30, r30 = mat_pipe.compute_sinkage_mm(c, 30.0, 220.0, 1.35)
-            s110, r110 = mat_pipe.compute_sinkage_mm(c, 110.0, 220.0, 1.35)
+            s30, r30 = mat_pipe.compute_sinkage_mm(c, 30.0, 220.0, 1.35); s110, r110 = mat_pipe.compute_sinkage_mm(c, 110.0, 220.0, 1.35)
             self.assertGreater(s110, s30, f"{rel}: 110kg ({s110}mm) must exceed 30kg ({s30}mm)")
             self.assertGreater(r110, r30, f"{rel}: rim 110kg ({r110}mm) must exceed 30kg ({r30}mm)")
 
@@ -436,6 +405,43 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
             self.assertIn("anisotropyTexture", mat_ext["KHR_materials_anisotropy"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_wave_c_six_fauna_and_world_explicit_optics_glb_and_horizon_ao(self) -> None:
+        """All 6 multi-zone fauna + key world recipes declare explicit optics() + physical_tile_cm < 1 KB and cook valid KHR GLBs with strong Horizon AO."""
+        fauna_specs = {
+            "galo_adulto_completo.mat.pipe": ({"anisotropy": 0.82, "sheen_color": "#d99a5b", "sheen_roughness": 0.52, "iridescence": 0.45, "iridescence_ior": 1.42, "iridescence_thickness_nm": 480.0, "clearcoat": 0.18, "horizon_ao_strength": 1.25, "physical_tile_cm": 8.0}, {"KHR_materials_anisotropy", "KHR_materials_sheen", "KHR_materials_iridescence", "KHR_materials_clearcoat"}),
+            "carnivoro_felino_completo.mat.pipe": ({"anisotropy": 0.45, "sheen_color": "#e8c896", "sheen_roughness": 0.62, "horizon_ao_strength": 0.95, "physical_tile_cm": 10.0}, {"KHR_materials_anisotropy", "KHR_materials_sheen"}),
+            "carnivoro_lobo_completo.mat.pipe": ({"anisotropy": 0.62, "sheen_color": "#c8bfb4", "sheen_roughness": 0.72, "horizon_ao_strength": 1.20, "physical_tile_cm": 12.0}, {"KHR_materials_anisotropy", "KHR_materials_sheen"}),
+            "ungulado_cavalo_completo.mat.pipe": ({"anisotropy": 0.78, "sheen_color": "#c49468", "sheen_roughness": 0.44, "clearcoat": 0.15, "horizon_ao_strength": 0.90, "physical_tile_cm": 12.0}, {"KHR_materials_anisotropy", "KHR_materials_sheen", "KHR_materials_clearcoat"}),
+            "reptil_completo.mat.pipe": ({"anisotropy": 0.25, "clearcoat": 0.22, "clearcoat_roughness": 0.35, "horizon_ao_strength": 1.15, "physical_tile_cm": 8.0}, {"KHR_materials_anisotropy", "KHR_materials_clearcoat"}),
+            "peixe_completo.mat.pipe": ({"anisotropy": 0.55, "iridescence": 0.85, "iridescence_ior": 1.48, "iridescence_thickness_nm": 520.0, "clearcoat": 0.88, "clearcoat_roughness": 0.10, "horizon_ao_strength": 0.85, "physical_tile_cm": 6.0}, {"KHR_materials_anisotropy", "KHR_materials_iridescence", "KHR_materials_clearcoat"}),
+        }
+        tmp = Path("/tmp/bob-runs/test-wave-c-six-fauna"); shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            for fname, (exp_opt, req_exts) in fauna_specs.items():
+                fpath = CATALOG_DIR / "fauna" / fname; self.assertLess(fpath.stat().st_size, 1024, fname)
+                rec = mat_pipe.parse_mat_pipe(fpath.read_text(encoding="utf-8"))
+                self.assertIn("physical_tile_cm", rec.optics, fname); self.assertGreater(len(rec.optics), 1, fname)
+                c = mat_pipe.validate_recipe(rec)
+                for k, v in exp_opt.items():
+                    (self.assertEqual if isinstance(v, str) else self.assertAlmostEqual)(c["optics"][k], v)
+                prof = mat_cook.cook_recipe(fpath, tmp / rec.name, res=256, bc7=False, glb=True, showcase=False)
+                gltf = mat_cook.validate_glb(Path(prof["glb"]))
+                self.assertTrue(req_exts.issubset(set(gltf.get("extensionsUsed", []))), fname)
+                self.assertTrue(req_exts.issubset(gltf["materials"][0].get("extensions", {}).keys()), fname)
+                _, _, bpp_o, orm_px = _decode_png_rgb(Path(prof["maps"]["orm"]))
+                ao = sorted(orm_px[i] / 255.0 for i in range(0, len(orm_px), bpp_o * 8))
+                self.assertLess(ao[len(ao) // 20], 0.50, fname); self.assertGreater(ao[len(ao) * 19 // 20], 0.85, fname)
+                if fname == "ungulado_cavalo_completo.mat.pipe": self.assertIn("evalFurShortCoat", mat_pipe.emit_slang_wrapper(rec, c))
+                if fname == "peixe_completo.mat.pipe": self.assertIn("evalOrganicSkinPoresMode", mat_pipe.emit_slang_wrapper(rec, c))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        for fname, exp_opt in (("telhado_terracota_medieval.mat.pipe", {"horizon_ao_strength": 1.20, "physical_tile_cm": 110.0}), ("gelo_glacial_fraturado.mat.pipe", {"iridescence": 0.32, "clearcoat": 0.90, "physical_tile_cm": 90.0}), ("folha_floresta_nervurada.mat.pipe", {"sheen_color": "#7ea654", "clearcoat": 0.34, "physical_tile_cm": 18.0})):
+            fpath = CATALOG_DIR / "world" / fname; self.assertLess(fpath.stat().st_size, 1024, fname)
+            rec = mat_pipe.parse_mat_pipe(fpath.read_text(encoding="utf-8")); self.assertIn("physical_tile_cm", rec.optics, fname)
+            c = mat_pipe.validate_recipe(rec)
+            for k, v in exp_opt.items():
+                (self.assertEqual if isinstance(v, str) else self.assertAlmostEqual)(c["optics"][k], v)
 
 
 if __name__ == "__main__":

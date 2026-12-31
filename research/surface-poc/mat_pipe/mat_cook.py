@@ -381,7 +381,7 @@ def _compile_recipe_zones(recipe: mat_pipe.MatPipeRecipe, contract: dict[str, An
     tasks: list[tuple[str, bool]] = []
     if recipe.zones:
         for z in recipe.zones["items"]:
-            zrec = mat_pipe.MatPipeRecipe(name=f"{recipe.name}_{z['name']}", base={"archetype": z["archetype"], "tint": z["tint"], "scale": z["scale"], "rough_bias": z["rough_bias"], "seed": recipe.base["seed"] + z["seed_offset"]}, weather=dict(recipe.weather))
+            zrec = mat_pipe.MatPipeRecipe(name=f"{recipe.name}_{z['name']}", base={"archetype": z["archetype"], "tint": z["tint"], "scale": z["scale"], "rough_bias": z["rough_bias"], "seed": recipe.base["seed"] + z["seed_offset"], "style": z["style"]}, weather=dict(recipe.weather))
             src = mat_pipe.emit_slang_wrapper(zrec, mat_pipe.validate_recipe(zrec))
             if z["piloerection"] > 1e-5:
                 src = src.replace("return mk_clamp_pbr(m);", f"m.height_mm *= {1.0 + 0.16 * z['piloerection']:.4f}f; m.roughness = clamp(m.roughness - {0.04 * z['piloerection']:.4f}f, 0.04f, 1.0f); return mk_clamp_pbr(m);")
