@@ -33,21 +33,32 @@ def _find_slangc() -> str:
     raise RuntimeError("slangc not found on PATH or ~/.local/bin/slangc")
 
 
-def _png_is_non_black(png_path: Path) -> bool:
+def _decode_png_rgb(png_path: Path) -> tuple[int, int, int, bytes]:
     data = png_path.read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n", f"Invalid PNG header: {png_path}"
-    pos, idat = 8, bytearray()
+    pos, idat, w, h, ct = 8, bytearray(), 0, 0, 0
     while pos + 8 <= len(data):
-        length = struct.unpack(">I", data[pos : pos + 4])[0]
-        ctype = data[pos + 4 : pos + 8]
-        chunk = data[pos + 8 : pos + 8 + length]
-        pos += 12 + length
-        if ctype == b"IDAT":
-            idat.extend(chunk)
-        elif ctype == b"IEND":
-            break
-    raw = zlib.decompress(bytes(idat))
-    sample = raw[1::97]
+        ln = struct.unpack(">I", data[pos : pos + 4])[0]; ty = data[pos + 4 : pos + 8]; ch = data[pos + 8 : pos + 8 + ln]; pos += 12 + ln
+        if ty == b"IHDR": w, h, _, ct = struct.unpack(">IIBB", ch[:10])
+        elif ty == b"IDAT": idat.extend(ch)
+        elif ty == b"IEND": break
+    raw = zlib.decompress(bytes(idat)); bpp = 4 if ct == 6 else 3; stride = w * bpp; out = bytearray(h * stride)
+    for y in range(h):
+        ft = raw[y * (stride + 1)]; row = raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)]; base = y * stride
+        for i in range(stride):
+            a = out[base + i - bpp] if i >= bpp else 0; b = out[base - stride + i] if y > 0 else 0; c = out[base - stride + i - bpp] if (y > 0 and i >= bpp) else 0
+            if ft == 0: v = row[i]
+            elif ft == 1: v = (row[i] + a) & 255
+            elif ft == 2: v = (row[i] + b) & 255
+            elif ft == 3: v = (row[i] + ((a + b) >> 1)) & 255
+            else: pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c); v = (row[i] + (a if (pa <= pb and pa <= pc) else (b if pb <= pc else c))) & 255
+            out[base + i] = v
+    return w, h, bpp, bytes(out)
+
+
+def _png_is_non_black(png_path: Path) -> bool:
+    _, _, _, px = _decode_png_rgb(png_path)
+    sample = px[::97]
     return (sum(sample) / max(len(sample), 1)) > 12.0
 
 
@@ -78,6 +89,7 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
         self.assertEqual(len(slang_files), 31, f"Expected 31 .slang archetypes on disk, found {len(slang_files)}")
         self.assertEqual(len(mat_pipe.ARCHETYPES), 31, f"Expected 31 registered archetypes, got {len(mat_pipe.ARCHETYPES)}")
         self.assertEqual(set(mat_pipe.ARCHETYPES.keys()), set(mat_pipe.ARCHETYPE_PHYSICAL_DEFAULTS.keys()))
+        self.assertEqual(set(mat_pipe.ARCHETYPES.keys()), set(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS.keys()))
 
         resolved_paths: set[Path] = set()
         for arch in mat_pipe.ARCHETYPES:
@@ -116,6 +128,8 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             self.assertIn(phys["acoustic"], mat_pipe.VALID_ACOUSTIC, f"{f.name}: invalid acoustic")
             self.assertTrue(0.0 <= phys["bend_stiffness"] <= 1.0, f"{f.name}: invalid bend_stiffness")
             self.assertTrue(0.0 <= phys["stretch_resistance"] <= 1.0, f"{f.name}: invalid stretch_resistance")
+            opt = contract["optics"]
+            self.assertTrue(0.0 <= opt["anisotropy"] <= 1.0 and 0.0 < opt["physical_tile_cm"] <= 5000.0, f"{f.name}: invalid optics")
             wrapper = mat_pipe.emit_slang_wrapper(rec, contract)
             self.assertIn("evalMatPipeRecipe", wrapper)
             self.assertLessEqual(len(wrapper.splitlines()), 160 if rec.zones else 85)
@@ -141,8 +155,38 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             'material("bad_acou") |> base("granite") |> physical(acoustic="plasma")',
             'material("bad_key") |> base("granite") |> physical(unknown_field=0.5)',
         ):
-            with self.assertRaises(ValueError):
-                mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
+            with self.assertRaises(ValueError): mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
+
+    def test_optics_dsl_and_all_31_archetype_defaults(self) -> None:
+        self.assertEqual(len(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS), 31)
+        for arch, prof in mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS.items():
+            d = prof.to_dict()
+            self.assertTrue(0.0 <= d["anisotropy"] <= 1.0 and 0.0 <= d["anisotropy_rotation_deg"] <= 360.0, arch)
+            self.assertTrue(0.0 <= d["horizon_ao_strength"] <= 1.5 and d["physical_tile_cm"] > 0.0, arch)
+        # Physically grounded archetype defaults
+        self.assertGreaterEqual(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS["avian_hackle_saddle"].anisotropy, 0.75)
+        self.assertGreater(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS["avian_flight_tail_feather"].iridescence, 0.5)
+        self.assertNotEqual(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS["down_plumage"].sheen_color, "#000000")
+        self.assertGreater(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS["fish_scales"].iridescence, 0.6)
+        self.assertGreater(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS["fish_scales"].clearcoat, 0.5)
+        self.assertGreater(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS["organic_skin_pores"].clearcoat, 0.2)
+        self.assertGreater(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS["crystal_ice_fracture"].clearcoat, 0.7)
+        for arch in ("granite", "brick", "wood", "metal_weathered"):
+            self.assertEqual(mat_pipe.ARCHETYPE_OPTICAL_DEFAULTS[arch].sheen_color, "#000000", arch)
+        # Explicit optics(...) and physical_tile_cm(...) parsing
+        src = 'material("opt_test") |> base("granite") |> optics(anisotropy=0.65, anisotropy_rotation_deg=45.0, sheen_color=#d0a080, sheen_roughness=0.4, iridescence=0.5, iridescence_ior=1.6, iridescence_thickness_nm=450.0, clearcoat=0.3, clearcoat_roughness=0.2, horizon_ao_strength=1.2) |> physical_tile_cm(35.0)'
+        c = mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(src))
+        self.assertAlmostEqual(c["optics"]["anisotropy"], 0.65, places=4)
+        self.assertEqual(c["optics"]["sheen_color"], "#d0a080")
+        self.assertAlmostEqual(c["optics"]["physical_tile_cm"], 35.0, places=2)
+        for bad in (
+            'material("bo1") |> base("granite") |> optics(anisotropy=1.5)',
+            'material("bo2") |> base("granite") |> optics(iridescence_ior=0.8)',
+            'material("bo3") |> base("granite") |> optics(horizon_ao_strength=2.0)',
+            'material("bo4") |> base("granite") |> optics(unknown_opt=0.2)',
+            'material("bo5") |> base("granite") |> physical_tile_cm(-5.0)',
+        ):
+            with self.assertRaises(ValueError): mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
 
     def test_r2_rigid_zero_sinkage_under_110kg(self) -> None:
         """(a) 110 kg warrior on granite/ceramic/brick MUST sink 0.0 mm exact."""
@@ -248,52 +292,19 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
     def test_r5_photoreal_footprints_and_contact_stamp_abi(self) -> None:
         """R5: Directional fractured clods (no uniform donut), suction tear, 2048px micro-grain & 48B ContactStamp ABI."""
         src = DEFORM_SLANG.read_text(encoding="utf-8")
-        # Preserve canonical 48B ContactStamp ABI and Foliage ds_eval_contact_buffer signature
-        for token in (
-            "struct ContactStamp {",
-            "float3 world_pos;",
-            "uint   sole_type;",
-            "float  mass_kg;",
-            "float  contact_area_cm2;",
-            "float  impact_factor;",
-            "float  heading;",
-            "float  age_s;",
-            "float  _pad0;",
-            "float  _pad1;",
-            "float  _pad2;",
-            "void ds_eval_contact_buffer(inout MaterialEvalOut m, float3 world_pos, DeformParams p, StructuredBuffer<ContactStamp> stamps, uint stamp_count, float tile_m)",
-        ):
+        for token in ("struct ContactStamp {", "float3 world_pos;", "uint   sole_type;", "float  mass_kg;", "float  contact_area_cm2;", "float  impact_factor;", "float  heading;", "float  age_s;", "float  _pad0;", "float  _pad1;", "float  _pad2;", "void ds_eval_contact_buffer(inout MaterialEvalOut m, float3 world_pos, DeformParams p, StructuredBuffer<ContactStamp> stamps, uint stamp_count, float tile_m)"):
             self.assertIn(token, src, f"Missing ABI token: {token}")
-        # Verify photorealistic footprint physics helpers (no smooth uniform donut)
         for token in ("ds_rim_clods", "ds_micro_grain", "suction_tear", "heel_push", "toe_push", "perim_teeth"):
             self.assertIn(token, src, f"Missing photoreal footprint token: {token}")
 
     def test_cloth_wearables_and_invalid_rejection(self) -> None:
-        checks = {
-            "tunica_linho_leve": (0.25, 170.0, None),
-            "capa_la_pesada": (0.45, 380.0, 0.75),
-            "veludo_real_bordo": (0.30, 310.0, 0.92),
-            "cota_couro_batido": (0.82, 880.0, None),
-            "bota_couro_envelhecido": (0.88, 950.0, None),
-            "manto_seda_fluida": (0.08, 65.0, None),
-            "penugem_base_aveludada": (0.15, 90.0, 0.95),
-            "tecido_saco_rustico": (0.55, 420.0, None),
-        }
+        checks = {"tunica_linho_leve": (0.25, 170.0, None), "capa_la_pesada": (0.45, 380.0, 0.75), "veludo_real_bordo": (0.30, 310.0, 0.92), "cota_couro_batido": (0.82, 880.0, None), "bota_couro_envelhecido": (0.88, 950.0, None), "manto_seda_fluida": (0.08, 65.0, None), "penugem_base_aveludada": (0.15, 90.0, 0.95), "tecido_saco_rustico": (0.55, 420.0, None)}
         for name, (bend, gsm, fuzz) in checks.items():
             c = _load_contract(f"wearables/{name}.mat.pipe")
-            self.assertTrue(c["cloth"]["active"], name)
-            self.assertAlmostEqual(c["cloth"]["bend_stiffness"], bend, places=4)
-            self.assertAlmostEqual(c["cloth"]["density_gsm"], gsm, places=2)
-            if fuzz is not None:
-                self.assertAlmostEqual(c["cloth"]["fuzz_sheen"], fuzz, places=4)
-
-        for bad in (
-            'material("bad_arch") |> base("unknown_mat")',
-            'material("bad_regime") |> base("granite") |> deform(regime="plasma", yield_stress_kpa=10.0, stiffness_kpa=20.0)',
-            'material("bad_cloth") |> base("fabric_weave") |> cloth(bend_stiffness=0.5, density_gsm=0.0)',
-        ):
-            with self.assertRaises(ValueError):
-                mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
+            self.assertTrue(c["cloth"]["active"], name); self.assertAlmostEqual(c["cloth"]["bend_stiffness"], bend, places=4); self.assertAlmostEqual(c["cloth"]["density_gsm"], gsm, places=2)
+            if fuzz is not None: self.assertAlmostEqual(c["cloth"]["fuzz_sheen"], fuzz, places=4)
+        for bad in ('material("bad_arch") |> base("unknown_mat")', 'material("bad_regime") |> base("granite") |> deform(regime="plasma", yield_stress_kpa=10.0, stiffness_kpa=20.0)', 'material("bad_cloth") |> base("fabric_weave") |> cloth(bend_stiffness=0.5, density_gsm=0.0)'):
+            with self.assertRaises(ValueError): mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(bad))
 
 
 class TestDeformStampAndRenderSpeed(unittest.TestCase):
@@ -308,7 +319,7 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
                 ("spirv", ["-target", "spirv", "-o", str(tmp / "ds.spv")]),
                 ("hlsl", ["-target", "hlsl", "-profile", "cs_6_0", "-o", str(tmp / "ds.hlsl")]),
             ):
-                r = subprocess.run([slangc, str(DEFORM_SLANG), "-I", str(SURFACE_POC_DIR), "-entry", "evalDeformStampBatch", *flags], capture_output=True, text=True)
+                r = subprocess.run([slangc, str(DEFORM_SLANG), "-I", str(SURFACE_POC_DIR), "-entry", "evalDeformStampBatch", *flags], capture_output=True, text=True, timeout=30)
                 self.assertEqual(r.returncode, 0, f"slangc {label} failed:\n{r.stderr}\n{r.stdout}")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -318,25 +329,7 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
         tmp = Path("/tmp/bob-runs/test-mat-pipe-new-archetypes")
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir(parents=True, exist_ok=True)
-        probe_recipes = (
-            "fauna/galo_adulto_hackle.mat.pipe",
-            "fauna/galo_cauda_iridescente.mat.pipe",
-            "fauna/galinha_asa_barrada.mat.pipe",
-            "fauna/pintinho_penugem_natal.mat.pipe",
-            "fauna/ave_penugem_variantes.mat.pipe",
-            "fauna/galo_crista_papilas.mat.pipe",
-            "fauna/galo_pata_podoteca.mat.pipe",
-            "fauna/galo_bico_espora.mat.pipe",
-            "fauna/lobo_pelagem_dupla.mat.pipe",
-            "fauna/onca_felino_curto.mat.pipe",
-            "fauna/ovelha_la_cacheada.mat.pipe",
-            "fauna/truta_escamas_molhadas.mat.pipe",
-            "fauna/reptil_escamas_quilhadas.mat.pipe",
-            "world/telhado_terracota_medieval.mat.pipe",
-            "world/gelo_glacial_fraturado.mat.pipe",
-            "world/folha_floresta_nervurada.mat.pipe",
-            "world/ferro_forjado_oxidado.mat.pipe",
-        )
+        probe_recipes = ("fauna/galo_adulto_hackle.mat.pipe", "fauna/galo_cauda_iridescente.mat.pipe", "fauna/galinha_asa_barrada.mat.pipe", "fauna/pintinho_penugem_natal.mat.pipe", "fauna/ave_penugem_variantes.mat.pipe", "fauna/galo_crista_papilas.mat.pipe", "fauna/galo_pata_podoteca.mat.pipe", "fauna/galo_bico_espora.mat.pipe", "fauna/lobo_pelagem_dupla.mat.pipe", "fauna/onca_felino_curto.mat.pipe", "fauna/ovelha_la_cacheada.mat.pipe", "fauna/truta_escamas_molhadas.mat.pipe", "fauna/reptil_escamas_quilhadas.mat.pipe", "world/telhado_terracota_medieval.mat.pipe", "world/gelo_glacial_fraturado.mat.pipe", "world/folha_floresta_nervurada.mat.pipe", "world/ferro_forjado_oxidado.mat.pipe")
         try:
             for rel in probe_recipes:
                 rec = mat_pipe.parse_mat_pipe((CATALOG_DIR / rel).read_text(encoding="utf-8"))
@@ -355,10 +348,7 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
                     "}\n",
                     encoding="utf-8",
                 )
-                r = subprocess.run(
-                    [slangc, str(harness_path), "-I", str(SURFACE_POC_DIR), "-I", str(tmp), "-entry", "probeMain", "-target", "metal", "-o", str(tmp / f"{rec.name}.metal")],
-                    capture_output=True, text=True,
-                )
+                r = subprocess.run([slangc, str(harness_path), "-I", str(SURFACE_POC_DIR), "-I", str(tmp), "-entry", "probeMain", "-target", "metal", "-o", str(tmp / f"{rec.name}.metal")], capture_output=True, text=True, timeout=30)
                 self.assertEqual(r.returncode, 0, f"slangc failed for {rel}:\n{r.stderr}\n{r.stdout}")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -410,11 +400,21 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
             self.assertEqual(prof["resolution"], 512)
             self.assertLess(prof["timing_ms"]["total_ms"], 15000.0)
             self.assertTrue((tmp / "physical_profile.json").is_file())
-            for k in ("albedo", "normal", "orm", "height"):
+            self.assertIn("optics", prof)
+            self.assertGreaterEqual(prof["optics"]["anisotropy"], 0.75)
+            for k in ("albedo", "normal", "orm", "height", "anisotropy"):
                 p = Path(prof["maps"][k])
                 self.assertTrue(p.is_file() and p.stat().st_size > 1000, f"Missing/empty map: {k}")
             self.assertTrue(_png_is_non_black(Path(prof["maps"]["albedo"])))
             self.assertTrue(_png_is_non_black(Path(prof["maps"]["normal"])))
+            # Verify Horizon AO contrast (root AO < 0.45, peak AO > 0.85) and anisotropy.png
+            _, _, bpp_o, orm_px = _decode_png_rgb(Path(prof["maps"]["orm"]))
+            ao_vals = sorted(orm_px[i] / 255.0 for i in range(0, len(orm_px), bpp_o * 16))
+            self.assertLess(ao_vals[len(ao_vals) // 20], 0.45, f"Root AO p05 too high: {ao_vals[len(ao_vals)//20]:.3f}")
+            self.assertGreater(ao_vals[len(ao_vals) * 19 // 20], 0.85, f"Peak AO p95 too low: {ao_vals[len(ao_vals)*19//20]:.3f}")
+            _, _, bpp_a, an_px = _decode_png_rgb(Path(prof["maps"]["anisotropy"]))
+            an_b = [an_px[i + 2] / 255.0 for i in range(0, len(an_px), bpp_a * 16)]
+            self.assertGreater(sum(an_b) / len(an_b), 0.35, "Anisotropy B channel strength too low")
             for k in ("closeup", "silhouette_edge"):
                 sp = Path(prof["showcase"][k])
                 self.assertTrue(sp.is_file() and _png_is_non_black(sp), f"Showcase {k} invalid")
@@ -428,6 +428,12 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
             self.assertEqual(gltf["asset"]["version"], "2.0")
             self.assertEqual(gltf["materials"][0]["extras"]["bob_material_physical"]["acoustic"], "feather")
             self.assertEqual(len(gltf["materials"][0]["extras"]["bob_zones"]["items"]), 6)
+            ext_used = set(gltf.get("extensionsUsed", []))
+            mat_ext = gltf["materials"][0].get("extensions", {})
+            for ename in ("KHR_materials_anisotropy", "KHR_materials_sheen", "KHR_materials_iridescence", "KHR_materials_clearcoat"):
+                self.assertIn(ename, ext_used, f"Missing {ename} in extensionsUsed")
+                self.assertIn(ename, mat_ext, f"Missing {ename} in material.extensions")
+            self.assertIn("anisotropyTexture", mat_ext["KHR_materials_anisotropy"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

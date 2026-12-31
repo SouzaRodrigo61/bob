@@ -18,49 +18,56 @@ class MaterialPhysicalProfile:
     bend_stiffness: float = 0.0; stretch_resistance: float = 0.0
     def to_dict(self) -> dict[str, Any]: return asdict(self)
 
+@dataclass
+class MaterialOpticalProfile:
+    anisotropy: float; anisotropy_rotation_deg: float; sheen_color: str; sheen_roughness: float
+    iridescence: float; iridescence_ior: float; iridescence_thickness_nm: float
+    clearcoat: float; clearcoat_roughness: float; horizon_ao_strength: float; physical_tile_cm: float
+    def to_dict(self) -> dict[str, Any]: return asdict(self)
+
 def _kit(fn: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]:
     return {"kind": "kit", "fn": fn, "slang": slang, "h_min": h_min, "h_max": h_max}
 
 def _mod(name: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]:
     return {"kind": "mod", "fn": f"eval{name}", "def": f"default{name}Params", "sample": f"{name}Sample", "params": f"{name}Params", "slang": slang, "h_min": h_min, "h_max": h_max}
 
-
-# (archetype_meta, physical_defaults_tuple) — single source of truth for all 31 archetypes
-_ARCH_SPECS: dict[str, tuple[dict[str, Any], tuple[Any, ...]]] = {
-    "alpine_snow": (_kit("evalAlpineSnow", "materials/alpine_snow.slang", -14.0, 12.0), (0.22, 320.0, 0.08, 0.0, "snow")),
-    "dry_sand_dune": (_kit("evalDrySandDune", "materials/dry_sand_dune.slang", -14.0, 10.0), (0.58, 1600.0, 0.05, 0.0, "sand")),
-    "fabric_weave": (_kit("evalFabricWeave", "materials/fabric_weave.slang", -4.0, 4.0), (0.62, 320.0, 0.25, 0.72, "fabric", 0.30, 0.55)),
-    "leather_grain": (_kit("evalLeatherGrain", "materials/leather_grain.slang", -3.0, 3.0), (0.74, 860.0, 0.32, 0.28, "leather", 0.72, 0.84)),
-    "metal_weathered": (_kit("evalMetalWeathered", "materials/metal_weathered.slang", -3.0, 3.0), (0.48, 7850.0, 0.42, 0.0, "metal")),
-    "moss_groundcover": (_kit("evalMoss", "materials/moss_groundcover.slang", -10.0, 12.0), (0.68, 280.0, 0.45, 0.18, "forest")),
-    "tile_ceramic": (_kit("evalTileCeramic", "materials/tile_ceramic.slang", -4.0, 2.0), (0.42, 2300.0, 0.18, 0.0, "ceramic")),
-    "brick": (_mod("Brick", "materials/brick.slang", -12.0, 8.0), (0.76, 1920.0, 0.12, 0.0, "brick")),
-    "cobblestone_flagstone": (_mod("Cobblestone", "materials/cobblestone_flagstone.slang", -16.0, 10.0), (0.72, 2550.0, 0.14, 0.0, "stone")),
-    "dirt_gravel": (_mod("DirtGravel", "materials/dirt_gravel.slang", -14.0, 10.0), (0.66, 1750.0, 0.06, 0.0, "gravel")),
-    "forest_floor_leaf_litter": ({"kind": "ff_bridge", "slang": "materials/forest_floor_leaf_litter.slang", "h_min": -12.0, "h_max": 10.0}, (0.64, 480.0, 0.22, 0.42, "forest")),
-    "granite": (_mod("Granite", "materials/granite.slang", -12.0, 10.0), (0.70, 2700.0, 0.16, 0.0, "stone")),
-    "tree_bark": (_mod("TreeBark", "materials/tree_bark.slang", -14.0, 12.0), (0.82, 580.0, 0.24, 0.52, "bark")),
-    "weathered_plaster": (_mod("WeatheredPlaster", "materials/weathered_plaster.slang", -10.0, 6.0), (0.68, 1450.0, 0.10, 0.0, "plaster")),
-    "wood": (_mod("Wood", "materials/wood.slang", -6.0, 4.0), (0.54, 680.0, 0.30, 0.62, "wood")),
-    "feather_layered": (_kit("evalFeatherLayered", "materials/feather_layered.slang", -9.0, 7.0), (0.34, 65.0, 0.58, 0.48, "feather", 0.22, 0.68)),
-    "down_plumage": (_kit("evalDownPlumage", "materials/down_plumage.slang", -10.0, 10.0), (0.42, 28.0, 0.72, 0.64, "feather", 0.06, 0.35)),
-    "down_plumage_variants": (_kit("evalDownPlumageVariants", "materials/down_plumage_variants.slang", -8.0, 8.0), (0.40, 32.0, 0.68, 0.60, "feather", 0.08, 0.38)),
-    "scales_imbricated": (_kit("evalScalesImbricated", "materials/scales_imbricated.slang", -6.0, 6.0), (0.46, 1180.0, 0.28, 0.08, "scale", 0.64, 0.86)),
-    "avian_podotheca": (_kit("evalAvianPodotheca", "materials/avian_podotheca.slang", -6.0, 6.0), (0.68, 1240.0, 0.26, 0.08, "scale", 0.70, 0.88)),
-    "organic_skin_pores": (_kit("evalOrganicSkinPores", "materials/organic_skin_pores.slang", -4.0, 4.0), (0.62, 1060.0, 0.52, 0.05, "skin", 0.28, 0.58)),
-    "fur_layered": (_kit("evalFurLayered", "materials/fur_layered.slang", -10.0, 10.0), (0.52, 140.0, 0.60, 0.54, "fur", 0.18, 0.48)),
-    "fur_short_velvet": (_kit("evalFurShortVelvet", "materials/fur_short_velvet.slang", -12.0, 12.0), (0.44, 180.0, 0.54, 0.46, "fur", 0.24, 0.62)),
-    "fur_wool_curled": (_kit("evalFurWoolCurled", "materials/fur_wool_curled.slang", -8.0, 8.0), (0.76, 165.0, 0.66, 0.40, "wool", 0.20, 0.44)),
-    "fish_scales": (_kit("evalFishScales", "materials/fish_scales.slang", -4.0, 4.0), (0.14, 1120.0, 0.34, 0.0, "scale", 0.42, 0.78)),
-    "avian_hackle_saddle": (_kit("evalAvianHackleSaddle", "materials/avian/avian_hackle_saddle.slang", -10.0, 7.5), (0.30, 58.0, 0.62, 0.50, "feather", 0.18, 0.66)),
-    "avian_flight_tail_feather": (_kit("evalAvianFlightTailFeather", "materials/avian/avian_flight_tail_feather.slang", -6.5, 6.5), (0.28, 82.0, 0.54, 0.44, "feather", 0.38, 0.82)),
-    "avian_beak_horn": (_kit("evalAvianBeakHorn", "materials/avian/avian_beak_horn.slang", -3.4, 3.0), (0.40, 1340.0, 0.22, 0.10, "horn")),
-    "roof_shingles_thatch": (_kit("evalRoofShinglesThatch", "materials/roof_shingles_thatch.slang", -14.5, 14.5), (0.72, 1650.0, 0.14, 0.25, "ceramic")),
-    "crystal_ice_fracture": (_kit("evalCrystalIceFracture", "materials/crystal_ice_fracture.slang", -10.0, 8.0), (0.06, 917.0, 0.20, 0.0, "ice")),
-    "foliage_veined_leaf": (_kit("evalFoliageVeinedLeaf", "materials/foliage_veined_leaf.slang", -4.5, 6.5), (0.46, 420.0, 0.48, 0.36, "foliage", 0.14, 0.52)),
+# (archetype_meta, physical_defaults, optical_defaults) — single source of truth for all 31 archetypes
+_ARCH_SPECS: dict[str, tuple[dict[str, Any], tuple[Any, ...], tuple[Any, ...]]] = {
+    "alpine_snow": (_kit("evalAlpineSnow", "materials/alpine_snow.slang", -14.0, 12.0), (0.22, 320.0, 0.08, 0.0, "snow"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.31, 300.0, 0.12, 0.32, 0.95, 120.0)),
+    "dry_sand_dune": (_kit("evalDrySandDune", "materials/dry_sand_dune.slang", -14.0, 10.0), (0.58, 1600.0, 0.05, 0.0, "sand"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 1.00, 150.0)),
+    "fabric_weave": (_kit("evalFabricWeave", "materials/fabric_weave.slang", -4.0, 4.0), (0.62, 320.0, 0.25, 0.72, "fabric", 0.30, 0.55), (0.36, 0.0, "#dcd6cc", 0.55, 0.0, 1.30, 300.0, 0.0, 0.20, 0.95, 24.0)),
+    "leather_grain": (_kit("evalLeatherGrain", "materials/leather_grain.slang", -3.0, 3.0), (0.74, 860.0, 0.32, 0.28, "leather", 0.72, 0.84), (0.06, 0.0, "#000000", 0.50, 0.0, 1.35, 300.0, 0.18, 0.36, 0.85, 30.0)),
+    "metal_weathered": (_kit("evalMetalWeathered", "materials/metal_weathered.slang", -3.0, 3.0), (0.48, 7850.0, 0.42, 0.0, "metal"), (0.35, 0.0, "#000000", 0.50, 0.0, 1.50, 300.0, 0.0, 0.20, 0.80, 60.0)),
+    "moss_groundcover": (_kit("evalMoss", "materials/moss_groundcover.slang", -10.0, 12.0), (0.68, 280.0, 0.45, 0.18, "forest"), (0.18, 0.0, "#8ea868", 0.66, 0.0, 1.30, 300.0, 0.0, 0.20, 1.20, 45.0)),
+    "tile_ceramic": (_kit("evalTileCeramic", "materials/tile_ceramic.slang", -4.0, 2.0), (0.42, 2300.0, 0.18, 0.0, "ceramic"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.50, 300.0, 0.45, 0.12, 0.75, 60.0)),
+    "brick": (_mod("Brick", "materials/brick.slang", -12.0, 8.0), (0.76, 1920.0, 0.12, 0.0, "brick"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 1.10, 100.0)),
+    "cobblestone_flagstone": (_mod("Cobblestone", "materials/cobblestone_flagstone.slang", -16.0, 10.0), (0.72, 2550.0, 0.14, 0.0, "stone"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 1.15, 120.0)),
+    "dirt_gravel": (_mod("DirtGravel", "materials/dirt_gravel.slang", -14.0, 10.0), (0.66, 1750.0, 0.06, 0.0, "gravel"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 1.05, 100.0)),
+    "forest_floor_leaf_litter": ({"kind": "ff_bridge", "slang": "materials/forest_floor_leaf_litter.slang", "h_min": -12.0, "h_max": 10.0}, (0.64, 480.0, 0.22, 0.42, "forest"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 1.15, 100.0)),
+    "granite": (_mod("Granite", "materials/granite.slang", -12.0, 10.0), (0.70, 2700.0, 0.16, 0.0, "stone"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 0.95, 100.0)),
+    "tree_bark": (_mod("TreeBark", "materials/tree_bark.slang", -14.0, 12.0), (0.82, 580.0, 0.24, 0.52, "bark"), (0.10, 90.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 1.25, 80.0)),
+    "weathered_plaster": (_mod("WeatheredPlaster", "materials/weathered_plaster.slang", -10.0, 6.0), (0.68, 1450.0, 0.10, 0.0, "plaster"), (0.0, 0.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 0.90, 120.0)),
+    "wood": (_mod("Wood", "materials/wood.slang", -6.0, 4.0), (0.54, 680.0, 0.30, 0.62, "wood"), (0.22, 0.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 0.85, 80.0)),
+    "feather_layered": (_kit("evalFeatherLayered", "materials/feather_layered.slang", -9.0, 7.0), (0.34, 65.0, 0.58, 0.48, "feather", 0.22, 0.68), (0.78, 0.0, "#d8c8b4", 0.45, 0.18, 1.45, 380.0, 0.0, 0.15, 1.15, 18.0)),
+    "down_plumage": (_kit("evalDownPlumage", "materials/down_plumage.slang", -10.0, 10.0), (0.42, 28.0, 0.72, 0.64, "feather", 0.06, 0.35), (0.30, 0.0, "#e6ddd0", 0.62, 0.0, 1.30, 300.0, 0.0, 0.20, 1.20, 10.0)),
+    "down_plumage_variants": (_kit("evalDownPlumageVariants", "materials/down_plumage_variants.slang", -8.0, 8.0), (0.40, 32.0, 0.68, 0.60, "feather", 0.08, 0.38), (0.32, 0.0, "#e4d6c4", 0.60, 0.0, 1.30, 300.0, 0.0, 0.20, 1.15, 10.0)),
+    "scales_imbricated": (_kit("evalScalesImbricated", "materials/scales_imbricated.slang", -6.0, 6.0), (0.46, 1180.0, 0.28, 0.08, "scale", 0.64, 0.86), (0.15, 0.0, "#000000", 0.50, 0.18, 1.45, 400.0, 0.35, 0.24, 1.05, 16.0)),
+    "avian_podotheca": (_kit("evalAvianPodotheca", "materials/avian_podotheca.slang", -6.0, 6.0), (0.68, 1240.0, 0.26, 0.08, "scale", 0.70, 0.88), (0.08, 0.0, "#000000", 0.50, 0.0, 1.35, 300.0, 0.18, 0.34, 1.05, 8.0)),
+    "organic_skin_pores": (_kit("evalOrganicSkinPores", "materials/organic_skin_pores.slang", -4.0, 4.0), (0.62, 1060.0, 0.52, 0.05, "skin", 0.28, 0.58), (0.08, 0.0, "#d89088", 0.58, 0.0, 1.35, 300.0, 0.32, 0.28, 0.85, 8.0)),
+    "fur_layered": (_kit("evalFurLayered", "materials/fur_layered.slang", -10.0, 10.0), (0.52, 140.0, 0.60, 0.54, "fur", 0.18, 0.48), (0.52, 0.0, "#d8cbb8", 0.52, 0.0, 1.30, 300.0, 0.0, 0.20, 1.25, 16.0)),
+    "fur_short_velvet": (_kit("evalFurShortVelvet", "materials/fur_short_velvet.slang", -12.0, 12.0), (0.44, 180.0, 0.54, 0.46, "fur", 0.24, 0.62), (0.42, 0.0, "#dcd0be", 0.48, 0.0, 1.30, 300.0, 0.0, 0.20, 1.05, 12.0)),
+    "fur_wool_curled": (_kit("evalFurWoolCurled", "materials/fur_wool_curled.slang", -8.0, 8.0), (0.76, 165.0, 0.66, 0.40, "wool", 0.20, 0.44), (0.22, 0.0, "#ece6da", 0.68, 0.0, 1.30, 300.0, 0.0, 0.20, 1.30, 18.0)),
+    "fish_scales": (_kit("evalFishScales", "materials/fish_scales.slang", -4.0, 4.0), (0.14, 1120.0, 0.34, 0.0, "scale", 0.42, 0.78), (0.28, 0.0, "#000000", 0.50, 0.82, 1.62, 480.0, 0.78, 0.10, 0.90, 12.0)),
+    "avian_hackle_saddle": (_kit("evalAvianHackleSaddle", "materials/avian/avian_hackle_saddle.slang", -10.0, 7.5), (0.30, 58.0, 0.62, 0.50, "feather", 0.18, 0.66), (0.84, 0.0, "#e8b878", 0.35, 0.35, 1.52, 420.0, 0.0, 0.15, 1.25, 14.0)),
+    "avian_flight_tail_feather": (_kit("evalAvianFlightTailFeather", "materials/avian/avian_flight_tail_feather.slang", -6.5, 6.5), (0.28, 82.0, 0.54, 0.44, "feather", 0.38, 0.82), (0.82, 0.0, "#a8d8c8", 0.32, 0.72, 1.58, 520.0, 0.08, 0.18, 1.20, 22.0)),
+    "avian_beak_horn": (_kit("evalAvianBeakHorn", "materials/avian/avian_beak_horn.slang", -3.4, 3.0), (0.40, 1340.0, 0.22, 0.10, "horn"), (0.32, 0.0, "#000000", 0.50, 0.0, 1.45, 300.0, 0.45, 0.22, 0.75, 6.0)),
+    "roof_shingles_thatch": (_kit("evalRoofShinglesThatch", "materials/roof_shingles_thatch.slang", -14.5, 14.5), (0.72, 1650.0, 0.14, 0.25, "ceramic"), (0.12, 90.0, "#000000", 0.50, 0.0, 1.30, 300.0, 0.0, 0.30, 1.20, 110.0)),
+    "crystal_ice_fracture": (_kit("evalCrystalIceFracture", "materials/crystal_ice_fracture.slang", -10.0, 8.0), (0.06, 917.0, 0.20, 0.0, "ice"), (0.12, 0.0, "#000000", 0.50, 0.22, 1.31, 560.0, 0.85, 0.08, 0.85, 90.0)),
+    "foliage_veined_leaf": (_kit("evalFoliageVeinedLeaf", "materials/foliage_veined_leaf.slang", -4.5, 6.5), (0.46, 420.0, 0.48, 0.36, "foliage", 0.14, 0.52), (0.15, 0.0, "#789c52", 0.55, 0.0, 1.35, 300.0, 0.28, 0.24, 0.80, 20.0)),
 }
 ARCHETYPES: dict[str, dict[str, Any]] = {k: v[0] for k, v in _ARCH_SPECS.items()}
 ARCHETYPE_PHYSICAL_DEFAULTS: dict[str, MaterialPhysicalProfile] = {k: MaterialPhysicalProfile(*v[1]) for k, v in _ARCH_SPECS.items()}
+ARCHETYPE_OPTICAL_DEFAULTS: dict[str, MaterialOpticalProfile] = {k: MaterialOpticalProfile(*v[2]) for k, v in _ARCH_SPECS.items()}
 
 
 def resolve_archetype_slang(archetype: str) -> Path:
@@ -95,6 +102,7 @@ class MatPipeRecipe:
     env: dict[str, Any] = field(default_factory=lambda: {"wind_exposure": 1.0})
     acoustic: dict[str, Any] = field(default_factory=lambda: {"surface": "stone", "wear_rate": 0.1})
     physical: dict[str, Any] = field(default_factory=dict)
+    optics: dict[str, Any] = field(default_factory=dict)
     zones: dict[str, Any] | None = None
     _acoustic_explicit: bool = False
 
@@ -127,13 +135,11 @@ def _strip_comments(text: str) -> str:
             if ch == '"': in_str = not in_str
             elif ch == "#" and not in_str:
                 rest = raw[i + 1 : i + 7]
-                if len(rest) == 6 and all(c in "0123456789abcdefABCDEF" for c in rest):
-                    buf.append(ch); continue
+                if len(rest) == 6 and all(c in "0123456789abcdefABCDEF" for c in rest): buf.append(ch); continue
                 break
             buf.append(ch)
         if (line := "".join(buf).strip()): out.append(line)
     return " ".join(out)
-
 
 def _split_args(arg_str: str) -> list[str]:
     parts, cur, in_str, depth = [], [], False, 0
@@ -147,7 +153,6 @@ def _split_args(arg_str: str) -> list[str]:
         else: cur.append(ch)
     if (tok := "".join(cur).strip()): parts.append(tok)
     return parts
-
 
 def _parse_value(tok: str) -> Any:
     tok = tok.strip()
@@ -205,6 +210,10 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
         elif fn == "eco": rec.eco.update({k: float(v) for k, v in kw.items()})
         elif fn == "acoustic": rec._acoustic_explicit = True; rec.acoustic.update({k: (str(v) if k == "surface" else float(v)) for k, v in kw.items()})
         elif fn == "physical": rec.physical.update({k: (str(v) if k == "acoustic" else float(v)) for k, v in kw.items()})
+        elif fn == "optics": rec.optics.update({k: (str(v) if k == "sheen_color" else float(v)) for k, v in kw.items()})
+        elif fn == "physical_tile_cm":
+            if not pos: raise ValueError("physical_tile_cm() requires a numeric value")
+            rec.optics["physical_tile_cm"] = float(pos[0])
         elif fn in ("zones", "zone"):
             z_cfg = rec.zones or {"transition_width": 0.06, "organic_noise_amp": 0.035, "items": []}
             if fn == "zone": z_cfg["items"].append(_build_zone(pos, kw, len(z_cfg["items"])))
@@ -267,6 +276,21 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     for k in ("elasticity", "flammability", "bend_stiffness", "stretch_resistance"): _check_unit(phys[k], f"physical.{k}")
     if phys["acoustic"] not in VALID_ACOUSTIC: raise ValueError(f"Invalid physical.acoustic: {phys['acoustic']!r}")
     if not recipe._acoustic_explicit and "acoustic" in recipe.physical: ac = {**ac, "surface": phys["acoustic"]}
+    opt_def = ARCHETYPE_OPTICAL_DEFAULTS[b_arch].to_dict()
+    if recipe.zones:
+        for z in recipe.zones["items"]:
+            if z["archetype"] in ARCHETYPE_OPTICAL_DEFAULTS:
+                zo = ARCHETYPE_OPTICAL_DEFAULTS[z["archetype"]].to_dict()
+                if zo["anisotropy"] > opt_def["anisotropy"]: opt_def["anisotropy"], opt_def["anisotropy_rotation_deg"] = zo["anisotropy"], zo["anisotropy_rotation_deg"]
+                if opt_def["sheen_color"].lower() == "#000000" and zo["sheen_color"].lower() != "#000000": opt_def["sheen_color"], opt_def["sheen_roughness"] = zo["sheen_color"], zo["sheen_roughness"]
+                if zo["iridescence"] > opt_def["iridescence"]: opt_def["iridescence"], opt_def["iridescence_ior"], opt_def["iridescence_thickness_nm"] = zo["iridescence"], zo["iridescence_ior"], zo["iridescence_thickness_nm"]
+                if zo["clearcoat"] > opt_def["clearcoat"]: opt_def["clearcoat"], opt_def["clearcoat_roughness"] = zo["clearcoat"], zo["clearcoat_roughness"]
+                opt_def["horizon_ao_strength"] = max(opt_def["horizon_ao_strength"], zo["horizon_ao_strength"])
+    if (unknown_opt := set(recipe.optics.keys()) - set(opt_def.keys())): raise ValueError(f"Unknown optics() fields: {sorted(unknown_opt)}")
+    opt = {**opt_def, **recipe.optics}; _hex_to_rgb01(opt["sheen_color"])
+    for k in ("anisotropy", "sheen_roughness", "iridescence", "clearcoat", "clearcoat_roughness"): _check_unit(opt[k], f"optics.{k}")
+    if not (0.0 <= opt["anisotropy_rotation_deg"] <= 360.0) or not (1.0 <= opt["iridescence_ior"] <= 2.3) or not (100.0 <= opt["iridescence_thickness_nm"] <= 900.0) or not (0.0 <= opt["horizon_ao_strength"] <= 1.5) or not (0.0 < opt["physical_tile_cm"] <= 5000.0):
+        raise ValueError(f"optics bounds out of range: {opt}")
     if recipe.zones:
         tw, amp, items = recipe.zones["transition_width"], recipe.zones["organic_noise_amp"], recipe.zones["items"]
         if not (0.005 <= tw <= 0.45) or not (0.0 <= amp <= 0.25) or len(items) < 2: raise ValueError("Invalid zones() params or <2 zones")
@@ -278,7 +302,7 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
             _check_unit(z["piloerection"], "zone.piloerection"); _check_unit(z["style"], "zone.style")
     effective_loose = round(pt["loose_grain"] * (1.0 - 0.85 * w["wetness"]), 6)
     is_deformable = d["regime"] != "rigid" and d["plasticity"] > 0.0 and d["max_indent_mm"] > 0.0
-    contract = {"schema": "bob.material_dynamic_contract.v1", "name": recipe.name, "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None, "zones": ({"transition_width": recipe.zones["transition_width"], "organic_noise_amp": recipe.zones["organic_noise_amp"], "items": [dict(z) for z in recipe.zones["items"]]} if recipe.zones else None), "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose}, "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac), "physical": phys}
+    contract = {"schema": "bob.material_dynamic_contract.v1", "name": recipe.name, "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None, "zones": ({"transition_width": recipe.zones["transition_width"], "organic_noise_amp": recipe.zones["organic_noise_amp"], "items": [dict(z) for z in recipe.zones["items"]]} if recipe.zones else None), "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose}, "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac), "physical": phys, "optics": opt}
     sink_30, _ = compute_sinkage_mm(contract, 30.0, 220.0, 1.35); sink_110, rim_110 = compute_sinkage_mm(contract, 110.0, 220.0, 1.35)
     z_arches = [z["archetype"] for z in recipe.zones["items"]] if recipe.zones else [b_arch]
     h_min = min(ARCHETYPES[a]["h_min"] for a in z_arches) - (d["max_indent_mm"] if is_deformable else 0.0)
@@ -289,28 +313,15 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
 
 def _emit_sample_block(var: str, arch: str, uv_expr: str, seed_expr: str) -> list[str]:
     meta = ARCHETYPES[arch]
-    if meta["kind"] == "kit":
-        return [f"    MaterialEvalOut {var} = {meta['fn']}({uv_expr}, eco);"]
-    # All 8 module archetypes evaluate primary geometry in the XY plane (p_m.x, p_m.y, 0.0)
+    if meta["kind"] == "kit": return [f"    MaterialEvalOut {var} = {meta['fn']}({uv_expr}, eco);"]
     p3 = f"float3(({uv_expr}).x * eco.scale_m, ({uv_expr}).y * eco.scale_m, 0.0f)"
     if meta["kind"] == "ff_bridge":
-        return [
-            f"    float {var}_hm, {var}_r, {var}_mt, {var}_cv; float3 {var}_al;",
-            f"    mp_eval_forest_floor({p3}, {seed_expr}, {var}_hm, {var}_al, {var}_r, {var}_mt, {var}_cv);",
-            f"    MaterialEvalOut {var} = mk_zero_eval_out(); {var}.height_mm = {var}_hm * 1000.0f; {var}.albedo = {var}_al; {var}.roughness = {var}_r; {var}.metallic = {var}_mt; {var}.cavity = saturate({var}_cv); {var}.ao = saturate(1.0f - {var}.cavity * 0.35f);",
-        ]
-    return [
-        f"    {meta['params']} {var}_p = {meta['def']}({seed_expr});",
-        f"    {meta['sample']} {var}_s = {meta['fn']}({p3}, {var}_p);",
-        f"    MaterialEvalOut {var} = mk_zero_eval_out(); {var}.height_mm = {var}_s.height_m * 1000.0f; {var}.albedo = {var}_s.albedo_linear.rgb; {var}.roughness = {var}_s.roughness; {var}.metallic = {var}_s.metallic; {var}.cavity = saturate({var}_s.semantic_masks.w); {var}.ao = saturate(1.0f - {var}.cavity * 0.35f);",
-    ]
-
+        return [f"    float {var}_hm, {var}_r, {var}_mt, {var}_cv; float3 {var}_al;", f"    mp_eval_forest_floor({p3}, {seed_expr}, {var}_hm, {var}_al, {var}_r, {var}_mt, {var}_cv);", f"    MaterialEvalOut {var} = mk_zero_eval_out(); {var}.height_mm = {var}_hm * 1000.0f; {var}.albedo = {var}_al; {var}.roughness = {var}_r; {var}.metallic = {var}_mt; {var}.cavity = saturate({var}_cv); {var}.ao = saturate(1.0f - {var}.cavity * 0.35f);"]
+    return [f"    {meta['params']} {var}_p = {meta['def']}({seed_expr});", f"    {meta['sample']} {var}_s = {meta['fn']}({p3}, {var}_p);", f"    MaterialEvalOut {var} = mk_zero_eval_out(); {var}.height_mm = {var}_s.height_m * 1000.0f; {var}.albedo = {var}_s.albedo_linear.rgb; {var}.roughness = {var}_s.roughness; {var}.metallic = {var}_s.metallic; {var}.cavity = saturate({var}_s.semantic_masks.w); {var}.ao = saturate(1.0f - {var}.cavity * 0.35f);"]
 
 def _tint_gain(hex_str: str) -> tuple[float, float, float] | None:
     if hex_str.lower() == "#ffffff": return None
-    r, g, b = _hex_to_rgb01(hex_str)
-    luma = max(0.2126 * r + 0.7152 * g + 0.0722 * b, 0.06)
-    tl = 0.28 + 0.92 * luma
+    r, g, b = _hex_to_rgb01(hex_str); luma = max(0.2126 * r + 0.7152 * g + 0.0722 * b, 0.06); tl = 0.28 + 0.92 * luma
     return tuple(min(max((c / luma) * tl, 0.18), 1.85) for c in (r, g, b))  # type: ignore[return-value]
 
 
@@ -337,43 +348,32 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
         lines += ["", "MaterialEvalOut evalMatPipeZone(int zi, float2 uv01, MaterialEcoTraits eco) {"]
         for idx, z in enumerate(z_items):
             cond = "if" if idx == 0 else ("else if" if idx < len(z_items) - 1 else "else")
-            lines.append(f"    {cond} (zi == {idx}) {{" if cond != "else" else "    else {")
-            lines.append(f"        MaterialEcoTraits ze = eco; ze.wear = {z['style']:.4f}f; float2 uz = frac(uv01 * {z['scale']:.4f}f);")
+            lines += [f"    {cond} (zi == {idx}) {{" if cond != "else" else "    else {", f"        MaterialEcoTraits ze = eco; ze.wear = {z['style']:.4f}f; float2 uz = frac(uv01 * {z['scale']:.4f}f);"]
             lines += ["    " + ln.replace(", eco);", ", ze);") for ln in _emit_sample_block("zm", z["archetype"], "uz", f"{b_seed + z['seed_offset']}u + eco.seed")]
-            if (ztg := _tint_gain(z["tint"])):
-                lines.append(f"        zm.albedo = clamp(zm.albedo * float3({ztg[0]:.4f}f, {ztg[1]:.4f}f, {ztg[2]:.4f}f), float3(0.02f), float3(0.95f));")
-            if abs(z["rough_bias"]) > 1e-5:
-                lines.append(f"        zm.roughness = clamp(zm.roughness + ({z['rough_bias']:.4f}f), 0.04f, 1.0f);")
-            if z["piloerection"] > 1e-5:
-                lines.append(f"        zm.height_mm *= {1.0 + 0.16 * z['piloerection']:.4f}f; zm.roughness = clamp(zm.roughness - {0.04 * z['piloerection']:.4f}f, 0.04f, 1.0f);")
+            if (ztg := _tint_gain(z["tint"])): lines.append(f"        zm.albedo = clamp(zm.albedo * float3({ztg[0]:.4f}f, {ztg[1]:.4f}f, {ztg[2]:.4f}f), float3(0.02f), float3(0.95f));")
+            if abs(z["rough_bias"]) > 1e-5: lines.append(f"        zm.roughness = clamp(zm.roughness + ({z['rough_bias']:.4f}f), 0.04f, 1.0f);")
+            if z["piloerection"] > 1e-5: lines.append(f"        zm.height_mm *= {1.0 + 0.16 * z['piloerection']:.4f}f; zm.roughness = clamp(zm.roughness - {0.04 * z['piloerection']:.4f}f, 0.04f, 1.0f);")
             lines.append("        return mk_clamp_pbr(zm); }")
         lines.append("}")
-        nz = len(z_items)
-        tw_b = min(max(recipe.zones["transition_width"] * nz, 0.12), 0.92)
-        amp = recipe.zones["organic_noise_amp"]
-        lines += [
-            "", "MaterialEvalOut evalMatPipeRecipe(float2 uv01, MaterialEcoTraits eco) {",
-            f"    float zn = (mk_fbm_tile(uv01, int2(4, 4), 3, 0.5f, {b_seed + 311}u) * 0.65f + mk_fbm_tile(uv01, int2(14, 14), 3, 0.55f, {b_seed + 521}u) * 0.35f - 0.5f) * {2.0 * amp:.4f}f;",
-            f"    float zp = clamp(uv01.y + zn, 0.0f, 0.9999f) * {float(nz):.4f}f - 0.5f;",
-            f"    int z0 = clamp(int(floor(zp)), 0, {nz - 1}); int z1 = min(z0 + 1, {nz - 1});",
-            f"    float w_uv = smoothstep({0.5 - tw_b * 0.5:.4f}f, {0.5 + tw_b * 0.5:.4f}f, saturate(zp - float(z0)));",
-            "    MaterialEvalOut m = evalMatPipeZone(z0, uv01, eco);",
-            f"    if (z1 != z0 && w_uv > 1e-4f) {{ MaterialEvalOut m1 = evalMatPipeZone(z1, uv01, eco);",
-            f"        float h_diff = clamp((m1.height_mm - m.height_mm) / {h_span:.2f}f, -1.0f, 1.0f) * 0.32f;",
-            f"        float h_mic = (mk_fbm_tile(uv01, int2(28, 28), 2, 0.5f, {b_seed + 733}u) - 0.5f) * {2.4 * amp:.4f}f;",
-            "        float bz = smoothstep(0.0f, 1.0f, saturate(w_uv + clamp(h_diff + h_mic, -0.35f, 0.35f) * (4.0f * w_uv * (1.0f - w_uv))));",
-            "        m.height_mm = lerp(m.height_mm, m1.height_mm, bz); m.albedo = lerp(m.albedo, m1.albedo, bz); m.roughness = lerp(m.roughness, m1.roughness, bz);",
-            "        m.metallic = lerp(m.metallic, m1.metallic, bz); m.ao = lerp(m.ao, m1.ao, bz); m.cavity = lerp(m.cavity, m1.cavity, bz); m.porosity = lerp(m.porosity, m1.porosity, bz); }",
-        ]
+        nz = len(z_items); tw_b = min(max(recipe.zones["transition_width"] * nz, 0.12), 0.92); amp = recipe.zones["organic_noise_amp"]
+        lines += ["", "MaterialEvalOut evalMatPipeRecipe(float2 uv01, MaterialEcoTraits eco) {",
+                  f"    float zn = (mk_fbm_tile(uv01, int2(4, 4), 3, 0.5f, {b_seed + 311}u) * 0.65f + mk_fbm_tile(uv01, int2(14, 14), 3, 0.55f, {b_seed + 521}u) * 0.35f - 0.5f) * {2.0 * amp:.4f}f;",
+                  f"    float zp = clamp(uv01.y + zn, 0.0f, 0.9999f) * {float(nz):.4f}f - 0.5f;",
+                  f"    int z0 = clamp(int(floor(zp)), 0, {nz - 1}); int z1 = min(z0 + 1, {nz - 1});",
+                  f"    float w_uv = smoothstep({0.5 - tw_b * 0.5:.4f}f, {0.5 + tw_b * 0.5:.4f}f, saturate(zp - float(z0)));",
+                  "    MaterialEvalOut m = evalMatPipeZone(z0, uv01, eco);",
+                  f"    if (z1 != z0 && w_uv > 1e-4f) {{ MaterialEvalOut m1 = evalMatPipeZone(z1, uv01, eco);",
+                  f"        float h_diff = clamp((m1.height_mm - m.height_mm) / {h_span:.2f}f, -1.0f, 1.0f) * 0.32f;",
+                  f"        float h_mic = (mk_fbm_tile(uv01, int2(28, 28), 2, 0.5f, {b_seed + 733}u) - 0.5f) * {2.4 * amp:.4f}f;",
+                  "        float bz = smoothstep(0.0f, 1.0f, saturate(w_uv + clamp(h_diff + h_mic, -0.35f, 0.35f) * (4.0f * w_uv * (1.0f - w_uv))));",
+                  "        m.height_mm = lerp(m.height_mm, m1.height_mm, bz); m.albedo = lerp(m.albedo, m1.albedo, bz); m.roughness = lerp(m.roughness, m1.roughness, bz);",
+                  "        m.metallic = lerp(m.metallic, m1.metallic, bz); m.ao = lerp(m.ao, m1.ao, bz); m.cavity = lerp(m.cavity, m1.cavity, bz); m.porosity = lerp(m.porosity, m1.porosity, bz); }"]
     else:
         lines += ["", "MaterialEvalOut evalMatPipeRecipe(float2 uv01, MaterialEcoTraits eco) {", f"    float2 uv_b = frac(uv01 * {recipe.base['scale']:.4f}f);"]
         lines += _emit_sample_block("m", b_arch, "uv_b", f"{b_seed}u + eco.seed")
-        if use_wind_sand:
-            lines.append(f"    ds_apply_wind_exposure_sand(m, uv_b, {recipe.env['wind_exposure']:.4f}f, {b_seed}u + eco.seed);")
-        if (tg := _tint_gain(recipe.base["tint"])):
-            lines.append(f"    m.albedo = clamp(m.albedo * float3({tg[0]:.4f}f, {tg[1]:.4f}f, {tg[2]:.4f}f), float3(0.02f), float3(0.95f));")
-        if abs(recipe.base["rough_bias"]) > 1e-5:
-            lines.append(f"    m.roughness = clamp(m.roughness + ({recipe.base['rough_bias']:.4f}f), 0.04f, 1.0f);")
+        if use_wind_sand: lines.append(f"    ds_apply_wind_exposure_sand(m, uv_b, {recipe.env['wind_exposure']:.4f}f, {b_seed}u + eco.seed);")
+        if (tg := _tint_gain(recipe.base["tint"])): lines.append(f"    m.albedo = clamp(m.albedo * float3({tg[0]:.4f}f, {tg[1]:.4f}f, {tg[2]:.4f}f), float3(0.02f), float3(0.95f));")
+        if abs(recipe.base["rough_bias"]) > 1e-5: lines.append(f"    m.roughness = clamp(m.roughness + ({recipe.base['rough_bias']:.4f}f), 0.04f, 1.0f);")
 
     if recipe.overlay and o_arch:
         ov = recipe.overlay
@@ -424,8 +424,7 @@ def render_recipe(recipe_path: Path, out_dir: Path, skip_vps: bool = True, stamp
     return bench
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Bob .mat.pipe Industrial Compiler")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    ap = argparse.ArgumentParser(description="Bob .mat.pipe Industrial Compiler"); sub = ap.add_subparsers(dest="cmd", required=True)
     p_c = sub.add_parser("contract"); p_c.add_argument("recipe", type=Path); p_c.add_argument("--out", type=Path, default=None)
     p_e = sub.add_parser("emit"); p_e.add_argument("recipe", type=Path); p_e.add_argument("--out", type=Path, required=True)
     p_r = sub.add_parser("render"); p_r.add_argument("recipe", type=Path); p_r.add_argument("--out", type=Path, required=True); p_r.add_argument("--with-vps", action="store_true"); p_r.add_argument("--stamp", type=str, default=None)
@@ -435,13 +434,11 @@ def main(argv: list[str] | None = None) -> int:
         txt = json.dumps(validate_recipe(parse_mat_pipe(args.recipe.read_text(encoding="utf-8"))), indent=2) + "\n"
         if args.out: args.out.parent.mkdir(parents=True, exist_ok=True); args.out.write_text(txt, encoding="utf-8")
         else: print(txt, end="")
-    elif args.cmd == "emit":
-        rec = parse_mat_pipe(args.recipe.read_text(encoding="utf-8")); write_wrapper_files(rec, validate_recipe(rec), args.out)
+    elif args.cmd == "emit": rec = parse_mat_pipe(args.recipe.read_text(encoding="utf-8")); write_wrapper_files(rec, validate_recipe(rec), args.out)
     elif args.cmd == "render": print(json.dumps(render_recipe(args.recipe, args.out, skip_vps=not args.with_vps, stamp_override=args.stamp), indent=2))
     elif args.cmd == "validate":
         files = sorted(args.target.rglob("*.mat.pipe")) if args.target.is_dir() else [args.target]
         for f in files: validate_recipe(parse_mat_pipe(f.read_text(encoding="utf-8")))
         print(json.dumps({"validated": len(files), "status": "ok"}))
     return 0
-
 if __name__ == "__main__": raise SystemExit(main())
