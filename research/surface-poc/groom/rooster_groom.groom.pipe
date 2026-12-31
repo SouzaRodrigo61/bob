@@ -1,0 +1,26 @@
+# Plumb GPU Groom Declarative Recipe v2 — Conformal Silky Heritage Rooster (plumb.groom.v2)
+# License: MIT / Apache-2.0. Conformal 2-6 deg laydown, 80% smooth normal transfer, 0 spikes.
+
+groom("rooster_heritage_v2")
+  |> mesh(source="rooster_pr111.glb", undercoat_atlas="corpo_atlas_2k")
+  |> lod(tier0_max_m=3.0, tier0_count=12000, tier1_max_m=12.0, tier1_count=3000, tier2_count=0)
+  |> physics(gravity=0.52, wind_strength=0.18, wind_freq=2.20, piloerection=0.04, collision_push=0.0008)
+  |> shading(normal_transfer=0.80, root_ao=0.38, sss_strength=0.95, kajiya_kay=0.82, alpha_cutoff=0.20)
+
+# Zone 0: Crown & Cheek Micro-Feathers (sleek velvety copper-auburn tapering into cheek)
+zone("crown_face", id=0, atlas_slot=0, weight=0.080, length_m=0.013, width_m=0.0068, pitch_deg=3.0, arch=0.10, splay_deg=4.0, tint="#b44210")
+
+# Zone 1: Neck Hackles (silky slender golden-copper plumes flowing smoothly over shoulders)
+zone("neck_hackles", id=1, atlas_slot=1, weight=0.265, length_m=0.052, width_m=0.0120, pitch_deg=4.2, arch=0.14, splay_deg=4.5, tint="#d46c18")
+
+# Zone 2: Chest, Belly & Thigh Contour (velvety charcoal-black conformal overlapping coat)
+zone("chest_thigh", id=2, atlas_slot=2, weight=0.285, length_m=0.034, width_m=0.0185, pitch_deg=3.5, arch=0.12, splay_deg=4.5, tint="#1d1816")
+
+# Zone 3: Back & Saddle Cascade (burnished mahogany-copper saddle plumes draping over tail root)
+zone("back_saddle", id=3, atlas_slot=3, weight=0.195, length_m=0.056, width_m=0.0140, pitch_deg=4.0, arch=0.15, splay_deg=4.8, tint="#b23e0e")
+
+# Zone 4: Wing Coverts, Petrol Wing Bar & Remiges (tight conformal layered wing plumage)
+zone("wing_coverts", id=4, atlas_slot=4, weight=0.145, length_m=0.038, width_m=0.0165, pitch_deg=2.8, arch=0.10, splay_deg=3.5, tint="#6a2410")
+
+# Zone 5: Tail Base Coverts (sleek low-lift iridescent dark coverts bridging saddle to sickles)
+zone("tail_sickles", id=5, atlas_slot=5, weight=0.030, length_m=0.040, width_m=0.0155, pitch_deg=3.2, arch=0.12, splay_deg=4.0, tint="#0c201b")
