@@ -1,7 +1,7 @@
 material("carnivoro_lobo_completo")
 |> base("fur_layered", tint=#7a746c, scale=1.1, rough_bias=0.02, seed=520)
 |> zones(transition_width=0.065, organic_noise_amp=0.042,
-  zone("focinho_trufa", "organic_skin_pores", tint=#24201e, scale=1.4, rough_bias=-0.06),
+  zone("focinho_trufa", "organic_skin_pores", tint=#1c1e20, scale=1.4, rough_bias=-0.06, style=1.0),
   zone("juba_pescoco", "fur_layered", tint=#645e58, scale=1.0, piloerection=0.55),
   zone("flanco_cauda", "fur_layered", tint=#8c8478, scale=1.2, piloerection=0.30),
   zone("garras_presas", "avian_beak_horn", tint=#d4cab8, scale=1.5, rough_bias=-0.08))

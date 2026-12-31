@@ -1,7 +1,7 @@
 material("carnivoro_felino_completo")
 |> base("fur_short_velvet", tint=#c8924a, scale=1.2, rough_bias=-0.03, seed=510)
 |> zones(transition_width=0.06, organic_noise_amp=0.038,
-  zone("focinho_almofada", "organic_skin_pores", tint=#2a2220, scale=1.4, rough_bias=-0.08),
+  zone("focinho_almofada", "organic_skin_pores", tint=#1c1e20, scale=1.4, rough_bias=-0.08, style=1.0),
   zone("pelagem_dorso", "fur_short_velvet", tint=#c8924a, scale=1.2, piloerection=0.25),
   zone("pelagem_ventre", "fur_short_velvet", tint=#e4d2b4, scale=1.1, piloerection=0.15),
   zone("garras_dentes", "avian_beak_horn", tint=#dcd2be, scale=1.5, rough_bias=-0.10))

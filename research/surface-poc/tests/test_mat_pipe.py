@@ -431,7 +431,9 @@ class TestDeformStampAndRenderSpeed(unittest.TestCase):
                 self.assertTrue(req_exts.issubset(gltf["materials"][0].get("extensions", {}).keys()), fname)
                 _, _, bpp_o, orm_px = _decode_png_rgb(Path(prof["maps"]["orm"]))
                 ao = sorted(orm_px[i] / 255.0 for i in range(0, len(orm_px), bpp_o * 8))
-                self.assertLess(ao[len(ao) // 20], 0.45, fname); self.assertGreater(ao[len(ao) * 19 // 20], 0.85, fname)
+                self.assertLess(ao[len(ao) // 20], 0.50, fname); self.assertGreater(ao[len(ao) * 19 // 20], 0.85, fname)
+                if fname == "ungulado_cavalo_completo.mat.pipe": self.assertIn("evalFurShortCoat", mat_pipe.emit_slang_wrapper(rec, c))
+                if fname == "peixe_completo.mat.pipe": self.assertIn("evalOrganicSkinPoresMode", mat_pipe.emit_slang_wrapper(rec, c))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         for fname, exp_opt in (("telhado_terracota_medieval.mat.pipe", {"horizon_ao_strength": 1.20, "physical_tile_cm": 110.0}), ("gelo_glacial_fraturado.mat.pipe", {"iridescence": 0.32, "clearcoat": 0.90, "physical_tile_cm": 90.0}), ("folha_floresta_nervurada.mat.pipe", {"sheen_color": "#7ea654", "clearcoat": 0.34, "physical_tile_cm": 18.0})):

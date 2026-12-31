@@ -193,7 +193,7 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
             name = pos[0]
         elif fn == "base":
             if not pos or not isinstance(pos[0], str): raise ValueError("base() requires an archetype name")
-            base = {"archetype": pos[0], "tint": kw.get("tint", "#ffffff"), "scale": float(kw.get("scale", 1.0)), "rough_bias": float(kw.get("rough_bias", 0.0)), "seed": int(kw.get("seed", 42))}
+            base = {"archetype": pos[0], "tint": kw.get("tint", "#ffffff"), "scale": float(kw.get("scale", 1.0)), "rough_bias": float(kw.get("rough_bias", 0.0)), "seed": int(kw.get("seed", 42)), "style": float(kw.get("style", 0.0))}
             if "wind_exposure" in kw: rec.env["wind_exposure"] = float(kw["wind_exposure"])
         elif fn == "env": rec.env.update({k: float(v) for k, v in kw.items()})
         elif fn == "overlay":
@@ -311,9 +311,14 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     return contract
 
 
-def _emit_sample_block(var: str, arch: str, uv_expr: str, seed_expr: str) -> list[str]:
+def _emit_sample_block(var: str, arch: str, uv_expr: str, seed_expr: str, style: float = 0.0, pilo: float = 0.0) -> list[str]:
     meta = ARCHETYPES[arch]
-    if meta["kind"] == "kit": return [f"    MaterialEvalOut {var} = {meta['fn']}({uv_expr}, eco);"]
+    if meta["kind"] == "kit":
+        if arch == "fur_short_velvet" and style >= 0.5:
+            return [f"    MaterialEvalOut {var} = evalFurShortCoat({uv_expr}, float2(0.0f, 1.0f), 1u, {pilo:.4f}f, eco.seed);"]
+        if arch == "organic_skin_pores" and style > 1e-4:
+            return [f"    MaterialEvalOut {var} = evalOrganicSkinPoresMode({uv_expr}, {max(0.0, 1.0 - style):.4f}f, eco.seed);"]
+        return [f"    MaterialEvalOut {var} = {meta['fn']}({uv_expr}, eco);"]
     p3 = f"float3(({uv_expr}).x * eco.scale_m, ({uv_expr}).y * eco.scale_m, 0.0f)"
     if meta["kind"] == "ff_bridge":
         return [f"    float {var}_hm, {var}_r, {var}_mt, {var}_cv; float3 {var}_al;", f"    mp_eval_forest_floor({p3}, {seed_expr}, {var}_hm, {var}_al, {var}_r, {var}_mt, {var}_cv);", f"    MaterialEvalOut {var} = mk_zero_eval_out(); {var}.height_mm = {var}_hm * 1000.0f; {var}.albedo = {var}_al; {var}.roughness = {var}_r; {var}.metallic = {var}_mt; {var}.cavity = saturate({var}_cv); {var}.ao = saturate(1.0f - {var}.cavity * 0.35f);"]
@@ -349,7 +354,7 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
         for idx, z in enumerate(z_items):
             cond = "if" if idx == 0 else ("else if" if idx < len(z_items) - 1 else "else")
             lines += [f"    {cond} (zi == {idx}) {{" if cond != "else" else "    else {", f"        MaterialEcoTraits ze = eco; ze.wear = {z['style']:.4f}f; float2 uz = frac(uv01 * {z['scale']:.4f}f);"]
-            lines += ["    " + ln.replace(", eco);", ", ze);") for ln in _emit_sample_block("zm", z["archetype"], "uz", f"{b_seed + z['seed_offset']}u + eco.seed")]
+            lines += ["    " + ln.replace(", eco);", ", ze);") for ln in _emit_sample_block("zm", z["archetype"], "uz", f"{b_seed + z['seed_offset']}u + eco.seed", z["style"], z["piloerection"])]
             if (ztg := _tint_gain(z["tint"])): lines.append(f"        zm.albedo = clamp(zm.albedo * float3({ztg[0]:.4f}f, {ztg[1]:.4f}f, {ztg[2]:.4f}f), float3(0.02f), float3(0.95f));")
             if abs(z["rough_bias"]) > 1e-5: lines.append(f"        zm.roughness = clamp(zm.roughness + ({z['rough_bias']:.4f}f), 0.04f, 1.0f);")
             if z["piloerection"] > 1e-5: lines.append(f"        zm.height_mm *= {1.0 + 0.16 * z['piloerection']:.4f}f; zm.roughness = clamp(zm.roughness - {0.04 * z['piloerection']:.4f}f, 0.04f, 1.0f);")
@@ -370,7 +375,7 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
                   "        m.metallic = lerp(m.metallic, m1.metallic, bz); m.ao = lerp(m.ao, m1.ao, bz); m.cavity = lerp(m.cavity, m1.cavity, bz); m.porosity = lerp(m.porosity, m1.porosity, bz); }"]
     else:
         lines += ["", "MaterialEvalOut evalMatPipeRecipe(float2 uv01, MaterialEcoTraits eco) {", f"    float2 uv_b = frac(uv01 * {recipe.base['scale']:.4f}f);"]
-        lines += _emit_sample_block("m", b_arch, "uv_b", f"{b_seed}u + eco.seed")
+        lines += _emit_sample_block("m", b_arch, "uv_b", f"{b_seed}u + eco.seed", float(recipe.base.get("style", 0.0)))
         if use_wind_sand: lines.append(f"    ds_apply_wind_exposure_sand(m, uv_b, {recipe.env['wind_exposure']:.4f}f, {b_seed}u + eco.seed);")
         if (tg := _tint_gain(recipe.base["tint"])): lines.append(f"    m.albedo = clamp(m.albedo * float3({tg[0]:.4f}f, {tg[1]:.4f}f, {tg[2]:.4f}f), float3(0.02f), float3(0.95f));")
         if abs(recipe.base["rough_bias"]) > 1e-5: lines.append(f"    m.roughness = clamp(m.roughness + ({recipe.base['rough_bias']:.4f}f), 0.04f, 1.0f);")
