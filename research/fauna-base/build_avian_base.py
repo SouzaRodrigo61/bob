@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Headless Blender 5.3 generator for canonical avian PBR GLB (plumb.fauna_asset.v1).
+"""Headless Blender 5.3 generator for canonical avian 2K-Atlas PBR GLB (plumb.fauna_asset.v1).
 
 Usage:
   /opt/homebrew/bin/blender --background --factory-startup \
     --python research/fauna-base/build_avian_base.py -- \
-    --variant rooster --res 512 --out /tmp/bob-runs/avian/rooster_pr111.glb
+    --variant rooster --res 512 --atlas-res 2048 --out /tmp/bob-runs/avian/rooster_pr111.glb
 """
 from __future__ import annotations
 
@@ -18,20 +18,24 @@ from pathlib import Path
 from typing import Any
 
 import bpy
+import numpy as np
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
+REPO_ROOT = SCRIPT_DIR.parents[1]
+MAT_PIPE_DIR = REPO_ROOT / "research" / "surface-poc" / "mat_pipe"
+for _p in (str(SCRIPT_DIR), str(MAT_PIPE_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from avian_materials import (
-    ZONE_IDS,
     build_khr_extensions_for_mat,
     cook_avian_zone_maps,
     get_gltf_base_color_factors,
     get_normal_strength,
 )
-from avian_mesh import MAT_NAMES, PartSpec, build_all_avian_parts
+from avian_mesh import PartSpec, build_all_avian_parts
 from avian_rig import JOINT_LIMITS_DEG, add_morph_targets, assign_anatomical_weights, build_animations, build_armature
+from mat_cook_atlas import bake_avian_atlas
 
 PHYSICAL_PROFILE: dict[str, object] = {
     "friction": 0.42,
@@ -40,163 +44,191 @@ PHYSICAL_PROFILE: dict[str, object] = {
     "acoustic": "organic_feathered_avian",
 }
 
+ATLAS_MAT_NAMES = ("corpo_atlas_2k", "cauda_iridescente", "olho_cornea")
+
 
 def _load_packed_img(name: str, path: Path, colorspace: str) -> bpy.types.Image:
-    img = bpy.data.images.load(str(path))
+    img = bpy.data.images.load(str(path), check_existing=False)
     img.name = name
     img.colorspace_settings.name = colorspace
     img.pack()
     return img
 
 
-def build_materials(cooked: dict[str, dict[str, Any]], variant: str) -> list[bpy.types.Material]:
-    """Create the 7 canonical PBR materials wired directly to mat_cook.py baked maps."""
+def _part_slot_and_atlas_id(part_name: str) -> tuple[int, int]:
+    """Map part name -> (material_slot 0..2, atlas_part_id 0..5)."""
+    if part_name.startswith(("AvianTailBase", "AvianRectrix_", "AvianSickle_", "AvianCovert_")):
+        return 1, -1  # cauda_iridescente
+    if part_name.startswith("AvianEye_"):
+        return 2, -1  # olho_cornea
+    if part_name == "AvianBody":
+        return 0, 0
+    if part_name.startswith(("AvianComb", "AvianWattle_", "AvianEarlobe_", "AvianEyelid_")):
+        return 0, 1
+    if part_name.startswith(("AvianBeak", "AvianClaw_", "AvianSpur_")):
+        return 0, 2
+    if part_name.startswith(("AvianWing_", "AvianPrimary_")):
+        return 0, 3
+    if part_name.startswith("AvianTarsus_"):
+        return 0, 4
+    return 0, 5  # AvianToe_*
+
+
+def _assign_analytical_atlas_uvs(p: PartSpec, variant: str) -> None:
+    """Assign 100% analytical, zero-pinch, zero-seam-on-chest/face/back UVs into dedicated 2K Atlas tiles."""
+    mesh = p.obj.data
+    uv_layer = mesh.uv_layers.active or mesh.uv_layers.new(name="UVMap")
+    uv_data = uv_layer.data
+    is_hen = variant == "hen"
+    xs = [v.co.x for v in mesh.vertices]
+    ys = [v.co.y for v in mesh.vertices]
+    zs = [v.co.z for v in mesh.vertices]
+    min_x, max_x, min_y, max_y, min_z, max_z = min(xs), max(xs), min(ys), max(ys), min(zs), max(zs)
+    dx, dy, dz = max(max_x - min_x, 1e-4), max(max_y - min_y, 1e-4), max(max_z - min_z, 1e-4)
+    cx, cy, cz = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y), 0.5 * (min_z + max_z)
+
+    if p.name == "AvianBody":
+        # 2 non-overlapping ultra-sharp hero islands (Front Chest+Neck+Face & Back+Saddle+Nape)
+        collar_z, neck_cy = (0.260, -0.118) if is_hen else (0.298, -0.138)
+        for poly in mesh.polygons:
+            c = poly.center
+            is_front = (c.y < neck_cy) if (c.z > collar_z) else (c.y < -0.015 or c.z < (0.215 if is_hen else 0.252))
+            u0, u1 = (0.012, 0.292) if is_front else (0.308, 0.588)
+            for li in poly.loop_indices:
+                co = mesh.vertices[mesh.loops[li].vertex_index].co
+                if is_front:
+                    ul = 0.5 + math.atan2(co.x, max(0.015, -(co.y - (neck_cy + 0.04)))) / math.pi
+                    vl = (co.z - min_z) / dz
+                else:
+                    ul = (co.x - min_x) / dx
+                    vl = 0.55 * ((co.z - min_z) / dz) + 0.45 * (1.0 - (co.y - min_y) / dy)
+                uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), 0.015 + max(0.0, min(1.0, vl)) * 0.970)
+        return
+
+    slot, aid = _part_slot_and_atlas_id(p.name)
+    if slot == 2:
+        for poly in mesh.polygons:
+            for li in poly.loop_indices:
+                co = mesh.vertices[mesh.loops[li].vertex_index].co
+                u = 0.01 + max(0.0, min(1.0, 0.5 + (co.y - cy) / dy)) * 0.98
+                v = 0.01 + max(0.0, min(1.0, 0.5 + (co.z - cz) / dz)) * 0.98
+                uv_data[li].uv = (u, v)
+        return
+    if slot == 1:
+        for poly in mesh.polygons:
+            for li in poly.loop_indices:
+                co = mesh.vertices[mesh.loops[li].vertex_index].co
+                u = (co.x - min_x) / dx if dx >= dz else (co.z - min_z) / dz
+                v = (co.y - min_y) / dy
+                uv_data[li].uv = (0.01 + max(0.0, min(1.0, u)) * 0.98, 0.01 + max(0.0, min(1.0, v)) * 0.98)
+        return
+
+    # Dedicated high-texel Atlas tiles for Wings (aid=3), Tarsus (aid=4), Toes (aid=5), Head Skin/Beak (aid=1,2)
+    is_left = ("_L" in p.name)
+    if aid == 3:
+        # Wings & primaries: L in [0.605..0.988, 0.765..0.985], R in [0.605..0.988, 0.530..0.750]
+        u0, u1 = 0.605, 0.988
+        v0, v1 = (0.765, 0.985) if is_left else (0.530, 0.750)
+        for poly in mesh.polygons:
+            for li in poly.loop_indices:
+                co = mesh.vertices[mesh.loops[li].vertex_index].co
+                ul, vl = (co.y - min_y) / dy, (co.z - min_z) / dz
+                uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), v0 + max(0.0, min(1.0, vl)) * (v1 - v0))
+        return
+    if aid == 4:
+        y_top = sum(v.co.y for v in mesh.vertices if v.co.z > max_z - 0.15 * dz) / max(1, sum(1 for v in mesh.vertices if v.co.z > max_z - 0.15 * dz))
+        y_bot = sum(v.co.y for v in mesh.vertices if v.co.z < min_z + 0.15 * dz) / max(1, sum(1 for v in mesh.vertices if v.co.z < min_z + 0.15 * dz))
+        u0, u1, v0, v1 = (0.605, 0.790, 0.345, 0.515) if is_left else (0.802, 0.988, 0.345, 0.515)
+        for poly in mesh.polygons:
+            is_pos_x = (poly.center.x >= cx)
+            for li in poly.loop_indices:
+                co = mesh.vertices[mesh.loops[li].vertex_index].co
+                zf = max(0.0, min(1.0, (co.z - min_z) / dz))
+                ang = math.atan2(co.x - cx, -(co.y - (y_bot + (y_top - y_bot) * zf)))
+                ang += (2.0 * math.pi if (is_pos_x and ang < -2.2) else (-2.0 * math.pi if ((not is_pos_x) and ang > 2.2) else 0.0))
+                uv_data[li].uv = (u0 + max(0.0, min(1.0, 0.5 + ang / (2.0 * math.pi))) * (u1 - u0), v0 + zf * (v1 - v0))
+        return
+    if aid == 5:
+        # Toes: clean side-by-side strips in [0.605..0.988, 0.235..0.332]
+        u0, u1 = (0.605, 0.790) if is_left else (0.802, 0.988)
+        v0, v1 = 0.235, 0.332
+        for poly in mesh.polygons:
+            for li in poly.loop_indices:
+                co = mesh.vertices[mesh.loops[li].vertex_index].co
+                ul = (co.y - min_y) / dy if dy >= dx else (co.x - min_x) / dx
+                vl = (co.z - min_z) / dz
+                uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), v0 + max(0.0, min(1.0, vl)) * (v1 - v0))
+        return
+
+    # Comb, Wattles, Earlobes, Eyelids (aid=1) & Beak, Claws, Spurs (aid=2): clean planar tiles in [0.605..0.988, 0.015..0.222]
+    if aid == 1:
+        u0, u1, v0, v1 = (0.605, 0.790, 0.115, 0.222) if "Comb" in p.name else (0.605, 0.790, 0.015, 0.105)
+    else:
+        u0, u1, v0, v1 = (0.802, 0.988, 0.115, 0.222) if "Beak" in p.name else (0.802, 0.988, 0.015, 0.105)
+    for poly in mesh.polygons:
+        for li in poly.loop_indices:
+            co = mesh.vertices[mesh.loops[li].vertex_index].co
+            ul, vl = (co.y - min_y) / dy, (co.z - min_z) / dz
+            uv_data[li].uv = (u0 + max(0.0, min(1.0, ul)) * (u1 - u0), v0 + max(0.0, min(1.0, vl)) * (v1 - v0))
+
+
+def _build_3_materials(
+    atlas_maps: dict[str, Path],
+    cooked: dict[str, dict[str, Any]],
+    variant: str,
+) -> list[bpy.types.Material]:
+    """Wire the 3 clean PBR materials: corpo_atlas_2k + cauda_iridescente + olho_cornea."""
+    specs = [
+        ("corpo_atlas_2k", "corpo_peito_dorso_coxa", atlas_maps["albedo"], atlas_maps["normal"], atlas_maps["orm"], 0.85, PHYSICAL_PROFILE),
+        ("cauda_iridescente", "cauda_foices", cooked["cauda_foice"]["albedo"], cooked["cauda_foice"]["normal"], cooked["cauda_foice"]["orm"], get_normal_strength("cauda_foice"), cooked["cauda_foice"]["physical"]),
+        ("olho_cornea", "bico_unhas_esporas", cooked["olho_cornea"]["albedo"], cooked["olho_cornea"]["normal"], cooked["olho_cornea"]["orm"], 0.25, cooked["olho_cornea"]["physical"]),
+    ]
     mats: list[bpy.types.Material] = []
-    for name in MAT_NAMES:
-        c = cooked[name]
+    for name, zid, alb_p, nrm_p, orm_p, n_str, phys in specs:
         mat = bpy.data.materials.new(name=name)
-        mat["bob_material_zone"] = ZONE_IDS[name]
-        mat["bob_material_physical"] = c["physical"]
+        mat["bob_material_zone"] = zid
+        mat["bob_material_physical"] = phys
         nt = mat.node_tree
         bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
 
-        tex_alb = nt.nodes.new("ShaderNodeTexImage")
-        tex_alb.image = _load_packed_img(f"{variant}_{name}_albedo", c["albedo"], "sRGB")
-        nt.links.new(tex_alb.outputs["Color"], bsdf.inputs["Base Color"])
+        t_alb = nt.nodes.new("ShaderNodeTexImage")
+        t_alb.image = _load_packed_img(f"{variant}_{name}_albedo", alb_p, "sRGB")
+        nt.links.new(t_alb.outputs["Color"], bsdf.inputs["Base Color"])
 
-        tex_orm = nt.nodes.new("ShaderNodeTexImage")
-        tex_orm.image = _load_packed_img(f"{variant}_{name}_orm", c["orm"], "Non-Color")
+        t_orm = nt.nodes.new("ShaderNodeTexImage")
+        t_orm.image = _load_packed_img(f"{variant}_{name}_orm", orm_p, "Non-Color")
         sep = nt.nodes.new("ShaderNodeSeparateColor")
-        nt.links.new(tex_orm.outputs["Color"], sep.inputs["Color"])
+        nt.links.new(t_orm.outputs["Color"], sep.inputs["Color"])
         nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
         nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
 
-        tex_nrm = nt.nodes.new("ShaderNodeTexImage")
-        tex_nrm.image = _load_packed_img(f"{variant}_{name}_normal", c["normal"], "Non-Color")
+        t_nrm = nt.nodes.new("ShaderNodeTexImage")
+        t_nrm.image = _load_packed_img(f"{variant}_{name}_normal", nrm_p, "Non-Color")
         nmap = nt.nodes.new("ShaderNodeNormalMap")
-        nmap.inputs["Strength"].default_value = get_normal_strength(name)
-        nt.links.new(tex_nrm.outputs["Color"], nmap.inputs["Color"])
+        nmap.inputs["Strength"].default_value = n_str
+        nt.links.new(t_nrm.outputs["Color"], nmap.inputs["Color"])
         nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
         mats.append(mat)
     return mats
 
 
-def _assign_part_uvs(parts: list[PartSpec], variant: str = "rooster") -> None:
-    """Assign anatomical full-[0.01, 0.99] UV0 per material zone obeying plumb-material-binding."""
-    neck_cy = -0.118 if variant == "hen" else -0.138
-    for p in parts:
-        mesh = p.obj.data
-        uv_layer = mesh.uv_layers.new(name="UVMap")
-        xs = [v.co.x for v in mesh.vertices]
-        ys = [v.co.y for v in mesh.vertices]
-        zs = [v.co.z for v in mesh.vertices]
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
-        min_z, max_z = min(zs), max(zs)
-        dx = max(max_x - min_x, 1e-5)
-        dy = max(max_y - min_y, 1e-5)
-        dz = max(max_z - min_z, 1e-5)
-        cx, cy, cz = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y), 0.5 * (min_z + max_z)
-
-        # For leaning tarsus, compute top & bottom centerline Y so U=0.5 stays strictly on front!
-        y_top = sum(v.co.y for v in mesh.vertices if v.co.z > max_z - 0.15 * dz) / max(1, sum(1 for v in mesh.vertices if v.co.z > max_z - 0.15 * dz))
-        y_bot = sum(v.co.y for v in mesh.vertices if v.co.z < min_z + 0.15 * dz) / max(1, sum(1 for v in mesh.vertices if v.co.z < min_z + 0.15 * dz))
-
-        hackle_zs = [mesh.vertices[vi].co.z for poly in mesh.polygons if poly.material_index == 2 for vi in poly.vertices]
-        h_zmin = min(hackle_zs) if hackle_zs else min_z
-        h_dz = max((max(hackle_zs) - h_zmin) if hackle_zs else dz, 1e-5)
-
-        for poly in mesh.polygons:
-            m_idx = poly.material_index if p.preserve_face_mats else p.mat_idx
-            poly.material_index = m_idx
-            for li in poly.loop_indices:
-                co = mesh.vertices[mesh.loops[li].vertex_index].co
-                if p.uv_mode == "cyl_leg":
-                    # Cylindrical UV following leaning tarsus axis: U=0.5 strictly front (-Y) scutes, V=0 knee -> 1 ankle
-                    zf = max(0.0, min(1.0, (co.z - min_z) / dz))
-                    cy_local = y_bot + (y_top - y_bot) * zf
-                    ang = math.atan2(co.x - cx, -(co.y - cy_local))
-                    u_loc = 0.5 + ang / (2.0 * math.pi)
-                    v_loc = 1.0 - zf
-                elif p.uv_mode == "toe":
-                    # Toe UV: U=0.5 dorsal top (transverse scutes), V runs along toe length base -> claw
-                    u_loc = 0.5 + 0.25 * ((co.x - cx) / max(dx, 1e-4) if dy >= dx else (co.y - cy) / max(dy, 1e-4))
-                    v_loc = (co.y - min_y) / dy if dy >= dx else (co.x - min_x) / dx
-                elif p.uv_mode == "eye":
-                    # Spherical-frontal eye UV: sharp black pupil + radiant amber-orange iris centered outward along +/-X
-                    u_loc = 0.5 + (co.y - cy) / max(dy, 1e-4)
-                    v_loc = 0.5 + (co.z - cz) / max(dz, 1e-4)
-                elif p.uv_mode == "tube" and m_idx == 2:
-                    if co.y < -0.02:
-                        # Neck hackles: V flipped (0=shoulder -> 1=head in Blender -> 0=head -> 1=shoulder in glTF!)
-                        # so ALL hackle tips cascade DOWNWARD from head to shoulders!
-                        ang = math.atan2(co.x, -(co.y - neck_cy))
-                        u_loc = 0.5 + ang / (2.0 * math.pi)
-                        v_loc = (co.z - h_zmin) / h_dz
-                    else:
-                        # Rear saddle mantle: V cascades smoothly backward & downward over tail base
-                        u_loc = 0.5 + (co.x / max(dx, 1e-4))
-                        v_loc = 1.0 - (co.y - 0.02) / max(max_y - 0.02, 1e-4)
-                elif p.uv_mode == "tube":
-                    ang = math.atan2(co.x, co.z - cz)
-                    u_loc = 0.5 + ang / (2.0 * math.pi)
-                    v_loc = (co.y - min_y) / dy
-                elif p.uv_mode == "wing":
-                    u_loc = (co.z - min_z) / dz
-                    v_loc = (co.y - min_y) / dy
-                elif p.uv_mode == "feather":
-                    u_loc = (co.x - min_x) / dx if dx >= dz else (co.z - min_z) / dz
-                    v_loc = (co.y - min_y) / dy
-                elif m_idx == 1:
-                    u_loc = (co.x - min_x) / dx
-                    v_loc = 1.0 - (co.y - min_y) / dy
-                else:
-                    u_loc = (co.y - min_y) / dy
-                    v_loc = (co.z - min_z) / dz
-                u_c = 0.008 + max(0.0, min(1.0, u_loc)) * 0.984
-                v_c = 0.008 + max(0.0, min(1.0, v_loc)) * 0.984
-                uv_layer.data[li].uv = (u_c, v_c)
-
-
-def _paint_color_0(mesh_obj: bpy.types.Object, variant: str = "rooster") -> None:
-    """Write COLOR_0 (R=muscle, G=jiggle, B=piloerection, A=1.0) in [0, 1]."""
-    mesh = mesh_obj.data
-    col_attr = mesh.color_attributes.new(name="COLOR_0", type="FLOAT_COLOR", domain="POINT")
-    mesh.color_attributes.active_color_index = 0
-    v_mat = [3] * len(mesh.vertices)
-    for poly in mesh.polygons:
-        for vi in poly.vertices:
-            v_mat[vi] = poly.material_index
-
-    z_cmb, z_wat = (0.382, 0.352) if variant == "hen" else (0.450, 0.408)
-    z_bel, z_bak = (0.18, 0.23) if variant == "hen" else (0.21, 0.27)
-    for i, v in enumerate(mesh.vertices):
-        m = v_mat[i]
-        co = v.co
-        r_mus = g_jig = b_pil = 0.0
-        if m == 0:
-            g_jig = 0.92 if (co.z > z_cmb or co.z < z_wat) else 0.35
-        elif m == 2:
-            r_mus, b_pil = 0.35, 0.90
-        elif m == 3:
-            r_mus = 0.85 if (co.y < -0.02 or co.z < z_bel + 0.01) else 0.45
-            g_jig = 0.55 if co.z < z_bel else 0.15
-            b_pil = 0.50 if co.z > z_bak else 0.15
-        elif m == 4:
-            r_mus = 0.70 if co.y < 0.02 else 0.25
-            b_pil = 0.40
-        elif m == 5:
-            b_pil, g_jig = 0.85, 0.30
-        elif m == 6:
-            r_mus = 0.20
-        col_attr.data[i].color = (r_mus, g_jig, b_pil, 1.0)
-
-
-def _join_parts(parts: list[PartSpec], variant: str = "rooster") -> tuple[bpy.types.Object, list[str]]:
-    """Join all watertight shells into one SkinnedMesh while tracking per-vertex rig group."""
+def _join_and_pack_atlas(parts: list[PartSpec], variant: str) -> tuple[bpy.types.Object, list[str], np.ndarray]:
+    """Join all parts, pack all slot-0 UVs into 1 non-overlapping 2K atlas, and track per-poly atlas part ID."""
     vert_groups: list[str] = []
+    poly_atlas_ids: list[int] = []
+
+    # Prepare 3 placeholder materials so join preserves exact slot indices 0, 1, 2
+    placeholders = [bpy.data.materials.new(name=f"_ph_{n}") for n in ATLAS_MAT_NAMES]
     for p in parts:
+        slot, aid = _part_slot_and_atlas_id(p.name)
+        p.obj.data.materials.clear()
+        for m in placeholders:
+            p.obj.data.materials.append(m)
+        for poly in p.obj.data.polygons:
+            poly.material_index = slot
         vert_groups.extend([p.rig_group] * len(p.obj.data.vertices))
+        poly_atlas_ids.extend([aid] * len(p.obj.data.polygons))
+
     bpy.ops.object.select_all(action="DESELECT")
     for p in parts:
         p.obj.select_set(True)
@@ -206,16 +238,63 @@ def _join_parts(parts: list[PartSpec], variant: str = "rooster") -> tuple[bpy.ty
     label = "AvianHen" if variant == "hen" else "AvianRooster"
     joined.name = label
     joined.data.name = f"{label}Mesh"
+
+    # Ground exact min Z to 0.000m BEFORE baking 3D atlas positions
     min_z = min(v.co.z for v in joined.data.vertices)
     if abs(min_z) > 1e-6:
         for v in joined.data.vertices:
             v.co.z -= min_z
     joined.data.update()
-    return joined, vert_groups
+
+    for d in joined.data.uv_layers.active.data:
+        d.uv.x = max(0.005, min(0.995, d.uv.x))
+        d.uv.y = max(0.005, min(0.995, d.uv.y))
+
+    for ph in placeholders:
+        bpy.data.materials.remove(ph)
+    return joined, vert_groups, np.array(poly_atlas_ids, dtype=np.int16)
+
+
+def _extract_atlas_triangles(mesh_obj: bpy.types.Object, poly_atlas_ids: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extract triangulated UV, 3D pos, and atlas part ID for all slot-0 triangles."""
+    mesh = mesh_obj.data
+    mesh.calc_loop_triangles()
+    uv_data = mesh.uv_layers.active.data
+    verts = mesh.vertices
+    tris = [lt for lt in mesh.loop_triangles if poly_atlas_ids[lt.polygon_index] >= 0]
+    n = len(tris)
+    tri_uv = np.empty((n, 3, 2), dtype=np.float32)
+    tri_pos = np.empty((n, 3, 3), dtype=np.float32)
+    tri_part = np.empty((n,), dtype=np.int16)
+    for i, lt in enumerate(tris):
+        tri_part[i] = poly_atlas_ids[lt.polygon_index]
+        for k in range(3):
+            li = lt.loops[k]
+            vi = lt.vertices[k]
+            uv = uv_data[li].uv
+            co = verts[vi].co
+            tri_uv[i, k, 0], tri_uv[i, k, 1] = uv.x, uv.y
+            tri_pos[i, k, 0], tri_pos[i, k, 1], tri_pos[i, k, 2] = co.x, co.y, co.z
+    return tri_uv, tri_pos, tri_part
+
+
+def _paint_color_0(mesh_obj: bpy.types.Object, variant: str = "rooster") -> None:
+    """Write COLOR_0 (R=muscle, G=jiggle, B=piloerection, A=1.0) in [0, 1]."""
+    mesh = mesh_obj.data
+    col_attr = mesh.color_attributes.new(name="COLOR_0", type="FLOAT_COLOR", domain="POINT")
+    mesh.color_attributes.active_color_index = 0
+    z_col = 0.256 if variant == "hen" else 0.294
+    z_cmb = 0.380 if variant == "hen" else 0.448
+    for i, v in enumerate(mesh.vertices):
+        co = v.co
+        r_mus = 0.75 if (co.z < z_col and co.z > 0.11) else 0.30
+        g_jig = 0.90 if (co.z > z_cmb or (co.y < -0.145 and co.z < z_cmb - 0.04)) else 0.20
+        b_pil = 0.85 if (co.z >= z_col or co.y > 0.10) else 0.35
+        col_attr.data[i].color = (r_mus, g_jig, b_pil, 1.0)
 
 
 def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str, Any]]) -> None:
-    """Embed plumb_rig_contract, bob_material_physical, Horizon AO occlusionTexture, anisotropyTexture, and 4 KHR extensions."""
+    """Embed plumb_rig_contract, bob_material_physical, Horizon AO occlusionTexture, anisotropyTexture, and KHR optics."""
     raw = glb_path.read_bytes()
     magic, version, _ = struct.unpack("<4sII", raw[:12])
     jlen, jtype = struct.unpack("<II", raw[12:20])
@@ -241,42 +320,48 @@ def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str
     for mat in gltf.get("materials", []):
         mname = str(mat.get("name", ""))
         extras = mat.setdefault("extras", {})
-        if mname in ZONE_IDS:
-            extras["bob_material_zone"] = ZONE_IDS[mname]
-        c_info = cooked.get(mname)
-        extras["bob_material_physical"] = c_info["physical"] if c_info else PHYSICAL_PROFILE
-        if c_info and c_info.get("optics"):
-            extras["bob_material_optics"] = c_info["optics"]
         pbr = mat.setdefault("pbrMetallicRoughness", {})
-        if mname in bcf_map:
-            pbr["baseColorFactor"] = bcf_map[mname]
         mr_tex = pbr.get("metallicRoughnessTexture")
         if isinstance(mr_tex, dict) and "index" in mr_tex:
             mat["occlusionTexture"] = {"index": mr_tex["index"], "strength": 1.0}
 
-        aniso_tex_idx: int | None = None
-        aniso_path = c_info.get("anisotropy") if c_info else None
-        if isinstance(aniso_path, Path) and aniso_path.is_file() and float((c_info.get("optics") or {}).get("anisotropy", 0.0)) > 1e-4:
-            if (rem := len(bin_buf) % 4):
-                bin_buf.extend(b"\x00" * (4 - rem))
-            a_bytes = aniso_path.read_bytes()
-            bv_idx = len(views)
-            views.append({"buffer": 0, "byteOffset": len(bin_buf), "byteLength": len(a_bytes)})
-            bin_buf.extend(a_bytes)
-            img_idx = len(images)
-            images.append({"name": f"{variant}_{mname}_anisotropy", "mimeType": "image/png", "bufferView": bv_idx})
-            aniso_tex_idx = len(textures)
-            tex_obj: dict[str, Any] = {"source": img_idx}
-            if sampler_idx is not None:
-                tex_obj["sampler"] = sampler_idx
-            textures.append(tex_obj)
-
-        mat_exts = build_khr_extensions_for_mat(mname, (c_info.get("optics") if c_info else None) or {}, aniso_tex_idx)
-        if mat_exts:
-            exts = mat.setdefault("extensions", {})
+        if mname == "corpo_atlas_2k":
+            extras["bob_material_zone"] = "corpo_peito_dorso_coxa"
+            extras["bob_material_physical"] = PHYSICAL_PROFILE
+            # Subtle warm matte-velvet sheen (NEVER white/silver blowout or wet black leather!)
+            mat.setdefault("extensions", {})["KHR_materials_sheen"] = {
+                "sheenColorFactor": [0.14, 0.11, 0.09] if variant == "rooster" else [0.18, 0.14, 0.11],
+                "sheenRoughnessFactor": 0.80,
+            }
+            used_exts.add("KHR_materials_sheen")
+        elif mname == "cauda_iridescente":
+            c_info = cooked["cauda_foice"]
+            extras["bob_material_zone"] = "cauda_foices"
+            extras["bob_material_physical"] = c_info["physical"]
+            pbr["baseColorFactor"] = bcf_map["cauda_foice"]
+            aniso_tex_idx: int | None = None
+            aniso_p = c_info.get("anisotropy")
+            if isinstance(aniso_p, Path) and aniso_p.is_file():
+                if (rem := len(bin_buf) % 4):
+                    bin_buf.extend(b"\x00" * (4 - rem))
+                a_bytes = aniso_p.read_bytes()
+                bv_idx = len(views)
+                views.append({"buffer": 0, "byteOffset": len(bin_buf), "byteLength": len(a_bytes)})
+                bin_buf.extend(a_bytes)
+                img_idx = len(images)
+                images.append({"name": f"{variant}_cauda_anisotropy", "mimeType": "image/png", "bufferView": bv_idx})
+                aniso_tex_idx = len(textures)
+                textures.append({"source": img_idx, **({"sampler": sampler_idx} if sampler_idx is not None else {})})
+            mat_exts = build_khr_extensions_for_mat("cauda_foice", c_info.get("optics") or {}, aniso_tex_idx)
             for ek, ev in mat_exts.items():
-                exts[ek] = ev
+                mat.setdefault("extensions", {})[ek] = ev
                 used_exts.add(ek)
+        elif mname == "olho_cornea":
+            c_info = cooked["olho_cornea"]
+            extras["bob_material_zone"] = "bico_unhas_esporas"
+            extras["bob_material_physical"] = c_info["physical"]
+            mat.setdefault("extensions", {})["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.04}
+            used_exts.add("KHR_materials_clearcoat")
 
     if (rem := len(bin_buf) % 4):
         bin_buf.extend(b"\x00" * (4 - rem))
@@ -285,37 +370,50 @@ def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str
         gltf["extensionsUsed"] = sorted(used_exts)
 
     jbytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
-    pad = (4 - (len(jbytes) % 4)) % 4
-    jbytes += b" " * pad
+    jbytes += b" " * ((4 - (len(jbytes) % 4)) % 4)
     total_len = 12 + 8 + len(jbytes) + 8 + len(bin_buf)
-    out = (
-        struct.pack("<4sII", magic, version, total_len)
-        + struct.pack("<II", len(jbytes), jtype)
-        + jbytes
-        + struct.pack("<II", len(bin_buf), btype)
-        + bytes(bin_buf)
+    glb_path.write_bytes(
+        struct.pack("<4sII", magic, version, total_len) + struct.pack("<II", len(jbytes), jtype) + jbytes
+        + struct.pack("<II", len(bin_buf), btype) + bytes(bin_buf)
     )
-    glb_path.write_bytes(out)
 
 
 def main() -> int:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    ap = argparse.ArgumentParser(description="Build canonical avian PBR GLB in Blender 5.3")
-    ap.add_argument("--variant", choices=("rooster", "hen"), default="rooster", help="Avian variant to generate")
-    ap.add_argument("--res", type=int, default=512, choices=(256, 512, 1024), help="Cooked PBR texture resolution")
-    ap.add_argument("--out", type=Path, required=True, help="Output .glb path")
-    ap.add_argument("--blend", type=Path, default=None, help="Optional .blend debug output")
+    ap = argparse.ArgumentParser(description="Build canonical avian 2K-Atlas PBR GLB in Blender 5.3")
+    ap.add_argument("--variant", choices=("rooster", "hen"), default="rooster")
+    ap.add_argument("--res", type=int, default=512, choices=(256, 512, 1024))
+    ap.add_argument("--atlas-res", type=int, default=2048, choices=(1024, 2048))
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--blend", type=Path, default=None)
     args = ap.parse_args(argv)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    cook_tmp = args.out.parent / f"_gate2_cook_{args.variant}"
+    cook_tmp = args.out.parent / f"_atlas_cook_{args.variant}"
     cooked = cook_avian_zone_maps(args.variant, cook_tmp, res=args.res)
 
-    mats = build_materials(cooked, variant=args.variant)
-    parts = build_all_avian_parts(mats, variant=args.variant)
-    _assign_part_uvs(parts, variant=args.variant)
-    mesh_obj, vert_groups = _join_parts(parts, variant=args.variant)
+    # Build geometry with temporary dummy material slots, unwrap with hidden seams, and pack 1 Atlas
+    dummy_mats = [bpy.data.materials.new(name=f"_tmp_{i}") for i in range(8)]
+    parts = build_all_avian_parts(dummy_mats, variant=args.variant)
+    for p in parts:
+        _assign_analytical_atlas_uvs(p, variant=args.variant)
+    mesh_obj, vert_groups, poly_atlas_ids = _join_and_pack_atlas(parts, variant=args.variant)
+    for dm in dummy_mats:
+        bpy.data.materials.remove(dm)
+
+    # Rasterize 3D-to-UV 2048x2048 Atlas with height_blend & per-zone optical roughness masks
+    tri_uv, tri_pos, tri_part = _extract_atlas_triangles(mesh_obj, poly_atlas_ids)
+    atlas_maps = bake_avian_atlas(tri_uv, tri_pos, tri_part, cooked, args.variant, cook_tmp / "atlas", res=args.atlas_res)
+
+    # Assign final 3 clean PBR materials in-place (preserving exact per-polygon material_index 0, 1, 2!)
+    mats = _build_3_materials(atlas_maps, cooked, variant=args.variant)
+    saved_idx = [poly.material_index for poly in mesh_obj.data.polygons]
+    mesh_obj.data.materials.clear()
+    for m in mats:
+        mesh_obj.data.materials.append(m)
+    mesh_obj.data.polygons.foreach_set("material_index", saved_idx)
+
     _paint_color_0(mesh_obj, variant=args.variant)
     add_morph_targets(mesh_obj, variant=args.variant)
     arm_obj = build_armature(variant=args.variant)
@@ -344,7 +442,7 @@ def main() -> int:
     )
     _patch_glb_contract(args.out, args.variant, cooked)
     shutil.rmtree(cook_tmp, ignore_errors=True)
-    print(f"[build_avian_base:{args.variant}] exported {args.out} ({args.out.stat().st_size} bytes)")
+    print(f"[build_avian_base:{args.variant}] exported 2K-atlas GLB {args.out} ({args.out.stat().st_size} bytes)")
     return 0
 
 

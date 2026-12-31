@@ -126,19 +126,19 @@ def _write_eye_pbr_maps(zdir: Path, size: int = 256) -> dict[str, Any]:
             vx = (x + 0.5) / size - 0.5
             r = math.hypot(vx, vy) * 2.0  # 0 at center, 1 at rim
             ang = math.atan2(vy, vx)
-            if r < 0.28:
+            if r < 0.22:
                 # Jet-black sharp pupil
                 cr, cg, cb = 6, 6, 8
-            elif r < 0.31:
-                t = (r - 0.28) / 0.03
-                cr, cg, cb = int(6 + 195 * t), int(6 + 85 * t), int(8 + 10 * t)
-            elif r < 0.72:
+            elif r < 0.25:
+                t = (r - 0.22) / 0.03
+                cr, cg, cb = int(6 + 215 * t), int(6 + 100 * t), int(8 + 10 * t)
+            elif r < 0.84:
                 # Radiant amber-orange avian iris with radial fibrous stroma
-                u = (r - 0.31) / 0.41
+                u = (r - 0.25) / 0.59
                 fib = 0.88 + 0.12 * math.sin(ang * 28.0 + math.sin(ang * 7.0) * 1.4) * math.cos(r * 18.0)
-                limbus = 1.0 - 0.55 * max(0.0, (u - 0.72) / 0.28)
-                cr = int(min(255, max(0, (238 - 42 * u) * fib * limbus)))
-                cg = int(min(255, max(0, (124 - 46 * u) * fib * limbus)))
+                limbus = 1.0 - 0.52 * max(0.0, (u - 0.74) / 0.26)
+                cr = int(min(255, max(0, (245 - 40 * u) * fib * limbus)))
+                cg = int(min(255, max(0, (132 - 48 * u) * fib * limbus)))
                 cb = int(min(255, max(0, (18 + 8 * (1.0 - u)) * fib * limbus)))
             else:
                 # Dark scleral/limbal rim tucked inside eyelid
