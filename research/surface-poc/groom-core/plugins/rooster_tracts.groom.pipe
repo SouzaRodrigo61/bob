@@ -1,0 +1,11 @@
+// Plumb Groom Core v2 — Plugin 2: Heritage Rooster (Multiscale Micro-Fiber BSDF + MODE_ORDERED_TRACTS)
+groom("avian_rooster_tracts_v2")
+  |> mode = "ordered_tracts"
+  |> shell_count = 0
+  |> marschner = (0.34, 0.14, 0.22, 0.34)
+  |> dual_sss = (0.52, 0.22, 0.20, 1.45)
+  |> micro_irid = (118.0, 0.82, 0.0, 0.25)
+  |> wind_params = (0.006, -0.002, -0.014, 1.7)
+  |> dom_z_params = (0.048, 0.002, 0.010, 0.0)
+  |> light_dir_sun = (-0.52, 0.68, 0.52, 1.95)
+  |> light_col_amb = (1.04, 0.94, 0.84, 0.56)

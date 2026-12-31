@@ -1,0 +1,11 @@
+// Plumb Groom Core v2 — Plugin 3: BioForm Continuous Hair Strands (MODE_STRAND_CURVES)
+groom("bioform_hair_strands_v2")
+  |> mode = "strand_curves"
+  |> shell_count = 0
+  |> marschner = (0.46, 0.28, 0.34, 0.28)
+  |> dual_sss = (0.52, 0.28, 0.34, 1.55)
+  |> micro_irid = (48.0, 0.0, 0.0, 0.15)
+  |> wind_params = (0.022, -0.004, -0.014, 2.1)
+  |> dom_z_params = (0.042, 0.002, 0.012, 0.0)
+  |> light_dir_sun = (0.56, 0.70, 0.44, 1.95)
+  |> light_col_amb = (1.04, 0.96, 0.88, 0.62)
