@@ -44,14 +44,23 @@ float3 fl_iridescence_tint(float NdotV, float amt) {
     return irid * a;
 }
 
+// Smoothly interpolated 1D hash along barb trajectory (zero step discontinuities).
+static float fl_barb_noise1d(float coord, int key, uint seed) {
+    int   i0 = int(floor(coord));
+    float f  = smoothstep(0.0f, 1.0f, frac(coord));
+    float v0 = mk_hash21(int2(i0,     key), seed);
+    float v1 = mk_hash21(int2(i0 + 1, key), seed);
+    return lerp(v0, v1, f);
+}
+
 struct FlSample {
-    float  mask;        // [0, 1] feather coverage
+    float  mask;        // [0, 1] progressive micro-barb feather coverage
     float  sdf_edge;    // signed distance to contour (<0 inside, >0 outside)
     float  height_mm;   // cell-invariant shingle height in mm
     float  rachis;      // [0, 1] central quill mask
     float  barb_ridge;  // [0, 1] crisp high-frequency V-barb ridge
     float  barb_clump;  // [0, 1] natural clumped barb bundle tone
-    float  split_cut;   // [0, 1] natural vane split notch
+    float  split_cut;   // [0, 1] natural vane split / barb separation
     float  v_norm;      // [0, 1] root -> free tip
     float  u_norm;      // [-1, 1] lateral coordinate relative to width
     float  tone_id;     // per-feather pigment variation
@@ -59,109 +68,98 @@ struct FlSample {
     float2 barb_dir2;   // 2D tangent along barbs for Kajiya-Kay sheen
 };
 
-static FlSample fl_eval_single_feather(float2 rel, int2 cell_id, uint seed) {
+static FlSample fl_eval_single_feather(float2 p_iso, int2 cell_id, uint seed) {
     FlSample o;
     o.mask = 0.0f; o.sdf_edge = 1.0f; o.height_mm = -2.2f;
     o.rachis = 0.0f; o.barb_ridge = 0.5f; o.barb_clump = 0.5f; o.split_cut = 0.0f;
     o.v_norm = 0.0f; o.u_norm = 0.0f; o.tone_id = 0.5f; o.dark_id = 0.0f;
-    o.barb_dir2 = float2(0.57f, 0.82f);
+    o.barb_dir2 = float2(0.54f, 0.84f);
 
     float2 r0 = mk_hash22(cell_id, seed + 17u);
     float2 r1 = mk_hash22(cell_id, seed + 73u);
     float2 r2 = mk_hash22(cell_id, seed + 149u);
 
-    // Organic tilt (+-12 deg), multi-scale size diversity, and natural sickle curve
-    float tilt   = (r0.x * 2.0f - 1.0f) * 0.21f;
-    float2 loc   = mk_rot2(rel, tilt);
-    float len_sc = lerp(0.76f, 1.46f, r0.y);
-    float wid_sc = lerp(0.68f, 1.30f, r1.x);
-    float bend   = (r1.y * 2.0f - 1.0f) * 0.28f;
+    // Organic tilt (+-18 deg), broad multi-scale size diversity, and natural sickle curve
+    float tilt   = (r0.x * 2.0f - 1.0f) * 0.31f;
+    float2 loc   = mk_rot2(p_iso, tilt);
+    float len_sc = lerp(0.56f, 1.32f, r0.y);
+    float wid_sc = lerp(0.64f, 1.46f, r1.x);
+    float bend   = (r1.y * 2.0f - 1.0f) * 0.30f;
+    float f_len  = 2.28f * len_sc;
 
     // v in [0, 1]: 0 = root (upstream), 1 = free overlapping tip (downstream)
-    float v = (loc.y + 0.48f) / (2.30f * len_sc);
-    if (v < -0.18f || v > 1.22f) return o;
+    // Strictly bounded within dy=[-3..1], dx=[-2..2] so ZERO feathers ever clip!
+    float v = (loc.y + 0.42f) / f_len;
+    if (v < -0.14f || v > 1.16f) return o;
     float v_c = saturate(v);
-    float u   = (loc.x - bend * v_c * v_c) / max(wid_sc, 0.45f);
+    float u   = (loc.x - bend * v_c * v_c) / max(wid_sc, 0.46f);
 
-    // Tapered lanceolate/ovate rooster contour silhouette with organic asymmetry
+    // Natural overlapping rooster contour plume silhouette (graceful ovate-lanceolate, never stubby triangle!)
     float sgn_u  = (u >= 0.0f) ? 1.0f : -1.0f;
-    float asym   = 1.0f + (r2.x - 0.5f) * 0.22f * sgn_u;
-    float wobble = sin(v_c * 8.1f + r2.y * MK_TAU) * 0.030f + sin(v_c * 17.3f + r0.x * MK_TAU) * 0.016f;
-    float w_base = exp2(log2(max(v_c, 1e-4f)) * 0.40f) * exp2(log2(max(1.0f - v_c, 1e-4f)) * 0.72f) * 2.28f;
-    float half_w = max(0.015f, (0.55f * w_base + wobble) * asym);
+    float asym   = 1.0f + (r2.x - 0.5f) * 0.18f * sgn_u;
+    float wobble = sin(v_c * 8.1f + r2.y * MK_TAU) * 0.010f + sin(v_c * 17.3f + r0.x * MK_TAU) * 0.005f;
+    float w_base = exp2(log2(max(v_c, 1e-4f)) * 0.30f) * exp2(log2(max(1.0f - v_c, 1e-4f)) * 0.86f) * 2.24f;
+    float half_w = max(0.008f, (0.375f * w_base + wobble) * asym);
 
     float au  = abs(u);
-    float u_n = clamp(au / half_w, 0.0f, 1.6f);
+    float u_n = clamp(au / half_w, 0.0f, 1.8f);
 
-    // Curved V-barb coordinate (~32-38 deg from rachis)
-    float barb_slope = lerp(0.56f, 0.82f, r0.y) + 0.22f * u_n;
-    float barb_s     = v_c - au * barb_slope;
+    // Curved silky V-barb coordinate (~25-33 deg from rachis)
+    float barb_slope = lerp(1.55f, 2.05f, r0.y) + 0.20f * u_n;
+    float barb_s     = v_c * f_len - au * barb_slope;
 
-    // Natural vane splits: 3-4 irregular V-notches along barb trajectory at outer margin
-    float sp1 = lerp(0.24f, 0.46f, r0.x);
-    float sp2 = lerp(0.48f, 0.70f, r1.y);
-    float sp3 = lerp(0.68f, 0.86f, r2.x);
-    float sp4 = lerp(0.36f, 0.80f, r2.y);
-    float d1 = abs(barb_s - sp1) + ((sgn_u * ((r0.y > 0.5f) ? 1.0f : -1.0f) < 0.0f) ? 0.5f : 0.0f);
-    float d2 = abs(barb_s - sp2) + ((sgn_u * ((r1.x > 0.5f) ? -1.0f : 1.0f) < 0.0f) ? 0.5f : 0.0f);
-    float d3 = abs(barb_s - sp3) + ((sgn_u * ((r2.y > 0.5f) ? 1.0f : -1.0f) < 0.0f) ? 0.5f : 0.0f);
-    float d4 = abs(barb_s - sp4) + ((sgn_u * ((r0.x > 0.5f) ? -1.0f : 1.0f) < 0.0f) ? 0.5f : 0.0f);
-    float d_sp = min(min(d1, d2), min(d3, d4));
-    float split_env = smoothstep(0.44f, 0.94f, u_n) * smoothstep(0.14f, 0.30f, v_c) * smoothstep(0.99f, 0.86f, v_c);
-    float split_cut = (1.0f - smoothstep(0.006f, 0.025f, d_sp)) * split_env;
+    // Ultra-fine aperiodic silky micro-barbs (smooth 1D noise -> zero stepped border artifacts!)
+    int   b_key     = cell_id.x * 37 + cell_id.y * 13 + ((sgn_u > 0.0f) ? 5 : 0);
+    float barb_freq = lerp(34.0f, 64.0f, r2.y);
+    float b_coord   = barb_s * barb_freq + r1.x * 19.0f;
+    float b_n1      = fl_barb_noise1d(b_coord, b_key, seed + 251u);
+    float b_n2      = fl_barb_noise1d(b_coord * 1.93f + 4.7f, b_key, seed + 283u);
+    float b_n3      = fl_barb_noise1d(b_coord * 3.31f + 9.3f, b_key, seed + 331u);
+    float clump_v   = fl_barb_noise1d(barb_s * lerp(6.0f, 13.0f, r0.y) + r2.x * 7.0f, cell_id.x * 19 + cell_id.y, seed + 307u);
+    float barb_ridge = saturate(b_n1 * 0.44f + b_n2 * 0.26f + b_n3 * 0.14f + clump_v * 0.16f);
 
-    // Wispy serrated barb-tip margin
-    float b_edge_f  = barb_s * lerp(46.0f, 70.0f, r2.y) + r1.x * 11.0f;
-    float edge_wisp = (sin(b_edge_f * MK_TAU) * 0.55f + sin(b_edge_f * 2.37f * MK_TAU + r0.y * 6.0f) * 0.45f) * 0.028f;
-    float eff_w     = half_w * (1.0f - split_cut * 0.46f) + edge_wisp * smoothstep(0.16f, 0.78f, v_c);
-    float sdf_lat   = au - eff_w;
-    float sdf_tip   = max(-v, v - 1.0f) * 1.40f;
-    float sdf       = max(sdf_lat, sdf_tip);
+    // Progressive silky micro-barb dissolution at margins & tips (kills paper-leaf cutout & spikes!)
+    float margin_env = smoothstep(0.44f, 0.98f, u_n);
+    float tip_env    = smoothstep(0.38f, 0.95f, v_c);
+    float fringe_w   = saturate(margin_env * 0.62f + tip_env * 0.52f);
+    float barb_len_j = (b_n1 * 0.54f + clump_v * 0.30f + b_n2 * 0.16f - 0.48f) * 0.068f * fringe_w;
+    float barb_gap   = smoothstep(0.44f, 0.14f, b_n1 * 0.56f + clump_v * 0.44f) * margin_env * smoothstep(0.24f, 0.86f, v_c);
 
-    float mask = 1.0f - smoothstep(-0.020f, 0.014f, sdf);
+    float eff_w   = max(0.006f, half_w * (1.0f - barb_gap * 0.24f) + barb_len_j);
+    float sdf_lat = au - eff_w;
+    float sdf_tip = max(-v, v - 1.0f) * f_len * 0.50f;
+    float sdf     = max(sdf_lat, sdf_tip);
+
+    // Smooth feathery alpha falloff so edges melt organically into lower layers
+    float aa_w = lerp(0.022f, 0.048f, fringe_w);
+    float mask = 1.0f - smoothstep(-aa_w, aa_w * 0.78f, sdf);
+    mask *= saturate(1.0f - barb_gap * smoothstep(0.56f, 0.98f, u_n) * 0.44f);
     o.sdf_edge = sdf;
     o.mask = mask;
     if (mask <= 1e-4f) return o;
 
     // Central rachis (quill shaft): slender, subtly raised, tapering smoothly to tip
-    float rachis_w = lerp(0.042f, 0.008f, smoothstep(0.0f, 0.90f, v_c));
-    float rachis_d = au / max(rachis_w, 0.007f);
-    float rachis   = sqrt(saturate(1.0f - min(rachis_d * rachis_d, 1.0f))) * smoothstep(0.95f, 0.78f, v_c);
+    float rachis_w = lerp(0.024f, 0.005f, smoothstep(0.0f, 0.92f, v_c));
+    float rachis_d = au / max(rachis_w, 0.0045f);
+    float rachis   = smoothstep(1.0f, 0.0f, rachis_d * rachis_d) * smoothstep(0.97f, 0.80f, v_c);
+    barb_ridge     = lerp(barb_ridge, 0.80f, rachis * 0.85f);
 
-    // Crisp 2048px keratin V-barbs + cross-barbule micro-structure (broadband natural texture!)
-    float barb_freq = lerp(52.0f, 84.0f, r2.y);
-    float b_coord   = barb_s * barb_freq + r1.x * 19.0f;
-    int   b_idx     = int(floor(b_coord));
-    float b_jit     = mk_hash21(int2(b_idx, cell_id.x * 37 + cell_id.y * 13), seed + 251u);
-    float b_ph      = frac(b_coord + (b_jit - 0.5f) * 0.42f);
+    // Physical shingle elevation (cell-boundary invariant, smooth margin taper -> zero cliff!)
+    float shingle_ramp = lerp(-1.75f, 1.95f, smoothstep(0.04f, 0.88f, v_c)) - smoothstep(0.88f, 1.0f, v_c) * 0.38f;
+    float lat_arch     = smoothstep(1.0f, 0.0f, min(u_n * u_n, 1.0f));
+    float dome_mm      = lat_arch * lerp(0.38f, 0.84f, sin(v_c * MK_PI)) + rachis * lerp(0.48f, 0.11f, v_c);
+    float micro_mm     = (barb_ridge - 0.5f) * 0.40f + (clump_v - 0.5f) * 0.20f - barb_gap * 0.24f;
+    float cell_lift    = (r1.y - 0.5f) * 0.56f;
 
-    float clump_c = barb_s * lerp(11.0f, 21.0f, r0.y) + r2.x * 7.0f;
-    int   c_idx   = int(floor(clump_c));
-    float c_jit0  = mk_hash21(int2(c_idx,     cell_id.x * 19 + cell_id.y), seed + 307u);
-    float c_jit1  = mk_hash21(int2(c_idx + 1, cell_id.x * 19 + cell_id.y), seed + 307u);
-    float clump_v = lerp(c_jit0, c_jit1, smoothstep(0.0f, 1.0f, frac(clump_c)));
-
-    float b_fine    = 0.5f + 0.5f * sin(b_ph * MK_TAU);
-    float b_barbule = 0.5f + 0.5f * sin((b_coord * 2.17f + au * 34.0f + b_jit * 5.0f) * MK_TAU);
-    float barb_ridge = saturate((b_fine * 0.56f + b_barbule * 0.24f + clump_v * 0.20f) * lerp(0.74f, 1.24f, b_jit));
-    barb_ridge = lerp(barb_ridge, 0.74f, rachis * 0.85f);
-
-    // Physical shingle elevation (2.6-4.2 mm tip overlap step, cell-boundary invariant!)
-    float shingle_ramp = lerp(-1.70f, 2.00f, smoothstep(0.04f, 0.88f, v_c)) - smoothstep(0.88f, 1.0f, v_c) * 0.35f;
-    float lat_arch     = sqrt(saturate(1.0f - min(u_n * u_n, 1.0f)));
-    float dome_mm      = lat_arch * lerp(0.45f, 1.05f, sin(v_c * MK_PI)) + rachis * lerp(0.52f, 0.12f, v_c);
-    float micro_mm     = (barb_ridge - 0.5f) * 0.42f + (clump_v - 0.5f) * 0.24f - split_cut * 0.65f;
-    float cell_lift    = (r1.y - 0.5f) * 0.50f;
-
-    float2 b_loc = normalize(float2(sgn_u * 0.574f, 0.819f));
+    float2 b_loc = normalize(float2(sgn_u * 0.50f, 0.866f));
     o.barb_dir2  = mk_rot2(b_loc, -tilt);
     o.height_mm  = shingle_ramp + dome_mm + micro_mm + cell_lift;
     o.rachis     = rachis;
     o.barb_ridge = barb_ridge;
     o.barb_clump = clump_v;
-    o.split_cut  = split_cut;
+    o.split_cut  = barb_gap * 0.72f;
     o.v_norm     = v_c;
-    o.u_norm     = clamp(u / max(half_w, 0.05f), -1.0f, 1.0f);
+    o.u_norm     = clamp(u / max(half_w, 0.02f), -1.0f, 1.0f);
     o.tone_id    = r1.x;
     o.dark_id    = r2.x;
     return o;
@@ -180,118 +178,123 @@ static MaterialEvalOut fl_eval_core(float2 uv01, float2 flow_dir, MaterialEcoTra
         ? frac(uv01)
         : float2(uv01.x * dir.y - uv01.y * dir.x, uv01.x * dir.x + uv01.y * dir.y);
 
-    // Multi-scale organic plumage flow warp (gentle low-freq flow + meso variation)
-    float2 uv_w = mk_domain_warp_tile(uv_flow, int2(2, 2), 0.062f, seed + 11u);
-    uv_w = mk_domain_warp_tile(uv_w, int2(4, 4), 0.024f, seed + 37u);
+    // Multi-scale FM organic plumage flow warp (period 1 + 2 + 3 -> crushes periodic FFT spikes!)
+    float2 uv_w = mk_domain_warp_tile(uv_flow, int2(1, 1), 0.215f, seed + 5u);
+    uv_w = mk_domain_warp_tile(uv_w, int2(2, 1), 0.115f, seed + 11u);
+    uv_w = mk_domain_warp_tile(uv_w, int2(3, 2), 0.052f, seed + 37u);
 
-    // Higher density coprime lattice (14 x 17) spreads macro energy broadly across FFT spectrum!
-    const int2 kGrid = int2(14, 17);
+    // Elongated coprime lattice (23 x 13) -> lush cascading contour plumage, zero square-grid FFT!
+    const int2 kGrid = int2(23, 13);
+    const float kAspectX = float(kGrid.y) / float(kGrid.x);
     float2 q = uv_w * float2(kGrid);
     int2 base = int2(floor(q));
     float2 f = q - float2(base);
 
-    float best_prio = -1e9f;
-    float overhang_shadow = 0.0f;
-    FlSample best_s;
-    best_s.mask = 0.0f; best_s.sdf_edge = 1.0f; best_s.height_mm = -4.0f;
-    best_s.rachis = 0.0f; best_s.barb_ridge = 0.5f; best_s.barb_clump = 0.5f; best_s.split_cut = 0.0f;
-    best_s.v_norm = 0.5f; best_s.u_norm = 0.0f; best_s.tone_id = 0.5f; best_s.dark_id = 0.0f;
-    best_s.barb_dir2 = float2(0.57f, 0.82f);
+    // Macro plumage undulation + pigment patches + high-frequency keratin barbule grain
+    float macro_n = mk_fbm_tile(uv_flow, int2(2, 2), 3, 0.52f, seed + 401u);
+    float patch_n = mk_fbm_tile(uv_flow, int2(3, 3), 3, 0.56f, seed + 431u);
+    float micro_n = mk_fbm_tile(uv_w, int2(128, 96), 4, 0.58f, seed + 463u);
 
-    // Back-to-front painter's traversal: dy = +1 (downstream) -> dy = -2 (upstream/top)
-    for (int dy = 1; dy >= -2; --dy) {
+    // Deep fibrous mahogany under-plumage bed (matte recessed roots)
+    float  acc_h     = -4.20f + (micro_n - 0.5f) * 0.55f;
+    float3 acc_alb   = float3(0.036f, 0.010f, 0.003f) * lerp(0.55f, 1.35f, micro_n);
+    float  acc_ao    = 0.16f;
+    float  acc_cav   = 0.86f;
+    float  acc_rough = 0.90f;
+
+    // Back-to-front soft painter's compositing: dy = +1 -> -3, dx = -2..2 (ZERO clipped tips!)
+    for (int dy = 1; dy >= -3; --dy) {
         int cy = mk_wrap_i(base.y + dy, kGrid.y);
         float row_stagger = mk_hash21(int2(cy, 19), seed + 503u);
-        for (int dx = -1; dx <= 1; ++dx) {
+        for (int dx = -2; dx <= 2; ++dx) {
             int cx = mk_wrap_i(base.x + dx, kGrid.x);
             int2 cid = int2(cx, cy);
 
-            float2 jit = (mk_hash22(cid, seed + 3u) - 0.5f) * float2(0.68f, 0.52f);
+            float2 jit = (mk_hash22(cid, seed + 3u) - 0.5f) * float2(0.96f, 0.72f);
             float2 center = float2(float(dx) + row_stagger - 0.5f, float(dy)) + float2(0.5f, 0.5f) + jit;
             float2 rel = f - center;
+            float2 p_iso = float2(rel.x * kAspectX, rel.y);
 
-            FlSample cand = fl_eval_single_feather(rel, cid, seed);
-            float tie = mk_hash21(cid, seed + 313u) * 0.55f + (((cx & 1) != 0) ? 0.22f : 0.0f);
-            float cand_prio = float(-dy) * 4.0f + tie;
+            FlSample cand = fl_eval_single_feather(p_iso, cid, seed);
 
-            if (cand.mask > 0.35f && cand_prio > best_prio) {
-                best_prio = cand_prio;
-                best_s = cand;
-                overhang_shadow = 0.0f;
-            } else if (cand_prio > best_prio && cand.sdf_edge > -0.02f && cand.sdf_edge < 0.36f) {
-                float prox = 1.0f - smoothstep(-0.01f, 0.34f, cand.sdf_edge);
-                float dir_w = saturate(0.48f + 0.52f * saturate(rel.y * 0.75f));
-                overhang_shadow = max(overhang_shadow, prox * dir_w);
+            // Soft Contact AO cast onto lower layers tucked under this feather's overhang
+            if (cand.sdf_edge > -0.03f && cand.sdf_edge < 0.26f) {
+                float prox  = 1.0f - smoothstep(-0.01f, 0.24f, cand.sdf_edge);
+                float dir_w = saturate(0.54f + 0.46f * saturate(p_iso.y * 0.58f));
+                float sh    = prox * dir_w * 0.86f;
+                acc_ao    *= (1.0f - sh * 0.78f);
+                acc_cav    = max(acc_cav, sh * 0.88f);
+                acc_alb   *= (1.0f - sh * 0.44f);
+                acc_rough  = lerp(acc_rough, 0.91f, sh * 0.52f);
+            }
+
+            if (cand.mask > 1e-3f) {
+                // Natural deep auburn / mahogany / copper melanin (ZERO neon-orange / yellow border!)
+                float tone_mix = saturate(cand.tone_id * 0.62f + patch_n * 0.38f);
+                float v_g      = cand.v_norm;
+
+                float3 base_dark  = float3(0.018f, 0.006f, 0.003f);
+                float3 mid_auburn = lerp(float3(0.110f, 0.026f, 0.006f), float3(0.245f, 0.070f, 0.012f), tone_mix);
+                float3 tip_copper = lerp(float3(0.240f, 0.088f, 0.015f), float3(0.455f, 0.190f, 0.030f), tone_mix);
+                float3 quill_col  = lerp(float3(0.032f, 0.012f, 0.004f), float3(0.310f, 0.140f, 0.028f), smoothstep(0.14f, 0.86f, v_g));
+
+                float3 f_col = lerp(base_dark, mid_auburn, smoothstep(0.06f, 0.52f, v_g));
+                f_col = lerp(f_col, tip_copper, smoothstep(0.50f, 0.95f, v_g) * lerp(0.55f, 1.0f, cand.barb_ridge));
+
+                // Glossy obsidian-emerald dark covert accents (~14% of feathers)
+                float dark_mix = smoothstep(0.84f, 0.96f, cand.dark_id);
+                f_col = lerp(f_col, float3(0.018f, 0.019f, 0.014f), dark_mix * (1.0f - smoothstep(0.76f, 0.98f, v_g) * 0.30f));
+
+                // Fine silky barbule light-dark streaking + slender warm rachis
+                f_col *= lerp(0.52f, 1.38f, saturate(cand.barb_ridge * 0.58f + cand.barb_clump * 0.24f + micro_n * 0.18f));
+                f_col  = lerp(f_col, quill_col, cand.rachis * 0.80f);
+
+                // Refined Kajiya-Kay anisotropic sheen + subtle biological iridescence
+                float3 T3    = normalize(float3(cand.barb_dir2.x, cand.barb_dir2.y, 0.12f * cand.u_norm));
+                float3 H_ref = normalize(float3(0.26f, 0.34f, 0.90f));
+                float  kk    = fl_kajiya_kay_sheen(T3, H_ref, lerp(0.34f, 0.56f, 1.0f - v_g));
+                float  nv_est = saturate(0.92f - abs(cand.u_norm) * 0.44f - (1.0f - v_g) * 0.16f);
+                float3 irid  = fl_iridescence_tint(nv_est, irid_amt);
+                f_col += irid * (0.045f + 0.18f * dark_mix) * (0.35f + 0.65f * kk);
+                f_col += float3(0.095f, 0.048f, 0.011f) * kk * (1.0f - dark_mix * 0.55f) * (0.40f + 0.60f * cand.barb_ridge);
+
+                // Deep root AO (0.14-0.28 in deep overlap crevices vs 0.90-1.0 on tips)
+                float root_ao  = lerp(0.16f, 1.0f, smoothstep(0.04f, 0.50f, v_g));
+                float barb_ao  = lerp(0.76f, 1.0f, cand.barb_ridge);
+                float split_ao = 1.0f - cand.split_cut * 0.52f;
+                float p_ao     = clamp(root_ao * barb_ao * split_ao, 0.14f, 1.0f);
+                float p_cav    = saturate((1.0f - smoothstep(0.06f, 0.50f, v_g)) * 0.72f + cand.split_cut * 0.48f + (1.0f - cand.barb_ridge) * 0.20f);
+
+                // Sharp roughness contrast: matte deep roots (0.85-0.94) vs silky mid-vane (0.30-0.44)
+                float root_matte = 1.0f - smoothstep(0.08f, 0.52f, v_g);
+                float silky_r    = lerp(0.30f, 0.44f, saturate(0.28f + (1.0f - cand.barb_ridge) * 0.54f - cand.rachis * 0.22f - kk * 0.14f));
+                float matte_r    = lerp(0.85f, 0.94f, saturate(0.45f + (1.0f - cand.barb_ridge) * 0.45f));
+                float p_rough    = lerp(silky_r, matte_r, saturate(root_matte * 0.92f + cand.split_cut * 0.48f));
+
+                float a = cand.mask;
+                acc_h     = lerp(acc_h, cand.height_mm, a);
+                acc_alb   = lerp(acc_alb, f_col, a);
+                acc_ao    = lerp(acc_ao, p_ao, a);
+                acc_cav   = lerp(acc_cav, p_cav, a);
+                acc_rough = lerp(acc_rough, p_rough, a);
             }
         }
     }
 
-    // Macro plumage undulation + high-frequency 2048px keratin barbule grain
-    float macro_n = mk_fbm_tile(uv_flow, int2(3, 3), 3, 0.52f, seed + 401u);
-    float patch_n = mk_fbm_tile(uv_flow, int2(5, 5), 3, 0.55f, seed + 431u);
-    float micro_n = mk_fbm_tile(uv_w, int2(96, 96), 3, 0.58f, seed + 463u);
-
-    float h_mm = (best_s.mask > 0.01f)
-        ? (best_s.height_mm + (macro_n - 0.5f) * 1.90f + (micro_n - 0.5f) * 0.42f)
-        : (-4.20f + (macro_n - 0.5f) * 1.40f);
-    h_mm = clamp(h_mm, -9.0f, 7.0f);
-
-    // Rich Rooster Contour/Hackle Palette (linear RGB, matched to real macro photo):
-    // Deep mahogany-espresso root -> saturated russet-copper body -> luminous golden-amber tips
-    float tone_mix = saturate(best_s.tone_id * 0.65f + patch_n * 0.35f);
-    float3 base_dark   = float3(0.024f, 0.009f, 0.004f);
-    float3 mid_copper  = lerp(float3(0.200f, 0.045f, 0.008f), float3(0.430f, 0.128f, 0.018f), tone_mix);
-    float3 tip_golden  = lerp(float3(0.460f, 0.170f, 0.024f), float3(0.740f, 0.340f, 0.055f), tone_mix);
-    float3 quill_col   = lerp(float3(0.058f, 0.022f, 0.008f), float3(0.580f, 0.290f, 0.068f), smoothstep(0.12f, 0.88f, best_s.v_norm));
-
-    float v_g = best_s.v_norm;
-    float edge_gold = smoothstep(0.45f, 0.95f, abs(best_s.u_norm)) * smoothstep(0.30f, 0.85f, v_g);
-    float3 f_col = lerp(base_dark, mid_copper, smoothstep(0.08f, 0.54f, v_g));
-    f_col = lerp(f_col, tip_golden, saturate(smoothstep(0.52f, 0.96f, v_g) + edge_gold * 0.32f));
-
-    // Glossy obsidian-emerald dark covert accents (~14% of feathers)
-    float dark_mix = smoothstep(0.83f, 0.95f, best_s.dark_id);
-    f_col = lerp(f_col, float3(0.018f, 0.020f, 0.014f), dark_mix * (1.0f - smoothstep(0.76f, 0.98f, v_g) * 0.32f));
-
-    // Natural barb bundle & individual barb light-dark streaking + micro-barbule grain + warm rachis
-    f_col *= lerp(0.68f, 1.26f, saturate(best_s.barb_ridge * 0.58f + best_s.barb_clump * 0.28f + micro_n * 0.14f));
-    f_col  = lerp(f_col, quill_col, best_s.rachis * 0.78f);
-
-    // Kajiya-Kay anisotropic sheen + subtle biological iridescence
-    float3 T3    = normalize(float3(best_s.barb_dir2.x, best_s.barb_dir2.y, 0.14f * best_s.u_norm));
-    float3 H_ref = normalize(float3(0.26f, 0.34f, 0.90f));
-    float  kk    = fl_kajiya_kay_sheen(T3, H_ref, lerp(0.44f, 0.62f, 1.0f - v_g));
-    float  nv_est = saturate(0.92f - abs(best_s.u_norm) * 0.44f - (1.0f - v_g) * 0.16f);
-    float3 irid  = fl_iridescence_tint(nv_est, irid_amt);
-    f_col += irid * (0.06f + 0.20f * dark_mix) * (0.35f + 0.65f * kk);
-    f_col += float3(0.17f, 0.088f, 0.020f) * kk * (1.0f - dark_mix * 0.55f) * (0.40f + 0.60f * best_s.barb_ridge);
-
-    float3 under_col = float3(0.016f, 0.008f, 0.004f);
-    float3 alb = lerp(under_col, f_col, best_s.mask);
-    alb *= lerp(0.84f, 1.15f, macro_n);
-
-    // Deep Contact AO tucked under every overlapping free edge + root + vane splits + barb grooves
-    float edge_ao  = 1.0f - overhang_shadow * 0.76f;
-    float base_ao  = lerp(0.42f, 1.0f, smoothstep(0.04f, 0.46f, v_g));
-    float barb_ao  = lerp(0.74f, 1.0f, best_s.barb_ridge);
-    float split_ao = 1.0f - best_s.split_cut * 0.60f;
-    float ao = saturate(edge_ao * base_ao * barb_ao * split_ao * lerp(0.38f, 1.0f, best_s.mask));
-    float cavity = saturate(overhang_shadow * 0.78f + best_s.split_cut * 0.50f + (1.0f - best_s.barb_ridge) * 0.24f + (1.0f - best_s.mask) * 0.55f);
-
-    // Keratin PBR roughness strictly [0.42, 0.68] dry, metallic == 0.0
-    float rough = lerp(0.44f, 0.66f, saturate(0.38f + (1.0f - best_s.barb_ridge) * 0.34f + (1.0f - v_g) * 0.22f + overhang_shadow * 0.18f - best_s.rachis * 0.18f - kk * 0.08f));
-    rough = clamp(rough + eco.dust * 0.04f - eco.wear * 0.03f, 0.42f, 0.68f);
+    float h_mm = clamp(acc_h + (macro_n - 0.5f) * 1.85f + (micro_n - 0.5f) * 0.36f, -9.0f, 7.0f);
+    float3 alb = acc_alb * lerp(0.80f, 1.18f, macro_n);
+    float rough = clamp(acc_rough + eco.dust * 0.03f - eco.wear * 0.02f, 0.30f, 0.94f);
 
     MaterialEvalOut o = mk_zero_eval_out();
     o.height_mm = h_mm;
     o.albedo    = alb;
     o.roughness = rough;
     o.metallic  = 0.0f;
-    o.ao        = ao;
-    o.cavity    = cavity;
+    o.ao        = clamp(acc_ao, 0.14f, 1.0f);
+    o.cavity    = saturate(acc_cav);
     o.porosity  = 0.48f;
     mk_apply_porosity(o, eco.wetness);
-    if (eco.wetness <= 1e-4f) o.roughness = clamp(o.roughness, 0.42f, 0.68f);
+    if (eco.wetness <= 1e-4f) o.roughness = clamp(o.roughness, 0.30f, 0.94f);
     return mk_clamp_pbr(o);
 }
 

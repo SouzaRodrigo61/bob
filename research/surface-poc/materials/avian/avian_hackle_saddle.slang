@@ -69,16 +69,16 @@ static AhsPlumeSample ahs_eval_lanceolate(
     float2 r1 = mk_hash22(cell_id, seed + 73u);
     float2 r2 = mk_hash22(cell_id, seed + 149u);
 
-    // Piloerection splay (+-10 deg sleek -> +-22 deg combat; macro drape via domain warp)
-    float max_tilt = lerp(0.17f, 0.38f, pilo);
+    // Piloerection splay (+-14 deg sleek -> +-26 deg combat; natural organic flow)
+    float max_tilt = lerp(0.24f, 0.45f, pilo);
     float tilt     = (r0.x * 2.0f - 1.0f) * max_tilt;
     float2 loc     = mk_rot2(p_iso, tilt);
 
-    // Long, narrow lanceolate hackle proportions (~5:1), strictly bounded inside (dx=[-2,2], dy=[-3,1])
-    float len_sc    = lerp(0.68f, 1.24f, r0.y);
-    float wid_sc    = lerp(0.60f, 1.38f, r1.x) * lerp(1.0f, 0.88f, pilo * 0.45f);
-    float bend      = (r1.y * 2.0f - 1.0f) * lerp(0.16f, 0.28f, pilo);
-    float plume_len = 2.48f * len_sc;
+    // Lush overlapping lanceolate hackle proportions, strictly bounded inside (dx=[-2,2], dy=[-3,1])
+    float len_sc    = lerp(0.62f, 1.26f, r0.y);
+    float wid_sc    = lerp(0.70f, 1.44f, r1.x) * lerp(1.0f, 0.88f, pilo * 0.45f);
+    float bend      = (r1.y * 2.0f - 1.0f) * lerp(0.22f, 0.34f, pilo);
+    float plume_len = 2.40f * len_sc;
 
     float v = (loc.y + 0.42f) / plume_len;
     if (v < -0.10f || v > 1.12f) return o;
@@ -89,11 +89,11 @@ static AhsPlumeSample ahs_eval_lanceolate(
     float au    = abs(u);
     float sgn_u = (u >= 0.0f) ? 1.0f : -1.0f;
 
-    // Sharply pointed lanceolate silhouette: widest at v~0.20, long acuminate needle taper
-    float asym   = 1.0f + (r2.x - 0.5f) * 0.18f * sgn_u;
-    float wobble = sin(v_c * 8.3f + r2.y * MK_TAU) * 0.006f + sin(v_c * 16.9f + r0.x * MK_TAU) * 0.003f;
-    float w_prof = exp2(log2(max(v_c, 1e-4f)) * 0.28f) * exp2(log2(max(1.0f - v_c, 1e-4f)) * 1.12f) * 2.08f;
-    float half_w = max(0.005f, (0.268f * w_prof + wobble) * asym);
+    // Lush pointed lanceolate silhouette: fuller overlapping body -> acuminate golden tip
+    float asym   = 1.0f + (r2.x - 0.5f) * 0.20f * sgn_u;
+    float wobble = sin(v_c * 8.3f + r2.y * MK_TAU) * 0.007f + sin(v_c * 16.9f + r0.x * MK_TAU) * 0.003f;
+    float w_prof = exp2(log2(max(v_c, 1e-4f)) * 0.28f) * exp2(log2(max(1.0f - v_c, 1e-4f)) * 1.06f) * 2.12f;
+    float half_w = max(0.005f, (0.348f * w_prof + wobble) * asym);
     float u_n    = clamp(au / half_w, 0.0f, 2.0f);
 
     // Fine silky barbs at 25-35 deg from rachis (cot(25..35 deg) = 2.14..1.43)
@@ -115,22 +115,22 @@ static AhsPlumeSample ahs_eval_lanceolate(
     float barb_ridge = saturate(b_n1 * 0.42f + b_n2 * 0.28f + b_n3 * 0.14f + clump_v * 0.16f);
 
     // Delicate wispy fringed filaments near outer margins & pointed golden-copper tips
-    float tip_loosen = smoothstep(0.28f, 0.94f, v_c);
-    float margin_env = smoothstep(0.42f, 0.98f, u_n);
-    float fringe_w   = saturate(tip_loosen * 0.58f + margin_env * 0.52f + pilo * 0.20f);
+    float tip_loosen = smoothstep(0.24f, 0.94f, v_c);
+    float margin_env = smoothstep(0.36f, 0.98f, u_n);
+    float fringe_w   = saturate(tip_loosen * 0.60f + margin_env * 0.58f + pilo * 0.20f);
 
-    float fil_ext = (b_n1 * 0.56f + clump_v * 0.44f - 0.46f) * 0.060f * fringe_w;
-    float sep_cut = smoothstep(0.44f, 0.14f, b_n1 * 0.52f + clump_v * 0.48f) * margin_env * smoothstep(0.26f, 0.88f, v_c) * lerp(0.48f, 0.85f, pilo);
+    float fil_ext = (b_n1 * 0.54f + clump_v * 0.32f + b_n2 * 0.14f - 0.46f) * 0.082f * fringe_w;
+    float sep_cut = smoothstep(0.46f, 0.14f, b_n1 * 0.52f + clump_v * 0.48f) * margin_env * smoothstep(0.22f, 0.88f, v_c) * lerp(0.56f, 0.88f, pilo);
 
-    float eff_w   = max(0.004f, half_w * (1.0f - sep_cut * 0.30f) + fil_ext);
+    float eff_w   = max(0.004f, half_w * (1.0f - sep_cut * 0.26f) + fil_ext);
     float sdf_lat = au - eff_w;
     float sdf_tip = max(-v, v - 1.0f) * plume_len * 0.50f;
     float sdf     = max(sdf_lat, sdf_tip);
 
-    // Soft feathery alpha falloff at margins (eliminates hard normal-cliff dark outline!)
+    // Soft feathery alpha falloff at margins (eliminates hard normal-cliff & cartoon outline!)
     float feather_aa = lerp(0.022f, 0.044f, fringe_w);
-    float mask = 1.0f - smoothstep(-feather_aa, feather_aa * 0.65f, sdf);
-    mask *= saturate(1.0f - sep_cut * smoothstep(0.60f, 0.98f, u_n) * 0.52f);
+    float mask = 1.0f - smoothstep(-feather_aa, feather_aa * 0.72f, sdf);
+    mask *= saturate(1.0f - sep_cut * smoothstep(0.54f, 0.98f, u_n) * 0.44f);
 
     o.sdf_edge = sdf;
     o.mask     = mask;
@@ -181,11 +181,11 @@ static MaterialEvalOut ahs_eval_core(
         ? frac(uv01)
         : float2(uv01.x * dir.y - uv01.y * dir.x, uv01.x * dir.x + uv01.y * dir.y);
 
-    // Multi-scale FM sweeping plumage flow warp (period 1 + 2 + 3 -> spreads FFT spectrum broadband!)
-    float warp_amp = lerp(0.115f, 0.145f, pilo);
+    // Multi-scale FM sweeping plumage flow warp (period 1 + 2 + 3 -> crushes periodic FFT spikes!)
+    float warp_amp = lerp(0.166f, 0.196f, pilo);
     float2 uv_w = mk_domain_warp_tile(uv_flow, int2(1, 1), warp_amp, seed + 5u);
-    uv_w = mk_domain_warp_tile(uv_w, int2(2, 2), warp_amp * 0.62f, seed + 11u);
-    uv_w = mk_domain_warp_tile(uv_w, int2(3, 3), warp_amp * 0.28f, seed + 37u);
+    uv_w = mk_domain_warp_tile(uv_w, int2(2, 2), warp_amp * 0.65f, seed + 11u);
+    uv_w = mk_domain_warp_tile(uv_w, int2(3, 3), warp_amp * 0.32f, seed + 37u);
 
     // Coprime elongated lattice (27 x 11) -> lush slender cascading hackles (~5:1)
     const int2 kGrid = int2(27, 11);
@@ -199,12 +199,12 @@ static MaterialEvalOut ahs_eval_core(
     float patch_n = mk_fbm_tile(uv_flow, int2(3, 3), 3, 0.56f, seed + 431u);
     float micro_n = mk_fbm_tile(uv_w, int2(128, 96), 4, 0.58f, seed + 463u);
 
-    // Warm fibrous dark-copper under-plumage bed (eliminates flat grey void gaps!)
-    float  acc_h     = -4.40f + (micro_n - 0.5f) * 0.60f;
-    float3 acc_alb   = float3(0.062f, 0.014f, 0.002f) * lerp(0.55f, 1.35f, micro_n);
-    float  acc_ao    = 0.28f;
-    float  acc_cav   = 0.80f;
-    float  acc_rough = 0.64f;
+    // Warm fibrous dark-mahogany under-plumage bed (deep melanin roots, zero void gaps!)
+    float  acc_h     = -4.40f + (micro_n - 0.5f) * 0.52f;
+    float3 acc_alb   = float3(0.026f, 0.007f, 0.002f) * lerp(0.60f, 1.30f, micro_n);
+    float  acc_ao    = 0.18f;
+    float  acc_cav   = 0.86f;
+    float  acc_rough = 0.84f;
 
     // Back-to-front painter's compositing across 4 overlapping cascade layers (dy = +1 -> -3)
     for (int dy = 1; dy >= -3; --dy) {
@@ -223,50 +223,59 @@ static MaterialEvalOut ahs_eval_core(
             AhsPlumeSample cand = ahs_eval_lanceolate(p_iso, cid, pilo, seed);
 
             // Deep Contact AO cast onto lower layers just outside/underneath this plume's overhang
-            if (cand.sdf_edge > -0.02f && cand.sdf_edge < 0.24f) {
-                float prox  = 1.0f - smoothstep(-0.01f, 0.22f, cand.sdf_edge);
+            if (cand.sdf_edge > -0.03f && cand.sdf_edge < 0.25f) {
+                float prox  = 1.0f - smoothstep(-0.01f, 0.23f, cand.sdf_edge);
                 float dir_w = saturate(0.55f + 0.45f * saturate(p_iso.y * 0.55f));
-                float sh    = prox * dir_w * lerp(0.80f, 0.90f, pilo);
-                acc_ao  *= (1.0f - sh * 0.80f);
-                acc_cav  = max(acc_cav, sh * 0.88f);
-                acc_alb *= (1.0f - sh * 0.46f);
+                float sh    = prox * dir_w * lerp(0.82f, 0.92f, pilo);
+                acc_ao    *= (1.0f - sh * 0.80f);
+                acc_cav    = max(acc_cav, sh * 0.88f);
+                acc_alb   *= (1.0f - sh * 0.46f);
+                acc_rough  = lerp(acc_rough, 0.84f, sh * 0.48f);
             }
 
             if (cand.mask > 1e-3f) {
-                // Shade this lanceolate plume (rich fiery burnt-orange/copper -> luminous amber-gold tips)
+                // Shade lanceolate plume: rich dark melanin roots -> burnished auburn-copper -> golden-amber tips
                 float tone_mix = saturate(cand.tone_id * 0.52f + patch_n * 0.48f);
                 float v_g      = cand.v_norm;
                 float edge_u   = abs(cand.u_norm);
 
-                float3 root_dark  = float3(0.028f, 0.004f, 0.001f);
-                float3 mid_copper = lerp(float3(0.240f, 0.036f, 0.003f), float3(0.520f, 0.102f, 0.007f), tone_mix);
-                float3 tip_gold   = lerp(float3(0.540f, 0.165f, 0.013f), float3(0.850f, 0.345f, 0.035f), tone_mix);
-                float3 rachis_col = lerp(float3(0.250f, 0.068f, 0.008f), float3(0.860f, 0.440f, 0.082f), smoothstep(0.06f, 0.84f, v_g));
+                float3 root_dark  = float3(0.018f, 0.005f, 0.0015f);
+                float3 mid_copper = lerp(float3(0.160f, 0.038f, 0.005f), float3(0.390f, 0.115f, 0.012f), tone_mix);
+                float3 tip_gold   = lerp(float3(0.410f, 0.165f, 0.020f), float3(0.680f, 0.320f, 0.042f), tone_mix);
+                float3 rachis_col = lerp(float3(0.140f, 0.042f, 0.006f), float3(0.640f, 0.340f, 0.062f), smoothstep(0.08f, 0.86f, v_g));
 
-                float gold_edge = smoothstep(0.32f, 0.94f, edge_u) * smoothstep(0.20f, 0.86f, v_g);
-                float3 f_col = lerp(root_dark, mid_copper, smoothstep(0.05f, 0.46f, v_g));
-                f_col = lerp(f_col, tip_gold, saturate(smoothstep(0.44f, 0.94f, v_g) + gold_edge * 0.42f));
+                // Smooth golden-amber tip transition (no bright cartoon edge outline!)
+                float tip_w  = smoothstep(0.42f, 0.94f, v_g) * lerp(0.65f, 1.0f, cand.barb_ridge);
+                float3 f_col = lerp(root_dark, mid_copper, smoothstep(0.06f, 0.48f, v_g));
+                f_col = lerp(f_col, tip_gold, tip_w);
 
                 // Warm deep mahogany-chestnut under-plumes (~14%) — zero cool grey!
                 float dark_mix = smoothstep(0.84f, 0.97f, cand.dark_id);
-                f_col = lerp(f_col, float3(0.052f, 0.010f, 0.0015f), dark_mix * (1.0f - smoothstep(0.72f, 0.98f, v_g) * 0.48f));
+                f_col = lerp(f_col, float3(0.036f, 0.008f, 0.0015f), dark_mix * (1.0f - smoothstep(0.72f, 0.98f, v_g) * 0.45f));
 
-                // Silky barb streaking + rachis flank groove + bright glossy central rachis
-                f_col *= lerp(0.52f, 1.38f, saturate(cand.barb_ridge * 0.58f + cand.barb_clump * 0.22f + micro_n * 0.20f));
-                f_col *= (1.0f - cand.rachis_grv * 0.32f);
-                f_col  = lerp(f_col, rachis_col, cand.rachis * 0.88f);
+                // Silky barb streaking + rachis flank groove + sleek glossy central rachis
+                f_col *= lerp(0.56f, 1.34f, saturate(cand.barb_ridge * 0.58f + cand.barb_clump * 0.22f + micro_n * 0.20f));
+                f_col *= (1.0f - cand.rachis_grv * 0.30f);
+                f_col  = lerp(f_col, rachis_col, cand.rachis * 0.84f);
 
-                // Kajiya-Kay anisotropic golden-copper metallic sheen along silky barbs
+                // Refined Kajiya-Kay anisotropic golden-copper sheen + subtle warm tip translucency
                 float3 T3    = normalize(float3(cand.barb_dir2.x, cand.barb_dir2.y, 0.12f * cand.u_norm));
                 float3 H_ref = normalize(float3(0.24f, 0.32f, 0.91f));
-                float  kk    = ahs_kajiya_kay_gloss(T3, H_ref, lerp(0.34f, 0.54f, 1.0f - v_g));
-                float3 sheen = lerp(float3(0.25f, 0.085f, 0.010f), float3(0.36f, 0.175f, 0.024f), smoothstep(0.32f, 0.95f, v_g));
+                float  kk    = ahs_kajiya_kay_gloss(T3, H_ref, lerp(0.32f, 0.52f, 1.0f - v_g));
+                float3 sheen = lerp(float3(0.14f, 0.052f, 0.008f), float3(0.22f, 0.115f, 0.018f), smoothstep(0.32f, 0.95f, v_g));
                 f_col += sheen * kk * (1.0f - dark_mix * 0.55f) * (0.42f + 0.58f * cand.barb_ridge);
-                f_col += float3(0.15f, 0.088f, 0.019f) * cand.rachis * (0.55f + 0.45f * kk);
+                f_col += float3(0.10f, 0.058f, 0.013f) * cand.rachis * (0.55f + 0.45f * kk);
 
-                float p_ao    = saturate(lerp(0.30f, 1.0f, smoothstep(0.04f, 0.44f, v_g)) * lerp(0.68f, 1.0f, cand.barb_ridge) * (1.0f - cand.fringe_gap * 0.52f));
-                float p_cav   = saturate(cand.fringe_gap * 0.46f + (1.0f - cand.barb_ridge) * 0.24f + (1.0f - v_g) * 0.22f);
-                float p_rough = lerp(0.35f, 0.65f, saturate(0.34f + (1.0f - cand.barb_ridge) * 0.34f + (1.0f - v_g) * 0.20f - cand.rachis * 0.24f - kk * 0.12f));
+                // Subtle warm translucency near wispy tips (melts edge into layer beneath)
+                float tip_trans = smoothstep(0.52f, 0.96f, v_g) * smoothstep(0.45f, 0.98f, edge_u) * (1.0f - cand.rachis);
+                f_col = lerp(f_col, f_col * 0.82f + acc_alb * 0.32f + float3(0.065f, 0.025f, 0.003f), tip_trans * 0.35f);
+
+                float root_ao = lerp(0.16f, 1.0f, smoothstep(0.04f, 0.48f, v_g));
+                float p_ao    = clamp(root_ao * lerp(0.70f, 1.0f, cand.barb_ridge) * (1.0f - cand.fringe_gap * 0.48f), 0.15f, 1.0f);
+                float p_cav   = saturate(cand.fringe_gap * 0.44f + (1.0f - cand.barb_ridge) * 0.22f + (1.0f - smoothstep(0.05f, 0.48f, v_g)) * 0.65f);
+                float root_mt = 1.0f - smoothstep(0.08f, 0.48f, v_g);
+                float silky_r = lerp(0.31f, 0.46f, saturate(0.28f + (1.0f - cand.barb_ridge) * 0.50f - cand.rachis * 0.24f - kk * 0.14f));
+                float p_rough = lerp(silky_r, 0.84f, saturate(root_mt * 0.86f + cand.fringe_gap * 0.35f));
 
                 float a = cand.mask;
                 acc_h     = lerp(acc_h, cand.height_mm, a);
@@ -278,20 +287,20 @@ static MaterialEvalOut ahs_eval_core(
         }
     }
 
-    float h_mm = clamp(acc_h + (macro_n - 0.5f) * 2.40f + (micro_n - 0.5f) * 0.42f, -10.0f, 7.5f);
-    float3 alb = acc_alb * lerp(0.64f, 1.34f, macro_n);
-    float rough = clamp(acc_rough + eco.dust * 0.04f - eco.wear * 0.03f, 0.34f, 0.68f);
+    float h_mm = clamp(acc_h + (macro_n - 0.5f) * 2.30f + (micro_n - 0.5f) * 0.38f, -10.0f, 7.5f);
+    float3 alb = acc_alb * lerp(0.74f, 1.24f, macro_n);
+    float rough = clamp(acc_rough + eco.dust * 0.04f - eco.wear * 0.03f, 0.30f, 0.86f);
 
     MaterialEvalOut o = mk_zero_eval_out();
     o.height_mm = h_mm;
     o.albedo    = alb;
     o.roughness = rough;
     o.metallic  = 0.0f;
-    o.ao        = saturate(acc_ao);
+    o.ao        = clamp(acc_ao, 0.15f, 1.0f);
     o.cavity    = saturate(acc_cav);
     o.porosity  = 0.45f;
     mk_apply_porosity(o, eco.wetness);
-    if (eco.wetness <= 1e-4f) o.roughness = clamp(o.roughness, 0.34f, 0.68f);
+    if (eco.wetness <= 1e-4f) o.roughness = clamp(o.roughness, 0.30f, 0.86f);
     return mk_clamp_pbr(o);
 }
 
