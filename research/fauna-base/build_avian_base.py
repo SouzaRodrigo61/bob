@@ -27,15 +27,11 @@ for _p in (str(SCRIPT_DIR), str(MAT_PIPE_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from avian_materials import (
-    build_khr_extensions_for_mat,
-    cook_avian_zone_maps,
-    get_gltf_base_color_factors,
-    get_normal_strength,
-)
+from avian_materials import cook_avian_zone_maps, get_gltf_base_color_factors, get_normal_strength
 from avian_mesh import PartSpec, build_all_avian_parts
 from avian_rig import JOINT_LIMITS_DEG, add_morph_targets, assign_anatomical_weights, build_animations, build_armature
 from mat_cook_atlas import bake_avian_atlas
+from mat_cook_glb import _pad4, build_khr_material_extensions
 
 PHYSICAL_PROFILE: dict[str, object] = {
     "friction": 0.42,
@@ -303,11 +299,19 @@ def _paint_color_0(mesh_obj: bpy.types.Object, variant: str = "rooster") -> None
 def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str, Any]]) -> None:
     """Embed plumb_rig_contract, bob_material_physical, Horizon AO occlusionTexture, anisotropyTexture, and KHR optics."""
     raw = glb_path.read_bytes()
-    magic, version, _ = struct.unpack("<4sII", raw[:12])
+    if len(raw) < 28:
+        raise ValueError(f"Invalid GLB (too small: {len(raw)} bytes)")
+    magic, version, total_declared = struct.unpack("<4sII", raw[:12])
+    if magic != b"glTF" or version != 2 or total_declared != len(raw):
+        raise ValueError(f"Invalid GLB header: magic={magic!r}, version={version}, len={total_declared}/{len(raw)}")
     jlen, jtype = struct.unpack("<II", raw[12:20])
+    if jtype != 0x4E4F534A or (jlen % 4) != 0 or 20 + jlen + 8 > len(raw):
+        raise ValueError("Invalid GLB JSON chunk")
     gltf = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
     boff = 20 + jlen
     blen, btype = struct.unpack("<II", raw[boff : boff + 8])
+    if btype != 0x004E4942 or (blen % 4) != 0 or boff + 8 + blen != len(raw):
+        raise ValueError("Invalid GLB BIN chunk")
     bin_buf = bytearray(raw[boff + 8 : boff + 8 + blen])
 
     gltf.setdefault("extras", {})["plumb_rig_contract"] = {
@@ -335,12 +339,10 @@ def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str
         if mname == "corpo_atlas_2k":
             extras["bob_material_zone"] = "corpo_peito_dorso_coxa"
             extras["bob_material_physical"] = PHYSICAL_PROFILE
-            # Subtle warm matte-velvet sheen (NEVER white/silver blowout or wet black leather!)
-            mat.setdefault("extensions", {})["KHR_materials_sheen"] = {
-                "sheenColorFactor": [0.14, 0.11, 0.09] if variant == "rooster" else [0.18, 0.14, 0.11],
-                "sheenRoughnessFactor": 0.80,
-            }
-            used_exts.add("KHR_materials_sheen")
+            body_opt = {"sheen_color": "#645850" if variant == "rooster" else "#726256", "sheen_roughness": 0.80}
+            mat_exts, ex_names = build_khr_material_extensions(body_opt)
+            mat.setdefault("extensions", {}).update(mat_exts)
+            used_exts.update(ex_names)
         elif mname == "cauda_iridescente":
             c_info = cooked["cauda_foice"]
             extras["bob_material_zone"] = "cauda_foices"
@@ -349,8 +351,7 @@ def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str
             aniso_tex_idx: int | None = None
             aniso_p = c_info.get("anisotropy")
             if isinstance(aniso_p, Path) and aniso_p.is_file():
-                if (rem := len(bin_buf) % 4):
-                    bin_buf.extend(b"\x00" * (4 - rem))
+                _pad4(bin_buf)
                 a_bytes = aniso_p.read_bytes()
                 bv_idx = len(views)
                 views.append({"buffer": 0, "byteOffset": len(bin_buf), "byteLength": len(a_bytes)})
@@ -359,28 +360,27 @@ def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str
                 images.append({"name": f"{variant}_cauda_anisotropy", "mimeType": "image/png", "bufferView": bv_idx})
                 aniso_tex_idx = len(textures)
                 textures.append({"source": img_idx, **({"sampler": sampler_idx} if sampler_idx is not None else {})})
-            mat_exts = build_khr_extensions_for_mat("cauda_foice", c_info.get("optics") or {}, aniso_tex_idx)
-            for ek, ev in mat_exts.items():
-                mat.setdefault("extensions", {})[ek] = ev
-                used_exts.add(ek)
+            mat_exts, ex_names = build_khr_material_extensions(c_info.get("optics") or {}, aniso_tex_idx)
+            mat.setdefault("extensions", {}).update(mat_exts)
+            used_exts.update(ex_names)
         elif mname == "olho_cornea":
             c_info = cooked["olho_cornea"]
             extras["bob_material_zone"] = "bico_unhas_esporas"
             extras["bob_material_physical"] = c_info["physical"]
-            mat.setdefault("extensions", {})["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.04}
-            used_exts.add("KHR_materials_clearcoat")
+            mat_exts, ex_names = build_khr_material_extensions(c_info.get("optics") or {})
+            mat.setdefault("extensions", {}).update(mat_exts)
+            used_exts.update(ex_names)
 
-    if (rem := len(bin_buf) % 4):
-        bin_buf.extend(b"\x00" * (4 - rem))
+    _pad4(bin_buf)
     gltf["buffers"][0]["byteLength"] = len(bin_buf)
     if used_exts:
         gltf["extensionsUsed"] = sorted(used_exts)
 
-    jbytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
-    jbytes += b" " * ((4 - (len(jbytes) % 4)) % 4)
+    jbytes = bytearray(json.dumps(gltf, separators=(",", ":")).encode("utf-8"))
+    _pad4(jbytes, 0x20)
     total_len = 12 + 8 + len(jbytes) + 8 + len(bin_buf)
     glb_path.write_bytes(
-        struct.pack("<4sII", magic, version, total_len) + struct.pack("<II", len(jbytes), jtype) + jbytes
+        struct.pack("<4sII", magic, version, total_len) + struct.pack("<II", len(jbytes), jtype) + bytes(jbytes)
         + struct.pack("<II", len(bin_buf), btype) + bytes(bin_buf)
     )
 
@@ -398,47 +398,46 @@ def main() -> int:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     cook_tmp = args.out.parent / f"_atlas_cook_{args.variant}"
-    cooked = cook_avian_zone_maps(args.variant, cook_tmp, res=args.res)
+    try:
+        cooked = cook_avian_zone_maps(args.variant, cook_tmp, res=args.res)
 
-    # Build geometry with temporary dummy material slots, unwrap with hidden seams, and pack 1 Atlas
-    dummy_mats = [bpy.data.materials.new(name=f"_tmp_{i}") for i in range(8)]
-    parts = build_all_avian_parts(dummy_mats, variant=args.variant)
-    for p in parts:
-        _assign_analytical_atlas_uvs(p, variant=args.variant)
-    mesh_obj, vert_groups, poly_atlas_ids = _join_and_pack_atlas(parts, variant=args.variant)
-    for dm in dummy_mats:
-        bpy.data.materials.remove(dm)
+        dummy_mats = [bpy.data.materials.new(name=f"_tmp_{i}") for i in range(8)]
+        parts = build_all_avian_parts(dummy_mats, variant=args.variant)
+        for p in parts:
+            _assign_analytical_atlas_uvs(p, variant=args.variant)
+        mesh_obj, vert_groups, poly_atlas_ids = _join_and_pack_atlas(parts, variant=args.variant)
+        for dm in dummy_mats:
+            bpy.data.materials.remove(dm)
 
-    # Rasterize 3D-to-UV 2048x2048 Atlas with height_blend & per-zone optical roughness masks
-    tri_uv, tri_pos, tri_part = _extract_atlas_triangles(mesh_obj, poly_atlas_ids)
-    atlas_maps = bake_avian_atlas(tri_uv, tri_pos, tri_part, cooked, args.variant, cook_tmp / "atlas", res=args.atlas_res)
+        tri_uv, tri_pos, tri_part = _extract_atlas_triangles(mesh_obj, poly_atlas_ids)
+        atlas_maps = bake_avian_atlas(tri_uv, tri_pos, tri_part, cooked, args.variant, cook_tmp / "atlas", res=args.atlas_res)
 
-    # Assign final 3 clean PBR materials in-place (preserving exact per-polygon material_index 0, 1, 2!)
-    mats = _build_3_materials(atlas_maps, cooked, variant=args.variant)
-    saved_idx = [poly.material_index for poly in mesh_obj.data.polygons]
-    mesh_obj.data.materials.clear()
-    for m in mats:
-        mesh_obj.data.materials.append(m)
-    mesh_obj.data.polygons.foreach_set("material_index", saved_idx)
+        mats = _build_3_materials(atlas_maps, cooked, variant=args.variant)
+        saved_idx = [poly.material_index for poly in mesh_obj.data.polygons]
+        mesh_obj.data.materials.clear()
+        for m in mats:
+            mesh_obj.data.materials.append(m)
+        mesh_obj.data.polygons.foreach_set("material_index", saved_idx)
 
-    _paint_color_0(mesh_obj, variant=args.variant)
-    add_morph_targets(mesh_obj, variant=args.variant)
-    arm_obj = build_armature(variant=args.variant)
-    assign_anatomical_weights(mesh_obj, arm_obj, vert_groups, variant=args.variant)
-    build_animations(arm_obj)
+        _paint_color_0(mesh_obj, variant=args.variant)
+        add_morph_targets(mesh_obj, variant=args.variant)
+        arm_obj = build_armature(variant=args.variant)
+        assign_anatomical_weights(mesh_obj, arm_obj, vert_groups, variant=args.variant)
+        build_animations(arm_obj)
 
-    if args.blend is not None:
-        args.blend.parent.mkdir(parents=True, exist_ok=True)
-        bpy.ops.wm.save_as_mainfile(filepath=str(args.blend))
+        if args.blend is not None:
+            args.blend.parent.mkdir(parents=True, exist_ok=True)
+            bpy.ops.wm.save_as_mainfile(filepath=str(args.blend))
 
-    bpy.ops.export_scene.gltf(
-        filepath=str(args.out), export_format="GLB", export_yup=True, export_apply=False,
-        export_skins=True, export_morph=True, export_animations=True, export_animation_mode="NLA_TRACKS",
-        export_nla_strips=True, export_extras=True, export_vertex_color="ACTIVE",
-        export_texcoords=True, export_normals=True, export_materials="EXPORT",
-    )
-    _patch_glb_contract(args.out, args.variant, cooked)
-    shutil.rmtree(cook_tmp, ignore_errors=True)
+        bpy.ops.export_scene.gltf(
+            filepath=str(args.out), export_format="GLB", export_yup=True, export_apply=False,
+            export_skins=True, export_morph=True, export_animations=True, export_animation_mode="NLA_TRACKS",
+            export_nla_strips=True, export_extras=True, export_vertex_color="ACTIVE",
+            export_texcoords=True, export_normals=True, export_materials="EXPORT",
+        )
+        _patch_glb_contract(args.out, args.variant, cooked)
+    finally:
+        shutil.rmtree(cook_tmp, ignore_errors=True)
     print(f"[build_avian_base:{args.variant}] exported 2K-atlas GLB {args.out} ({args.out.stat().st_size} bytes)")
     return 0
 

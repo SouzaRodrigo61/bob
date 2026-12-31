@@ -4,25 +4,16 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import math
-import struct
 import subprocess
-import zlib
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
+from mat_cook_atlas import write_png_rgba8
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAT_COOK_PY = REPO_ROOT / "research" / "surface-poc" / "mat_pipe" / "mat_cook.py"
-
-ZONE_IDS: dict[str, str] = {
-    "crista_barbela":  "crista_barbela_rosto_pele",
-    "bico_corneo":     "bico_unhas_esporas",
-    "pescoco_hackles": "pescoco_hackles_sela",
-    "corpo_peito":     "corpo_peito_dorso_coxa",
-    "asa_voo":         "asa_voo_coberteiras",
-    "cauda_foice":     "cauda_foices",
-    "pata_podoteca":   "pata_podoteca",
-    "olho_cornea":     "bico_unhas_esporas",
-}
 
 # Format: mat_name -> (archetype, tint_hex, scale, rough_bias, wetness, seed, physical_str, optics_str)
 ROOSTER_ZONE_SPECS: dict[str, tuple[str, str, float, float, float, int, str, str]] = {
@@ -102,38 +93,22 @@ HEN_ZONE_SPECS: dict[str, tuple[str, str, float, float, float, int, str, str]] =
 }
 
 
-def _encode_png_rgba(width: int, height: int, rows: list[bytes]) -> bytes:
-    raw = b"".join(b"\x00" + r for r in rows)
-
-    def _chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw, level=6)) + _chunk(b"IEND", b"")
-
-
 def _write_eye_pbr_maps(zdir: Path, size: int = 256) -> dict[str, Any]:
-    """Generate crisp avian living eye maps: radiant amber-orange iris + sharp black pupil + wet cornea."""
+    """Generate crisp avian living eye maps via shared PNG writer (amber-orange iris + black pupil + wet cornea)."""
     zdir.mkdir(parents=True, exist_ok=True)
-    alb_rows: list[bytes] = []
-    nrm_row = bytes((128, 128, 255, 255)) * size
-    orm_row = bytes((255, 16, 0, 255)) * size  # AO=1.0, Roughness=0.06 (wet cornea), Metallic=0.0
-
+    alb = np.empty((size, size, 4), dtype=np.uint8)
     for y in range(size):
         vy = (y + 0.5) / size - 0.5
-        row = bytearray(size * 4)
         for x in range(size):
             vx = (x + 0.5) / size - 0.5
-            r = math.hypot(vx, vy) * 2.0  # 0 at center, 1 at rim
+            r = math.hypot(vx, vy) * 2.0
             ang = math.atan2(vy, vx)
             if r < 0.22:
-                # Jet-black sharp pupil
                 cr, cg, cb = 6, 6, 8
             elif r < 0.25:
                 t = (r - 0.22) / 0.03
                 cr, cg, cb = int(6 + 215 * t), int(6 + 100 * t), int(8 + 10 * t)
             elif r < 0.84:
-                # Radiant amber-orange avian iris with radial fibrous stroma
                 u = (r - 0.25) / 0.59
                 fib = 0.88 + 0.12 * math.sin(ang * 28.0 + math.sin(ang * 7.0) * 1.4) * math.cos(r * 18.0)
                 limbus = 1.0 - 0.52 * max(0.0, (u - 0.74) / 0.26)
@@ -141,21 +116,17 @@ def _write_eye_pbr_maps(zdir: Path, size: int = 256) -> dict[str, Any]:
                 cg = int(min(255, max(0, (132 - 48 * u) * fib * limbus)))
                 cb = int(min(255, max(0, (18 + 8 * (1.0 - u)) * fib * limbus)))
             else:
-                # Dark scleral/limbal rim tucked inside eyelid
                 cr, cg, cb = 28, 16, 12
-            off = x * 4
-            row[off], row[off + 1], row[off + 2], row[off + 3] = cr, cg, cb, 255
-        alb_rows.append(bytes(row))
+            alb[y, x] = (cr, cg, cb, 255)
 
+    nrm = np.broadcast_to(np.array([128, 128, 255, 255], dtype=np.uint8), (size, size, 4)).copy()
+    orm = np.broadcast_to(np.array([255, 16, 0, 255], dtype=np.uint8), (size, size, 4)).copy()
     alb_p, nrm_p, orm_p = zdir / "albedo.png", zdir / "normal.png", zdir / "orm.png"
-    alb_p.write_bytes(_encode_png_rgba(size, size, alb_rows))
-    nrm_p.write_bytes(_encode_png_rgba(size, size, [nrm_row] * size))
-    orm_p.write_bytes(_encode_png_rgba(size, size, [orm_row] * size))
+    write_png_rgba8(alb_p, alb)
+    write_png_rgba8(nrm_p, nrm)
+    write_png_rgba8(orm_p, orm)
     return {
-        "albedo": alb_p,
-        "normal": nrm_p,
-        "orm": orm_p,
-        "anisotropy": None,
+        "albedo": alb_p, "normal": nrm_p, "orm": orm_p, "anisotropy": None,
         "physical": {"friction": 0.15, "density_kg_m3": 1050.0, "elasticity": 0.30, "acoustic": "organic_cornea"},
         "optics": {"clearcoat": 1.0, "clearcoat_roughness": 0.04},
     }
@@ -250,45 +221,3 @@ def get_gltf_base_color_factors(variant: str) -> dict[str, list[float]]:
         "pata_podoteca": [0.92, 0.82, 0.60, 1.0],
         "olho_cornea": [1.0, 1.0, 1.0, 1.0],
     }
-
-
-def _hex_to_lin(hex_str: str) -> list[float]:
-    v = int(hex_str.lstrip("#"), 16)
-    def s2l(c: float) -> float:
-        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-    return [round(s2l(((v >> s) & 0xFF) / 255.0), 4) for s in (16, 8, 0)]
-
-
-def build_khr_extensions_for_mat(mname: str, optics: dict[str, Any], aniso_tex_idx: int | None) -> dict[str, Any]:
-    """Build native glTF 2.0 KHR_materials_{anisotropy,sheen,iridescence,clearcoat} from mat_cook v2 optics."""
-    exts: dict[str, Any] = {}
-    aniso = float(optics.get("anisotropy", 0.0))
-    if aniso > 1e-4:
-        aobj: dict[str, Any] = {
-            "anisotropyStrength": round(aniso, 4),
-            "anisotropyRotation": round(math.radians(float(optics.get("anisotropy_rotation_deg", 0.0))), 4),
-        }
-        if aniso_tex_idx is not None:
-            aobj["anisotropyTexture"] = {"index": aniso_tex_idx}
-        exts["KHR_materials_anisotropy"] = aobj
-    sheen_hex = str(optics.get("sheen_color", "#000000")).lower()
-    if sheen_hex != "#000000":
-        exts["KHR_materials_sheen"] = {
-            "sheenColorFactor": _hex_to_lin(sheen_hex),
-            "sheenRoughnessFactor": round(float(optics.get("sheen_roughness", 0.5)), 4),
-        }
-    irid = float(optics.get("iridescence", 0.0))
-    if irid > 1e-4:
-        exts["KHR_materials_iridescence"] = {
-            "iridescenceFactor": round(irid, 4),
-            "iridescenceIor": round(float(optics.get("iridescence_ior", 1.38)), 4),
-            "iridescenceThicknessMinimum": 340.0,
-            "iridescenceThicknessMaximum": round(float(optics.get("iridescence_thickness_nm", 460.0)), 2),
-        }
-    cc = float(optics.get("clearcoat", 0.0))
-    if cc > 1e-4:
-        exts["KHR_materials_clearcoat"] = {
-            "clearcoatFactor": round(cc, 4),
-            "clearcoatRoughnessFactor": round(float(optics.get("clearcoat_roughness", 0.25)), 4),
-        }
-    return exts

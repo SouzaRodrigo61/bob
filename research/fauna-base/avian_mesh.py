@@ -9,28 +9,6 @@ import bmesh
 import bpy
 from mathutils import Vector
 
-MAT_NAMES: tuple[str, ...] = (
-    "crista_barbela",   # 0: comb, wattles, earlobes, eye-ring/facial skin
-    "bico_corneo",      # 1: beak, claws, spurs
-    "pescoco_hackles",  # 2: crown, nape, neck hackles, rear saddle
-    "corpo_peito",      # 3: chest, belly, central back, thighs
-    "asa_voo",          # 4: solid folded wing (shoulder + coverts + remiges)
-    "cauda_foice",      # 5: inverted-V rectrices + arching sickles
-    "pata_podoteca",    # 6: scaled tarsus + 4 toes (cylindrical UV)
-    "olho_cornea",      # 7: radiant amber-orange iris + sharp black pupil + wet cornea
-)
-
-# Non-overlapping UV0 tiles per material zone inside [0, 1]^2
-UV_TILES: tuple[tuple[float, float, float, float], ...] = (
-    (0.02, 0.02, 0.23, 0.46),  # 0 crista_barbela
-    (0.26, 0.02, 0.47, 0.46),  # 1 bico_corneo
-    (0.50, 0.02, 0.73, 0.46),  # 2 pescoco_hackles
-    (0.76, 0.02, 0.98, 0.46),  # 3 corpo_peito
-    (0.02, 0.52, 0.34, 0.98),  # 4 asa_voo
-    (0.37, 0.52, 0.67, 0.98),  # 5 cauda_foice
-    (0.70, 0.52, 0.98, 0.98),  # 6 pata_podoteca (cylindrical U=0.5 front, V=knee->toe)
-)
-
 
 @dataclass
 class PartSpec:

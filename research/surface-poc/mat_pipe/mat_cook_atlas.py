@@ -29,7 +29,7 @@ def _read_png_via_bpy(path: Path) -> np.ndarray:
     return px.reshape((h, w, 4))[::-1].copy()
 
 
-def _write_png_rgba8(path: Path, arr: np.ndarray) -> None:
+def write_png_rgba8(path: Path, arr: np.ndarray) -> None:
     """Write [H, W, 4] uint8 RGBA array (row 0 = top) to PNG via stdlib zlib."""
     h, w, _ = arr.shape
     raw_rows = np.concatenate([np.zeros((h, 1), dtype=np.uint8), arr.reshape((h, w * 4))], axis=1)
@@ -40,6 +40,29 @@ def _write_png_rgba8(path: Path, arr: np.ndarray) -> None:
 
     ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", comp) + _chunk(b"IEND", b""))
+
+
+def _apply_linear_gain(srgb_rgba: np.ndarray, gain: np.ndarray) -> np.ndarray:
+    """Apply melanin albedo gain in linear light (sRGB -> linear -> * gain -> sRGB)."""
+    c = np.clip(srgb_rgba[:, :3], 0.0, 1.0)
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    lin_g = np.clip(lin * gain[..., :3], 0.0, 1.0)
+    srgb = np.where(lin_g <= 0.0031308, lin_g * 12.92, 1.055 * (np.maximum(lin_g, 1e-8) ** (1.0 / 2.4)) - 0.055)
+    out = np.empty_like(srgb_rgba)
+    out[:, :3] = np.clip(srgb, 0.0, 1.0)
+    out[:, 3] = 1.0
+    return out
+
+
+def _renorm_tangent(nrm_rgba: np.ndarray) -> np.ndarray:
+    """Renormalize blended tangent-space normal vectors to unit length."""
+    v = nrm_rgba[:, :3] * 2.0 - 1.0
+    v[:, 2] = np.maximum(v[:, 2], 0.05)
+    inv_l = 1.0 / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-6)
+    out = np.empty_like(nrm_rgba)
+    out[:, :3] = (v * inv_l) * 0.5 + 0.5
+    out[:, 3] = 1.0
+    return out
 
 
 def _sample_tile(tex: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -117,17 +140,22 @@ def _rasterize_gbuffer(
 
 
 def _dilate_islands(img: np.ndarray, mask: np.ndarray, iters: int = 16) -> np.ndarray:
-    """Fast vectorized 16px UV island gutter dilation so mipmaps never bleed black borders."""
+    """Non-wrapping 16px UV island gutter dilation (slice shifts, ZERO toroidal edge bleed!)."""
     out = img.copy()
     valid = mask.copy()
     for _ in range(iters):
         acc = np.zeros_like(out)
         cnt = np.zeros(valid.shape, dtype=np.float32)
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            s_val = np.roll(np.roll(valid, dy, axis=0), dx, axis=1)
-            s_img = np.roll(np.roll(out, dy, axis=0), dx, axis=1)
-            acc += s_img * s_val[:, :, None]
-            cnt += s_val.astype(np.float32)
+        # 4-neighbor non-wrapping slice shifts (never wraps 0 <-> W-1 or 0 <-> H-1)
+        for src_r, dst_r, src_c, dst_c in (
+            (slice(0, -1), slice(1, None), slice(None), slice(None)),
+            (slice(1, None), slice(0, -1), slice(None), slice(None)),
+            (slice(None), slice(None), slice(0, -1), slice(1, None)),
+            (slice(None), slice(None), slice(1, None), slice(0, -1)),
+        ):
+            sv = valid[src_r, src_c]
+            acc[dst_r, dst_c] += out[src_r, src_c] * sv[:, :, None]
+            cnt[dst_r, dst_c] += sv.astype(np.float32)
         fill = (~valid) & (cnt > 0.0)
         if not np.any(fill):
             break
@@ -221,7 +249,7 @@ def bake_avian_atlas(
         # 1. Body plumage UV: conformal arc-length across chest/flanks + diagonal chest->belly->rump (ZERO stretch/seam!)
         u_body = 0.5 + np.arcsin(np.clip(px / 0.095, -0.98, 0.98)) / math.pi
         v_body = (py - 0.85 * pz + 0.38) / 0.34
-        b_alb = _sample_tile(maps["corpo_peito"]["alb"], u_body, v_body) * gain_body
+        b_alb = _apply_linear_gain(_sample_tile(maps["corpo_peito"]["alb"], u_body, v_body), gain_body)
         b_nrm = _scale_normal(_sample_tile(maps["corpo_peito"]["nrm"], u_body, v_body), 0.42)
         b_orm = _remap_roughness(_sample_tile(maps["corpo_peito"]["orm"], u_body, v_body), 0.74, 0.90)
         b_hgt = _sample_tile(maps["corpo_peito"]["hgt"], u_body, v_body)[:, 0]
@@ -236,7 +264,7 @@ def bake_avian_atlas(
             cy_th = 0.008 + 0.016 * zf_th
             u_th = 0.5 + np.arctan2(px - cx_th, -(py - cy_th)) / (2.0 * math.pi)
             v_th = np.clip((th_z_top + 0.018 - pz) / 0.19, 0.0, 1.0)
-            t_alb = _sample_tile(maps["corpo_peito"]["alb"], u_th, v_th) * gain_body
+            t_alb = _apply_linear_gain(_sample_tile(maps["corpo_peito"]["alb"], u_th, v_th), gain_body)
             t_nrm = _scale_normal(_sample_tile(maps["corpo_peito"]["nrm"], u_th, v_th), 0.42)
             t_orm = _remap_roughness(_sample_tile(maps["corpo_peito"]["orm"], u_th, v_th), 0.74, 0.90)
             t_hgt = _sample_tile(maps["corpo_peito"]["hgt"], u_th, v_th)[:, 0]
@@ -247,14 +275,14 @@ def bake_avian_atlas(
             m_th = m_th_z * m_th_x * m_th_y
             w_th = np.clip(m_th + (t_hgt - b_hgt) * 0.35 * (4.0 * m_th * (1.0 - m_th)), 0.0, 1.0)
             b_alb = b_alb * (1.0 - w_th[:, None]) + t_alb * w_th[:, None]
-            b_nrm = b_nrm * (1.0 - w_th[:, None]) + t_nrm * w_th[:, None]
+            b_nrm = _renorm_tangent(b_nrm * (1.0 - w_th[:, None]) + t_nrm * w_th[:, None])
             b_orm = b_orm * (1.0 - w_th[:, None]) + t_orm * w_th[:, None]
             b_hgt = b_hgt * (1.0 - w_th) + t_hgt * w_th
 
         # 2. Neck hackles UV: branch cut ONLY at back of nape; V=0 head -> V=1 shoulder (tips cascade DOWNWARD!)
         u_neck = 0.5 + np.arctan2(px, -(py - neck_cy)) / (2.0 * math.pi)
         v_neck = 1.0 - np.clip((pz - z_h_lo) / (z_h_hi - z_h_lo), 0.0, 1.0)
-        h_alb = _sample_tile(maps["pescoco_hackles"]["alb"], u_neck, v_neck) * gain_hackle
+        h_alb = _apply_linear_gain(_sample_tile(maps["pescoco_hackles"]["alb"], u_neck, v_neck), gain_hackle)
         h_nrm = _scale_normal(_sample_tile(maps["pescoco_hackles"]["nrm"], u_neck, v_neck), 0.54)
         h_orm = _remap_roughness(_sample_tile(maps["pescoco_hackles"]["orm"], u_neck, v_neck), 0.56, 0.76)
         h_hgt = _sample_tile(maps["pescoco_hackles"]["hgt"], u_neck, v_neck)[:, 0]
@@ -267,11 +295,11 @@ def bake_avian_atlas(
             rad_d = np.hypot(py - beak_y, pz - beak_z)
             u_cr = u_neck * 2.6
             v_cr = rad_d * 22.0
-            c_alb = _sample_tile(maps["pescoco_hackles"]["alb"], u_cr, v_cr) * (gain_hackle * np.array([0.96, 0.90, 0.86, 1.0], dtype=np.float32))
+            c_alb = _apply_linear_gain(_sample_tile(maps["pescoco_hackles"]["alb"], u_cr, v_cr), gain_hackle * np.array([0.96, 0.90, 0.86, 1.0], dtype=np.float32))
             c_nrm = _scale_normal(_sample_tile(maps["pescoco_hackles"]["nrm"], u_cr, v_cr), 0.45)
             c_orm = _remap_roughness(_sample_tile(maps["pescoco_hackles"]["orm"], u_cr, v_cr), 0.62, 0.82)
             h_alb = h_alb * (1.0 - w_crown[:, None]) + c_alb * w_crown[:, None]
-            h_nrm = h_nrm * (1.0 - w_crown[:, None]) + c_nrm * w_crown[:, None]
+            h_nrm = _renorm_tangent(h_nrm * (1.0 - w_crown[:, None]) + c_nrm * w_crown[:, None])
             h_orm = h_orm * (1.0 - w_crown[:, None]) + c_orm * w_crown[:, None]
 
         # Smooth anatomical hackle U-collar draping down over upper chest & sweeping over shoulders
@@ -286,14 +314,14 @@ def bake_avian_atlas(
         w_neck = np.where(m_neck_raw <= 1e-4, 0.0, np.where(m_neck_raw >= 1.0 - 1e-4, 1.0, w_neck))
 
         alb = b_alb * (1.0 - w_neck[:, None]) + h_alb * w_neck[:, None]
-        nrm = b_nrm * (1.0 - w_neck[:, None]) + h_nrm * w_neck[:, None]
+        nrm = _renorm_tangent(b_nrm * (1.0 - w_neck[:, None]) + h_nrm * w_neck[:, None])
         orm = b_orm * (1.0 - w_neck[:, None]) + h_orm * w_neck[:, None]
 
         # 3. Rear saddle mantle (organic height_blend over lower back & rump, ZERO orange rectangle!)
         if not is_hen:
             u_sad = 0.5 + px / 0.14
             v_sad = np.clip((py - 0.01) / 0.13, 0.0, 1.0)
-            s_alb = _sample_tile(maps["pescoco_hackles"]["alb"], u_sad, v_sad) * (gain_hackle * np.array([0.85, 0.78, 0.74, 1.0], dtype=np.float32))
+            s_alb = _apply_linear_gain(_sample_tile(maps["pescoco_hackles"]["alb"], u_sad, v_sad), gain_hackle * np.array([0.85, 0.78, 0.74, 1.0], dtype=np.float32))
             s_nrm = _scale_normal(_sample_tile(maps["pescoco_hackles"]["nrm"], u_sad, v_sad), 0.52)
             s_orm = _remap_roughness(_sample_tile(maps["pescoco_hackles"]["orm"], u_sad, v_sad), 0.58, 0.78)
             s_hgt = _sample_tile(maps["pescoco_hackles"]["hgt"], u_sad, v_sad)[:, 0]
@@ -304,7 +332,7 @@ def bake_avian_atlas(
             hb_sad = m_sad + (s_hgt - b_hgt) * 0.36
             w_sad = np.clip((hb_sad - 0.48) / 0.16 + 0.5, 0.0, 1.0) * (m_sad > 0.02)
             alb = alb * (1.0 - w_sad[:, None]) + s_alb * w_sad[:, None]
-            nrm = nrm * (1.0 - w_sad[:, None]) + s_nrm * w_sad[:, None]
+            nrm = _renorm_tangent(nrm * (1.0 - w_sad[:, None]) + s_nrm * w_sad[:, None])
             orm = orm * (1.0 - w_sad[:, None]) + s_orm * w_sad[:, None]
 
         # 4. Tight soft facial eye-ring ONLY around eye sockets
@@ -313,52 +341,42 @@ def bake_avian_atlas(
         if np.any(w_eye > 0.01):
             u_f = (py + 0.18) * 14.0
             v_f = (pz - 0.34) * 14.0
-            f_alb = _sample_tile(maps["crista_barbela"]["alb"], u_f, v_f) * gain_skin
+            f_alb = _apply_linear_gain(_sample_tile(maps["crista_barbela"]["alb"], u_f, v_f), gain_skin)
             f_nrm = _scale_normal(_sample_tile(maps["crista_barbela"]["nrm"], u_f, v_f), 0.65)
             f_orm = _remap_roughness(_sample_tile(maps["crista_barbela"]["orm"], u_f, v_f), 0.46, 0.68)
             alb = alb * (1.0 - w_eye[:, None]) + f_alb * w_eye[:, None]
-            nrm = nrm * (1.0 - w_eye[:, None]) + f_nrm * w_eye[:, None]
+            nrm = _renorm_tangent(nrm * (1.0 - w_eye[:, None]) + f_nrm * w_eye[:, None])
             orm = orm * (1.0 - w_eye[:, None]) + f_orm * w_eye[:, None]
 
         alb_buf[m0], nrm_buf[m0], orm_buf[m0] = alb, nrm, orm
 
-    # -------------------------------------------------------------------------
     # Part 1: Comb, Wattles, Earlobes, Eyelids (organic_skin_pores)
-    # -------------------------------------------------------------------------
     m1 = mask & (part_buf == 1)
     if np.any(m1):
         p = pos_buf[m1]
-        u = (p[:, 1] + 0.22) * 11.0
-        v = (p[:, 2] - 0.32) * 11.0
-        alb_buf[m1] = _sample_tile(maps["crista_barbela"]["alb"], u, v) * gain_skin
+        u, v = (p[:, 1] + 0.22) * 11.0, (p[:, 2] - 0.32) * 11.0
+        alb_buf[m1] = _apply_linear_gain(_sample_tile(maps["crista_barbela"]["alb"], u, v), gain_skin)
         nrm_buf[m1] = _scale_normal(_sample_tile(maps["crista_barbela"]["nrm"], u, v), 0.72)
         orm_buf[m1] = _remap_roughness(_sample_tile(maps["crista_barbela"]["orm"], u, v), 0.44, 0.64)
 
-    # -------------------------------------------------------------------------
     # Part 2: Beak, Claws, Spurs (avian_beak_horn)
-    # -------------------------------------------------------------------------
     m2 = mask & (part_buf == 2)
     if np.any(m2):
         p = pos_buf[m2]
-        u = p[:, 0] * 18.0 + 0.5
-        v = (p[:, 1] + 0.22) * 16.0
-        alb_buf[m2] = _sample_tile(maps["bico_corneo"]["alb"], u, v) * gain_beak
+        u, v = p[:, 0] * 18.0 + 0.5, (p[:, 1] + 0.22) * 16.0
+        alb_buf[m2] = _apply_linear_gain(_sample_tile(maps["bico_corneo"]["alb"], u, v), gain_beak)
         nrm_buf[m2] = _scale_normal(_sample_tile(maps["bico_corneo"]["nrm"], u, v), 0.55)
         orm_buf[m2] = _remap_roughness(_sample_tile(maps["bico_corneo"]["orm"], u, v), 0.34, 0.56)
 
-    # -------------------------------------------------------------------------
     # Part 3: Wings & Primaries (coverts mahogany shoulder -> dark petrol-blue bar -> russet primaries!)
-    # -------------------------------------------------------------------------
     m3 = mask & (part_buf == 3)
     if np.any(m3):
         p = pos_buf[m3]
         z_w0 = 0.185 if is_hen else 0.220
-        u = np.clip((p[:, 2] - z_w0) / 0.11, 0.0, 1.0)
-        v = np.clip((p[:, 1] + 0.10) / 0.26, 0.0, 1.0)
+        u, v = np.clip((p[:, 2] - z_w0) / 0.11, 0.0, 1.0), np.clip((p[:, 1] + 0.10) / 0.26, 0.0, 1.0)
         w_alb_raw = _sample_tile(maps["asa_voo"]["alb"], u, v)
         w_hgt = _sample_tile(maps["asa_voo"]["hgt"], u, v)[:, 0]
         if not is_hen:
-            # 3-zone heritage rooster wing: copper-mahogany coverts (top) -> dark petrol-blue bar (mid) -> warm russet primaries (bottom/rear)
             g_cov = np.array([0.56, 0.26, 0.16, 1.0], dtype=np.float32)
             g_bar = np.array([0.14, 0.26, 0.34, 1.0], dtype=np.float32)
             g_pri = np.array([0.58, 0.34, 0.18, 1.0], dtype=np.float32)
@@ -367,19 +385,16 @@ def bake_avian_atlas(
             pri_w = np.clip((0.26 - u + (w_hgt - 0.5) * 0.18) / 0.16, 0.0, 1.0)
             w_gain = g_cov[None, :] * (1.0 - bar_w[:, None]) + g_bar[None, :] * bar_w[:, None]
             w_gain = w_gain * (1.0 - pri_w[:, None]) + g_pri[None, :] * pri_w[:, None]
-            alb_buf[m3] = w_alb_raw * w_gain
+            alb_buf[m3] = _apply_linear_gain(w_alb_raw, w_gain)
         else:
-            # Hen: warm barred cinnamon coverts -> slightly deeper umber-tipped primaries
             pri_w = np.clip((0.26 - u) / 0.20, 0.0, 1.0)
             g_hen_pri = np.array([0.66, 0.54, 0.44, 1.0], dtype=np.float32)
             w_gain = gain_wing[None, :] * (1.0 - pri_w[:, None]) + g_hen_pri[None, :] * pri_w[:, None]
-            alb_buf[m3] = w_alb_raw * w_gain
+            alb_buf[m3] = _apply_linear_gain(w_alb_raw, w_gain)
         nrm_buf[m3] = _scale_normal(_sample_tile(maps["asa_voo"]["nrm"], u, v), 0.50)
         orm_buf[m3] = _remap_roughness(_sample_tile(maps["asa_voo"]["orm"], u, v), 0.62, 0.82)
 
-    # -------------------------------------------------------------------------
     # Part 4: Tarsus (avian_podotheca cylindrical U=0.5 strictly front scutes!)
-    # -------------------------------------------------------------------------
     m4 = mask & (part_buf == 4)
     if np.any(m4):
         p = pos_buf[m4]
@@ -387,28 +402,24 @@ def bake_avian_atlas(
         cx_s = np.where(p[:, 0] >= 0.0, 0.043 if is_hen else 0.045, -0.043 if is_hen else -0.045)
         zf = np.clip((p[:, 2] - 0.004) / h_leg, 0.0, 1.0)
         cy_loc = -0.004 + (0.026 if not is_hen else 0.023) * zf
-        ang = np.arctan2(p[:, 0] - cx_s, -(p[:, 1] - cy_loc))
-        u = 0.5 + ang / (2.0 * math.pi)
+        u = 0.5 + np.arctan2(p[:, 0] - cx_s, -(p[:, 1] - cy_loc)) / (2.0 * math.pi)
         v = 1.0 - zf
-        alb_buf[m4] = _sample_tile(maps["pata_podoteca"]["alb"], u, v) * gain_leg
+        alb_buf[m4] = _apply_linear_gain(_sample_tile(maps["pata_podoteca"]["alb"], u, v), gain_leg)
         nrm_buf[m4] = _scale_normal(_sample_tile(maps["pata_podoteca"]["nrm"], u, v), 0.80)
         orm_buf[m4] = _remap_roughness(_sample_tile(maps["pata_podoteca"]["orm"], u, v), 0.48, 0.76)
 
-    # -------------------------------------------------------------------------
     # Part 5: Toes (transverse dorsal scutes along toe length!)
-    # -------------------------------------------------------------------------
     m5 = mask & (part_buf == 5)
     if np.any(m5):
         p = pos_buf[m5]
         cx_s = np.where(p[:, 0] >= 0.0, 0.042 if is_hen else 0.044, -0.042 if is_hen else -0.044)
         dist = np.hypot(p[:, 0] - cx_s, p[:, 1] + 0.003)
-        u = np.full_like(dist, 0.5) + 0.12 * np.sin(p[:, 0] * 120.0)
-        v = np.clip(dist / 0.065, 0.0, 1.0)
-        alb_buf[m5] = _sample_tile(maps["pata_podoteca"]["alb"], u, v) * gain_leg
+        u, v = np.full_like(dist, 0.5) + 0.12 * np.sin(p[:, 0] * 120.0), np.clip(dist / 0.065, 0.0, 1.0)
+        alb_buf[m5] = _apply_linear_gain(_sample_tile(maps["pata_podoteca"]["alb"], u, v), gain_leg)
         nrm_buf[m5] = _scale_normal(_sample_tile(maps["pata_podoteca"]["nrm"], u, v), 0.75)
         orm_buf[m5] = _remap_roughness(_sample_tile(maps["pata_podoteca"]["orm"], u, v), 0.50, 0.78)
 
-    # 16px UV island gutter dilation to eliminate mipmap seam bleeding
+    # 16px non-wrapping UV island gutter dilation
     alb_buf = _dilate_islands(alb_buf, mask, iters=16)
     nrm_buf = _dilate_islands(nrm_buf, mask, iters=16)
     orm_buf = _dilate_islands(orm_buf, mask, iters=16)
@@ -416,7 +427,7 @@ def bake_avian_atlas(
     alb_p = out_dir / f"{variant}_atlas_albedo.png"
     nrm_p = out_dir / f"{variant}_atlas_normal.png"
     orm_p = out_dir / f"{variant}_atlas_orm.png"
-    _write_png_rgba8(alb_p, np.clip(alb_buf * 255.0 + 0.5, 0, 255).astype(np.uint8))
-    _write_png_rgba8(nrm_p, np.clip(nrm_buf * 255.0 + 0.5, 0, 255).astype(np.uint8))
-    _write_png_rgba8(orm_p, np.clip(orm_buf * 255.0 + 0.5, 0, 255).astype(np.uint8))
+    write_png_rgba8(alb_p, np.clip(alb_buf * 255.0 + 0.5, 0, 255).astype(np.uint8))
+    write_png_rgba8(nrm_p, np.clip(nrm_buf * 255.0 + 0.5, 0, 255).astype(np.uint8))
+    write_png_rgba8(orm_p, np.clip(orm_buf * 255.0 + 0.5, 0, 255).astype(np.uint8))
     return {"albedo": alb_p, "normal": nrm_p, "orm": orm_p}
