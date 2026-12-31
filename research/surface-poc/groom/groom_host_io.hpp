@@ -7,6 +7,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 #include "arena_image.hpp"
+#include "groom_v3_geom.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -44,6 +45,7 @@ struct GroomFrameUniforms {
 struct LoadedRooster {
     std::vector<MeshVert> verts;
     std::vector<uint32_t> indices;
+    std::vector<uint8_t>  bone_groups;
     uint32_t prim_idx_offset[3] = {};
     uint32_t prim_idx_count[3] = {};
     id<MTLTexture> alb[3] = {};
@@ -142,14 +144,25 @@ static inline bool load_rooster_glb(id<MTLDevice> dev, const std::string& path, 
         out.nrm[m] = load_tex(mat[@"normalTexture"]);
     }
 
+    NSArray* nodes = g[@"nodes"];
+    NSArray* skinJoints = g[@"skins"][0][@"joints"];
+    std::vector<uint8_t> jointGroup(skinJoints.count, BG_OTHER);
+    for (NSUInteger ji = 0; ji < skinJoints.count; ++ji) {
+        NSString* jn = nodes[[skinJoints[ji] intValue]][@"name"];
+        if (jn) jointGroup[ji] = classify_joint_name(jn.UTF8String);
+    }
+
     NSArray* prims = g[@"meshes"][0][@"primitives"];
-    for (int pi = 0; pi < 3; ++pi) {
+    // Load prim 0 (body) and prim 2 (eyes); prim 1 (legacy jagged tail) is replaced by dense 86-plume Clay V2.3 tail!
+    for (int pi : { 0, 2 }) {
         NSDictionary* pr = prims[pi];
         NSDictionary* at = pr[@"attributes"];
-        uint32_t vc = 0, vt = 0, nc = 0, nt = 0, uc = 0, ut = 0, ic = 0, it = 0;
+        uint32_t vc = 0, vt = 0, nc = 0, nt = 0, uc = 0, ut = 0, ic = 0, it = 0, jc = 0, jt = 0, wc = 0, wt = 0;
         const float* pos = (const float*)acc_ptr([at[@"POSITION"] intValue], vc, vt);
         const float* nrm = (const float*)acc_ptr([at[@"NORMAL"] intValue], nc, nt);
         const float* uv  = (const float*)acc_ptr([at[@"TEXCOORD_0"] intValue], uc, ut);
+        const uint8_t* jraw = acc_ptr([at[@"JOINTS_0"] intValue], jc, jt);
+        const float* wgt = (const float*)acc_ptr([at[@"WEIGHTS_0"] intValue], wc, wt);
         const uint8_t* idx_raw = acc_ptr([pr[@"indices"] intValue], ic, it);
 
         uint32_t vbase = (uint32_t)out.verts.size();
@@ -161,12 +174,19 @@ static inline bool load_rooster_glb(id<MTLDevice> dev, const std::string& path, 
             mv.nrm_v   = simd::make_float4(nrm[i*3+0], nrm[i*3+1], nrm[i*3+2], uv[i*2+1]);
             mv.col_mat = simd::make_float4(1.0f, 1.0f, 1.0f, (float)pi);
             out.verts.push_back(mv);
+            int bk = 0;
+            for (int k = 1; k < 4; ++k) if (wgt[i*4+k] > wgt[i*4+bk]) bk = k;
+            uint32_t jid = (jt == 5121) ? jraw[i*4+bk] : ((const uint16_t*)jraw)[i*4+bk];
+            out.bone_groups.push_back((jid < jointGroup.size()) ? jointGroup[jid] : BG_OTHER);
         }
         for (uint32_t i = 0; i < ic; ++i) {
             uint32_t idx = (it == 5123) ? ((const uint16_t*)idx_raw)[i] : ((const uint32_t*)idx_raw)[i];
             out.indices.push_back(vbase + idx);
         }
     }
+    // Apply 1:1 approved anatomical silhouette deformation & append dense 86-plume tail (prim 1)!
+    apply_rooster_silhouette_v3(out.verts, out.bone_groups, out.indices, out.prim_idx_offset[0], out.prim_idx_count[0]);
+    append_dense_tail_v3(out.verts, out.indices, out.prim_idx_offset[1], out.prim_idx_count[1]);
     return true;
 }
 
@@ -243,10 +263,10 @@ static inline GroomFrameUniforms make_groom_uniforms(
     g.camera_pos_exp   = simd::make_float4(eye.x, eye.y, eye.z, exp_v);
     g.camera_fwd_time  = simd::make_float4(f.x, f.y, f.z, wind_t);
     g.light_dir_sun    = simd::make_float4(sd.x, sd.y, sd.z, sun_int);
-    g.light_col_amb    = simd::make_float4(1.00f, 0.94f, 0.84f, amb_int);
+    g.light_col_amb    = simd::make_float4(1.00f, 0.90f, 0.74f, amb_int);
     g.sky_right_aspect = simd::make_float4(r.x, r.y, r.z, aspect);
     g.sky_up_tanfov    = simd::make_float4(u.x, u.y, u.z, std::tan(fov_deg * 0.5f * 3.1415926535f / 180.0f));
-    g.wind_pilo_col    = simd::make_float4(wind_str, 2.20f, 0.04f, 0.0008f);
+    g.wind_pilo_col    = simd::make_float4(wind_str, 2.20f, 0.04f, 0.0024f);
     g.shade_cfg        = simd::make_float4(0.80f, 0.38f, 0.95f, 0.82f);
     g.lod_cfg          = simd::make_float4(3.0f, 12.0f, force_lod, 0.52f);
     g.counts           = simd::make_uint4(n0, n1, kMaxFeathers, 1337u);

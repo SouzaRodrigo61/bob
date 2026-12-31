@@ -1,4 +1,4 @@
-// Plumb GPU Groom v2 — Conformal Shingle Laydown + Coherent Clump Flow + Fluid GPU Wind + 80% Normal Blending
+// Plumb GPU Groom v3 — SIREN Micro-MLP C-infinity Field + Conformal Laydown + Photorealistic Golden-Hour Optics
 // Reuses DrawProceduralIndirect + Bezier + PCF + AgX from grass_gpu.slang & surface_lod.slang.
 // Targets: Metal MSL (macOS), Vulkan SPIR-V, D3D12 HLSL SM 6.0 (Windows). License: MIT / Apache-2.0.
 
@@ -7,26 +7,16 @@ import surface_lod;
 
 static const float GR_PI = 3.14159265358979323846f;
 
-public struct RootAnchor {
-    public uint tri_id; public float bary_u, bary_v, scale, pitch, yaw; public uint zone_id, seed;
-};
+public struct RootAnchor { public uint tri_id; public float bary_u, bary_v, scale, pitch, yaw; public uint zone_id, seed; };
+public struct SirenAnchorPred { public float4 flow_len, lay_curv_wid_c; };
 public struct MeshVert { public float4 pos_u, nrm_v, col_mat; };
 public struct GroomZoneParam { public float4 len_wid_arch_slot, tint_irid; };
 public struct GroomFrameUniforms {
     public float4x4 view_proj, light_view_proj;
-    public float4 camera_pos_exp, camera_fwd_time, light_dir_sun, light_col_amb;
-    public float4 sky_right_aspect, sky_up_tanfov, wind_pilo_col, shade_cfg, lod_cfg;
-    public uint4  counts;
-    public float4 frustum_planes[4];
-    public GroomZoneParam zones[6];
+    public float4 camera_pos_exp, camera_fwd_time, light_dir_sun, light_col_amb, sky_right_aspect, sky_up_tanfov, wind_pilo_col, shade_cfg, lod_cfg;
+    public uint4 counts; public float4 frustum_planes[4]; public GroomZoneParam zones[6];
 };
-public struct FeatherInstance {
-    public float4 root_len;       // xyz = world root pos, w = length_m
-    public float4 dir_wid;        // xyz = unit conformal spine dir, w = width_m
-    public float4 body_nrm_arch;  // xyz = smooth body normal, w = arch
-    public float4 tint_meta;      // rgb = linear tint mod, w = slot_id + rnd01 * 0.94
-    public float4 sway_flex;      // xyz = fluid tip wind sway (m), w = max_elev_m
-};
+public struct FeatherInstance { public float4 root_len, dir_wid, body_nrm_arch, tint_meta, sway_flex; };
 public struct DrawIndirectArgs { public uint vertexCount, instanceCount, vertexStart, baseInstance; };
 
 static uint gr_pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
@@ -46,7 +36,7 @@ static float gr_sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, flo
     float3 p = lclip.xyz / max(lclip.w, 1e-5f);
     float2 uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);
     if (uv.x < 0.01f || uv.x > 0.99f || uv.y < 0.01f || uv.y > 0.99f || p.z <= 0.0f || p.z >= 1.0f) return 1.0f;
-    float t = 1.5f / 2048.0f, z = p.z - bias;
+    float t = 1.6f / 2048.0f, z = p.z - bias;
     float vis = ((z <= smap.SampleLevel(ssamp, uv, 0.0f)) ? 1.0f : 0.0f)
               + ((z <= smap.SampleLevel(ssamp, uv + float2( t,  t), 0.0f)) ? 1.0f : 0.0f)
               + ((z <= smap.SampleLevel(ssamp, uv + float2(-t,  t), 0.0f)) ? 1.0f : 0.0f)
@@ -55,21 +45,12 @@ static float gr_sample_shadow_pcf(Texture2D<float> smap, SamplerState ssamp, flo
     return vis * 0.2f;
 }
 
-static float3 gr_anatomical_flow(float3 p, uint zid) {
-    if (zid == 0u) return normalize(float3(p.x * 0.22f, -0.52f, -0.84f));
-    if (zid == 1u) return normalize(float3(p.x * 0.44f, -0.90f, -0.20f));
-    if (zid == 2u) return normalize(float3(p.x * 0.14f, -0.84f, -0.50f));
-    if (zid == 3u) return normalize(float3(p.x * 0.58f, -0.56f, -0.72f));
-    if (zid == 4u) return normalize(float3(p.x * 0.08f, -0.26f, -0.96f));
-    return normalize(float3(p.x * 0.18f, -0.40f, -0.90f));
-}
-
 static float3 gr_rotate_around_axis(float3 v, float3 axis, float ang) {
     float s, c; sincos(ang, s, c);
     return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c));
 }
 
-// --- 1. Compute: Clear Indirect & Conformal Skin Simulation + Fluid Wind + Clumping ---
+// --- 1. Compute: Clear Indirect & SIREN-Driven Conformal Skin Sim + Fluid GPU Wind ---
 
 [shader("compute")] [numthreads(2, 1, 1)]
 public void cs_groom_clear_indirect(uint3 tid : SV_DispatchThreadID, RWStructuredBuffer<DrawIndirectArgs> args) {
@@ -83,16 +64,18 @@ public void cs_groom_clear_indirect(uint3 tid : SV_DispatchThreadID, RWStructure
 public void cs_groom_skin_sim(
     uint3 tid : SV_DispatchThreadID, ConstantBuffer<GroomFrameUniforms> u,
     StructuredBuffer<MeshVert> mesh_verts, StructuredBuffer<uint> tri_indices,
-    StructuredBuffer<RootAnchor> anchors, RWStructuredBuffer<FeatherInstance> out_instances,
-    RWStructuredBuffer<DrawIndirectArgs> io_args
+    StructuredBuffer<RootAnchor> anchors, StructuredBuffer<SirenAnchorPred> siren_preds,
+    RWStructuredBuffer<FeatherInstance> out_instances, RWStructuredBuffer<DrawIndirectArgs> io_args
 ) {
-    float cam_dist = length(u.camera_pos_exp.xyz - float3(0.0f, 0.27f, 0.0f));
+    float cam_dist = length(u.camera_pos_exp.xyz - float3(0.0f, 0.24f, 0.0f));
     uint active_lod = (u.lod_cfg.z >= 0.0f) ? uint(u.lod_cfg.z + 0.5f)
                     : ((cam_dist < u.lod_cfg.x) ? 0u : ((cam_dist < u.lod_cfg.y) ? 1u : 2u));
     if (active_lod >= 2u) return;
     uint count = (active_lod == 0u) ? u.counts.x : u.counts.y;
     if (tid.x >= count) return;
-    RootAnchor a = anchors[(active_lod == 0u) ? tid.x : (u.counts.x + tid.x)];
+    uint aidx = (active_lod == 0u) ? tid.x : (u.counts.x + tid.x);
+    RootAnchor a = anchors[aidx];
+    SirenAnchorPred sp = siren_preds[aidx];
 
     MeshVert v0 = mesh_verts[tri_indices[a.tri_id * 3u + 0u]];
     MeshVert v1 = mesh_verts[tri_indices[a.tri_id * 3u + 1u]];
@@ -103,73 +86,66 @@ public void cs_groom_skin_sim(
 
     for (int p = 0; p < 4; ++p)
         if (dot(u.frustum_planes[p].xyz, root_p) + u.frustum_planes[p].w < -0.10f) return;
-    if (dot(body_n, normalize(u.camera_pos_exp.xyz - root_p)) < -0.42f) return;
+    if (dot(body_n, normalize(u.camera_pos_exp.xyz - root_p)) < -0.45f) return;
 
-    uint zid = min(a.zone_id, 5u);
-    GroomZoneParam zp = u.zones[zid];
+    // 7 SIREN zones: 0=neck_hackle, 1=breast_chest, 2=back_upper, 3=rump_saddle, 4=wing_coverts, 5=belly_thigh, 6=tail_base
+    uint z7 = min(a.zone_id, 6u);
 
-    // Coherent spatial clumping (neighboring feathers align into silky flowing locks)
+    // Coherent spatial clumping + C-infinity SIREN tangent flow
     int3 c_cell = int3(floor(root_p * 30.0f));
     uint c_hash = gr_pcg(asuint(c_cell.x) ^ gr_pcg(asuint(c_cell.y) ^ gr_pcg(asuint(c_cell.z))));
-    float clump_yaw = (gr_hash01(c_hash ^ 0xA341316Cu) - 0.5f) * 0.14f;
+    float clump_yaw = (gr_hash01(c_hash ^ 0xA341316Cu) - 0.5f) * (sp.lay_curv_wid_c.w * 0.45f);
     float clump_phase = gr_hash01(c_hash ^ 0xC8013EA4u) * 6.28318f;
 
-    float3 raw_flow = gr_anatomical_flow(root_p, zid);
-    float3 tang_flow = raw_flow - body_n * dot(raw_flow, body_n);
+    float3 tang_flow = sp.flow_len.xyz - body_n * dot(sp.flow_len.xyz, body_n);
     float tlen = length(tang_flow);
     tang_flow = (tlen > 1e-4f) ? (tang_flow / tlen) : normalize(cross(body_n, float3(1.0f, 0.0f, 0.0f)) + float3(0.0f, -1.0f, 0.0f));
-    tang_flow = normalize(gr_rotate_around_axis(tang_flow, body_n, a.yaw * 0.65f + clump_yaw));
+    tang_flow = normalize(gr_rotate_around_axis(tang_flow, body_n, a.yaw * 0.45f + clump_yaw));
 
-    // Conformal shingle laydown: 2-6 deg tangent lift (ZERO porcupine spikes!)
-    float lift = clamp(a.pitch + u.wind_pilo_col.z * 0.05f, 0.030f, 0.095f);
-    float3 spine = normalize(tang_flow + body_n * lift + float3(0.0f, -u.lod_cfg.w * 0.08f, 0.0f));
-    // Wing leading-edge shoulder guard: wing feathers NEVER point upward above horizontal!
-    if (zid == 4u && spine.y > -0.04f) spine = normalize(float3(spine.x, -0.04f, spine.z));
+    // Conformal shingle laydown from SIREN (2-5.2 deg, ZERO spikes!)
+    float lift = clamp(sp.lay_curv_wid_c.x + u.wind_pilo_col.z * 0.04f, 0.032f, 0.092f);
+    float3 spine = normalize(tang_flow + body_n * lift + float3(0.0f, -u.lod_cfg.w * 0.07f, 0.0f));
+    if (z7 == 4u && spine.y > -0.04f) spine = normalize(float3(spine.x, -0.04f, spine.z));
     float nd = dot(spine, body_n);
     if (nd < 0.028f)      spine = normalize(spine + body_n * (0.028f - nd));
-    else if (nd > 0.095f) spine = normalize(spine - body_n * (nd - 0.095f));
+    else if (nd > 0.092f) spine = normalize(spine - body_n * (nd - 0.092f));
 
     // Multi-frequency traveling GPU wind wave + coherent clump sway + zone stiffness
     float time = u.camera_fwd_time.w, rnd0 = gr_hash01(a.seed ^ 0x9E3779B9u), rnd1 = gr_hash01(a.seed ^ 0x85EBCA6Bu);
-    float flex = (zid == 1u) ? 0.92f : ((zid == 3u) ? 1.00f : ((zid == 5u) ? 0.80f : ((zid == 2u) ? 0.36f : 0.14f)));
+    float flex = (z7 == 0u) ? 0.92f : ((z7 == 3u) ? 1.00f : ((z7 == 6u) ? 0.80f : ((z7 == 1u || z7 == 5u) ? 0.34f : 0.14f)));
     float wave1 = sin(time * u.wind_pilo_col.y * 2.1f - root_p.z * 11.5f + root_p.y * 6.5f);
     float wave2 = sin(time * u.wind_pilo_col.y * 4.4f - root_p.z * 21.0f + clump_phase) * 0.42f;
     float gust_env = 0.65f + 0.35f * sin(time * 1.45f + root_p.y * 3.0f);
     float wind_mag = (0.45f + 0.55f * (wave1 + wave2) * 0.72f) * gust_env * u.wind_pilo_col.x * flex;
-    // Lateral + trailing breeze projected strictly onto skin tangent plane so wind NEVER lifts spikes!
     float3 breeze_dir = normalize(float3(0.26f, -0.16f, -0.95f));
     float3 breeze_tan = breeze_dir - body_n * dot(breeze_dir, body_n);
     float3 side_axis = normalize(cross(body_n, spine) + float3(1e-5f, 0.0f, 0.0f));
-    float3 tip_sway = (breeze_tan * wind_mag + side_axis * (wave2 * u.wind_pilo_col.x * flex * 0.55f)) * 0.038f;
+    float3 tip_sway = (breeze_tan * wind_mag + side_axis * (wave2 * u.wind_pilo_col.x * flex * 0.55f)) * 0.036f;
 
-    // Smooth cheek/crown & upper-neck length taper (eliminates hard vertical line at cheek!)
-    float taper = 1.0f;
-    if (zid == 0u) taper = lerp(0.42f, 1.05f, smoothstep(0.148f, 0.092f, root_p.z));
-    else if (zid == 1u) taper = lerp(1.06f, 0.46f, smoothstep(0.325f, 0.412f, root_p.y));
-
-    float f_len = zp.len_wid_arch_slot.x * a.scale * taper;
-    float f_wid = zp.len_wid_arch_slot.y * a.scale * lerp(1.0f, 0.68f, 1.0f - saturate(taper)) * ((active_lod == 1u) ? 1.38f : 1.0f);
-    float f_arch = zp.len_wid_arch_slot.z * lerp(0.86f, 1.14f, rnd1);
+    float f_len = sp.flow_len.w * a.scale;
+    float f_wid = sp.lay_curv_wid_c.z * a.scale * ((active_lod == 1u) ? 1.42f : 1.0f);
+    float f_arch = sp.lay_curv_wid_c.y * lerp(0.88f, 1.12f, rnd1);
     float3 root_pushed = root_p + body_n * u.wind_pilo_col.w;
 
-    // Authentic heritage wing palette: copper wing bow -> iridescent petrol-blue wing bar -> deep mahogany primaries
-    float atlas_slot = zp.len_wid_arch_slot.w;
+    // Map 7 SIREN zones -> 6 photorealistic feather atlas slots + authentic heritage color transitions
+    float atlas_slot = 2.0f;
     float3 tint = float3(1.0f);
-    if (zid == 4u) {
-        if (root_p.z > -0.094f && root_p.z < -0.012f && root_p.y < 0.286f) {
-            atlas_slot = 5.0f; // Dark petrol-blue / emerald iridescent wing bar!
-            tint = float3(0.88f, 1.02f, 1.18f);
-        } else if (root_p.y >= 0.278f || root_p.z >= -0.012f) {
-            tint = float3(1.18f, 0.94f, 0.78f); // Warm burnished copper lesser coverts
-        } else {
-            tint = float3(0.92f, 0.76f, 0.66f); // Deep cinnamon-mahogany primaries
-        }
-    }
+    if (z7 == 0u) {
+        atlas_slot = (root_p.y > 0.358f) ? 0.0f : 1.0f;
+        tint = (root_p.y > 0.358f) ? float3(0.95f, 0.85f, 0.78f) : float3(1.04f, 0.94f, 0.86f);
+    } else if (z7 == 1u || z7 == 5u) {
+        atlas_slot = 2.0f;
+        float upper_ch = smoothstep(0.225f, 0.295f, root_p.y) * smoothstep(0.02f, 0.12f, root_p.z);
+        tint = lerp(float3(0.88f, 0.86f, 0.86f), float3(1.55f, 1.12f, 0.82f), upper_ch * 0.65f);
+    } else if (z7 == 2u || z7 == 3u) { atlas_slot = 3.0f; tint = float3(1.02f, 0.92f, 0.84f);
+    } else if (z7 == 4u) {
+        if (root_p.z > -0.088f && root_p.z < -0.015f && root_p.y < 0.268f) { atlas_slot = 5.0f; tint = float3(0.80f, 0.92f, 1.10f); }
+        else if (root_p.y >= 0.258f || root_p.z >= -0.015f) { atlas_slot = 4.0f; tint = float3(1.12f, 0.86f, 0.72f); }
+        else { atlas_slot = 4.0f; tint = float3(0.95f, 0.76f, 0.64f); }
+    } else { atlas_slot = 5.0f; tint = float3(0.85f, 0.90f, 0.92f); }
     tint *= lerp(0.88f, 1.12f, rnd0);
 
-    // Hard tip elevation cap (3.5-5.5 mm above skin plane -> ZERO porcupine spikes!)
-    float max_elev = (zid == 1u || zid == 3u) ? 0.0052f : 0.0034f;
-
+    float max_elev = (z7 == 0u || z7 == 3u) ? 0.0048f : 0.0032f;
     uint slot = 0u;
     InterlockedAdd(io_args[active_lod].instanceCount, 1u, slot);
     if (slot >= u.counts.z) return;
@@ -197,15 +173,13 @@ static void gr_eval_feather_vertex(
     float3 lift_n = normalize(cross(spine, side_v));
     if (dot(lift_n, bn) < 0.0f) { lift_n = -lift_n; side_v = -side_v; }
 
-    // Conformal body-hugging Bezier: tiny mid-rise (<=2.2mm), then hugs INWARD along body contour & gravity!
-    float mid_lift = min(len_m * arch * 0.08f, 0.0022f);
+    float mid_lift = min(len_m * arch * 0.14f, 0.0032f);
     float3 p0 = float3(0.0f);
     float3 p1 = spine * (len_m * 0.50f) + lift_n * mid_lift;
-    float3 p2 = spine * len_m - lift_n * (len_m * arch * 0.14f) + float3(0.0f, -len_m * arch * 0.12f, 0.0f);
+    float3 p2 = spine * len_m - lift_n * (len_m * arch * 0.08f) + float3(0.0f, -len_m * arch * 0.10f, 0.0f);
     float omv = 1.0f - v;
     float3 center_loc = (omv * omv) * p0 + (2.0f * omv * v) * p1 + (v * v) * p2 + f.sway_flex.xyz * (v * v);
 
-    // Hard conformal elevation clamp: tip NEVER projects more than max_elev (3.4-5.2mm) off body!
     float elev = dot(center_loc, bn);
     if (elev > max_elev) center_loc -= bn * (elev - max_elev);
 
@@ -273,43 +247,43 @@ public float4 fs_groom_feather(
     float3 T = normalize(inp.tang_spine), B = normalize(inp.bitang_sid), Ng = normalize(inp.geom_nrm);
     if (dot(Ng, V) < 0.0f) Ng = -Ng;
     float3 N_detail = normalize(B * n_ts.x + T * n_ts.y + Ng * n_ts.z);
-    // AAA 75-85% Smooth Body Normal Transfer -> fuses 12,000 feathers into one continuous silky coat!
     float3 N = normalize(lerp(N_detail, normalize(inp.body_nrm), clamp(u.shade_cfg.x, 0.72f, 0.86f)));
 
-    float rgh = clamp(s_nrm.b, 0.22f, 0.82f), sss_m = s_nrm.a;
-    // Soft analytical root->tip occlusion + macro base-mesh shadow (ZERO zebra stripes on wing!)
-    float ao_base = (slot == 1u) ? max(u.shade_cfg.y, 0.50f) : u.shade_cfg.y;
+    float rgh = clamp(s_nrm.b, 0.24f, 0.84f), sss_m = s_nrm.a;
+    float ao_base = (slot == 1u) ? max(u.shade_cfg.y, 0.48f) : u.shade_cfg.y;
     float root_ao = lerp(ao_base, 1.0f, smoothstep(0.0f, 0.62f, local_uv.y));
-    float shd = lerp(0.42f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0055f));
-    float NdotL = saturate(dot(N, L) * 0.84f + 0.16f), NdotV = max(dot(N, V), 0.06f), d_vis = saturate(dot(N, L) + 0.18f);
+    float shd = lerp(0.38f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0055f));
+    float NdotL = saturate(dot(N, L) * 0.84f + 0.16f), NdotV = max(dot(N, V), 0.06f), d_vis = saturate(dot(N, L) + 0.12f);
 
     float3 T_barb = normalize(T * 0.84f + B * ((local_uv.x >= 0.5f ? 1.0f : -1.0f) * 0.54f));
     float kk = gr_kajiya_kay(T_barb, H, rgh) * u.shade_cfg.w;
-    float3 spec_tint = (slot == 1u || slot == 3u) ? float3(0.76f, 0.36f, 0.08f)
-                     : ((slot == 5u) ? float3(0.05f, 0.22f, 0.28f) : float3(0.22f, 0.15f, 0.10f));
-    float3 spec = spec_tint * (kk * 0.24f * d_vis);
+    float3 spec_tint = (slot == 1u || slot == 3u) ? float3(0.68f, 0.30f, 0.06f)
+                     : ((slot == 5u) ? float3(0.02f, 0.11f, 0.16f) : float3(0.18f, 0.12f, 0.08f));
+    float3 spec = spec_tint * (kk * 0.20f * d_vis);
 
-    float irid_amt = (slot == 5u) ? 0.78f : u.zones[slot].tint_irid.w;
-    if (irid_amt > 0.01f) {
-        float3 irid_c = lerp(float3(0.010f, 0.068f, 0.135f), float3(0.010f, 0.115f, 0.065f), smoothstep(0.15f, 0.85f, NdotV));
-        spec += irid_c * (irid_amt * (0.24f + 0.76f * kk) * 0.28f * d_vis);
+    // Subtle dark petrol-blue iridescence ONLY on specular/Fresnel of wing bar (slot 5) -> ZERO fluorescent turquoise!
+    if (slot == 5u) {
+        float fres = pow(1.0f - NdotV, 2.2f);
+        float3 irid_c = lerp(float3(0.008f, 0.036f, 0.072f), float3(0.006f, 0.055f, 0.042f), smoothstep(0.2f, 0.85f, NdotV));
+        spec += irid_c * ((0.18f + 0.82f * kk) * (0.45f + 0.55f * fres) * 0.24f * d_vis);
     }
 
     float backlit = pow(saturate(dot(V, -(L + N * 0.22f))), 3.2f);
     float rim_sss = pow(1.0f - NdotV, 2.6f) * pow(saturate(dot(L, -V) * 0.5f + 0.5f), 2.0f);
-    float3 sss_tint = (slot == 1u || slot == 3u || slot == 0u) ? float3(0.95f, 0.34f, 0.03f)
-                    : ((slot == 4u) ? float3(0.55f, 0.16f, 0.03f) : float3(0.16f, 0.10f, 0.06f));
-    float3 sss = sss_tint * (sss_m * u.shade_cfg.z * (backlit * 1.70f + rim_sss * 0.34f));
+    float3 sss_tint = (slot == 1u || slot == 3u || slot == 0u) ? float3(0.95f, 0.30f, 0.02f)
+                    : ((slot == 4u) ? float3(0.50f, 0.14f, 0.02f) : float3(0.14f, 0.08f, 0.04f));
+    float3 sss = sss_tint * (sss_m * u.shade_cfg.z * (backlit * 1.75f + rim_sss * 0.32f));
 
     float3 sun_rad = u.light_col_amb.rgb * (u.light_dir_sun.w * shd);
     float3 direct = (alb * (NdotL * LOD_INV_PI) + spec + sss) * sun_rad * root_ao;
-    float3 env_d = lerp(float3(0.14f, 0.11f, 0.08f), float3(0.24f, 0.34f, 0.48f), saturate(N.y * 0.5f + 0.5f));
-    float3 env_s = float3(lod_sky_eval_h(half3(reflect(-V, N)), half3(L))) * (0.022f * (1.0f - rgh * 0.7f));
+    // Warm golden-hour earthen ground bounce + soft warm sky fill
+    float3 env_d = lerp(float3(0.22f, 0.16f, 0.10f), float3(0.26f, 0.34f, 0.44f), saturate(N.y * 0.5f + 0.5f));
+    float3 env_s = float3(lod_sky_eval_h(half3(reflect(-V, N)), half3(L))) * (0.018f * (1.0f - rgh * 0.7f));
     float3 rad = direct + (alb * env_d + env_s) * (u.light_col_amb.w * root_ao);
     return float4(float3(lod_agx_h(half3(rad) * half(u.camera_pos_exp.w))), saturate((s_alb.a - 0.20f) / 0.65f));
 }
 
-// --- 3. Undercoat / LOD 2 Base Mesh Shader (PR #116 2K Atlas + Tail + Living Eye) ---
+// --- 3. Photorealistic Undercoat / Dense Obsidian-Black Tail / Dusty Cream Legs / Living Eye ---
 
 public struct UndercoatVSOut {
     public float4 clip_pos : SV_Position;
@@ -339,35 +313,70 @@ public float4 fs_undercoat(
 ) : SV_Target0 {
     float3 alb = float3(lod_srgb_to_linear_h(half3(alb_tex.Sample(lin_samp, inp.uv).rgb)));
     float4 orm = orm_tex.Sample(lin_samp, inp.uv);
-    float ao = max(orm.r, 0.25f), rgh = clamp(orm.g, 0.08f, 0.94f);
-    if (mat_id == 1u) alb *= 0.045f;
+    float ao = max(orm.r, 0.28f), rgh = clamp(orm.g, 0.10f, 0.94f);
 
-    float3 N = normalize(inp.normal_w), n_map = nrm_tex.Sample(lin_samp, inp.uv).xyz * 2.0f - 1.0f;
-    float3 dpx = ddx(inp.world_pos), dpy = ddy(inp.world_pos);
-    float2 dux = ddx(inp.uv), duy = ddy(inp.uv);
-    float3 T = normalize(dpx * duy.y - dpy * dux.y + float3(1e-5f, 0.0f, 0.0f));
-    float3 B = normalize(cross(N, T));
-    N = normalize(T * (n_map.x * 0.55f) + B * (n_map.y * 0.55f) + N * max(n_map.z, 0.25f));
+    if (mat_id == 0u) {
+        // Legs/Tarsi/Toes UV region (u>=0.595, v in [0.48,0.77]): warm sunlit straw-beige / dusty cream (0 mustard, 0 ash-gray!)
+        if (inp.uv.x >= 0.595f && inp.uv.y >= 0.48f && inp.uv.y <= 0.77f) {
+            float lum = dot(alb, float3(0.299f, 0.587f, 0.114f));
+            float dust = saturate(1.0f - inp.world_pos.y / 0.080f);
+            float3 cream = float3(0.46f, 0.32f, 0.16f) * lerp(0.68f, 1.28f, saturate(lum * 2.3f));
+            alb = lerp(cream, float3(0.28f, 0.21f, 0.12f), dust * 0.32f);
+            rgh = max(rgh, 0.72f);
+        } else if (inp.uv.x >= 0.595f && inp.uv.x < 0.795f && inp.uv.y > 0.77f) {
+            // Comb & wattles: deep vascular crimson-red
+            alb *= float3(0.88f, 0.52f, 0.48f);
+            rgh = clamp(rgh, 0.38f, 0.62f);
+        }
+    } else if (mat_id == 1u) {
+        // Dense 86-plume tail: TRUE VELVETY OBSIDIAN-BLACK (#060808) with crisp silky barb micro-striations!
+        float barb_s = inp.uv.y * 190.0f - abs(inp.uv.x - 0.5f) * 110.0f;
+        float barb_f = 0.78f + 0.22f * sin(barb_s);
+        float rach = 1.0f - smoothstep(0.0f, 0.045f, abs(inp.uv.x - 0.5f));
+        alb = float3(0.0028f, 0.0038f, 0.0040f) * barb_f + float3(0.003f, 0.003f, 0.003f) * rach;
+        rgh = lerp(0.32f, 0.24f, rach);
+    }
+
+    float3 N = normalize(inp.normal_w);
+    if (mat_id != 1u) {
+        float3 n_map = nrm_tex.Sample(lin_samp, inp.uv).xyz * 2.0f - 1.0f;
+        float3 dpx = ddx(inp.world_pos), dpy = ddy(inp.world_pos);
+        float2 dux = ddx(inp.uv), duy = ddy(inp.uv);
+        float3 T = normalize(dpx * duy.y - dpy * dux.y + float3(1e-5f, 0.0f, 0.0f));
+        float3 B = normalize(cross(N, T));
+        N = normalize(T * (n_map.x * 0.55f) + B * (n_map.y * 0.55f) + N * max(n_map.z, 0.25f));
+    }
 
     float3 V = normalize(u.camera_pos_exp.xyz - inp.world_pos), L = normalize(u.light_dir_sun.xyz), H = normalize(V + L);
     float NdotL = saturate(dot(N, L)), NdotV = max(dot(N, V), 0.05f);
-    float shd = lerp(0.32f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0024f));
+    float shd = lerp(0.30f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0024f));
 
     half3 spec = lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), half(rgh), half3(0.04h));
     if (mat_id == 1u) {
-        float3 irid = lerp(float3(0.004f, 0.024f, 0.040f), float3(0.004f, 0.038f, 0.020f), smoothstep(0.15f, 0.85f, NdotV));
-        spec += half3(irid * (0.28f + 0.72f * pow(saturate(dot(N, H)), 14.0f)));
+        // Tight, dark, realistic emerald/petrol-blue iridescence ONLY on specular crest & grazing rim (0 solid green!)
+        float fres = pow(1.0f - NdotV, 3.0f);
+        float hl = pow(saturate(dot(N, H)), 38.0f);
+        float barb_hl = 0.70f + 0.30f * sin(inp.uv.y * 190.0f - abs(inp.uv.x - 0.5f) * 110.0f);
+        float3 irid = lerp(float3(0.003f, 0.022f, 0.030f), float3(0.005f, 0.034f, 0.020f), smoothstep(0.15f, 0.85f, NdotV));
+        spec = half3(irid * (0.35f * fres + 1.35f * hl) * barb_hl * (0.22f + 0.78f * NdotL));
     } else if (mat_id == 2u) {
         spec = lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), 0.04h, half3(0.05h)) * 1.4h;
     }
 
-    float3 direct = (alb * (NdotL * LOD_INV_PI) + float3(spec) * max(NdotL, 0.08f)) * u.light_col_amb.rgb * (u.light_dir_sun.w * shd);
-    float3 env_d = lerp(float3(0.15f, 0.12f, 0.09f), float3(0.25f, 0.36f, 0.52f), saturate(N.y * 0.5f + 0.5f));
-    float3 env_s = float3(lod_sky_eval_h(half3(reflect(-V, N)), half3(L))) * (mat_id == 2u ? 0.05f : 0.03f * (1.0f - rgh));
+    // Subtle vascular SSS warmth on comb/wattles when backlit
+    float3 comb_sss = float3(0.0f);
+    if (mat_id == 0u && inp.uv.x >= 0.595f && inp.uv.x < 0.795f && inp.uv.y > 0.77f) {
+        float bl = pow(saturate(dot(V, -(L + N * 0.2f))), 3.0f);
+        comb_sss = float3(0.85f, 0.08f, 0.04f) * (bl * 0.90f);
+    }
+
+    float3 direct = (alb * (NdotL * LOD_INV_PI) + float3(spec) * max(NdotL, 0.12f) + comb_sss) * u.light_col_amb.rgb * (u.light_dir_sun.w * shd);
+    float3 env_d = lerp(float3(0.22f, 0.16f, 0.10f), float3(0.26f, 0.34f, 0.44f), saturate(N.y * 0.5f + 0.5f));
+    float3 env_s = float3(lod_sky_eval_h(half3(reflect(-V, N)), half3(L))) * (mat_id == 2u ? 0.05f : (mat_id == 1u ? 0.025f : 0.02f * (1.0f - rgh)));
     return float4(float3(lod_agx_h(half3(direct + (alb * env_d + env_s) * (u.light_col_amb.w * ao)) * half(u.camera_pos_exp.w))), 1.0f);
 }
 
-// --- 4. Physical Sky & Organic Earthen Farm Ground Shadow Catcher ---
+// --- 4. Warm Golden-Hour Farm Backdrop & Earthen Ground ---
 
 public struct SkyVSOut { public float4 clip_pos : SV_Position; public float2 ndc : TEXCOORD0; };
 
@@ -381,9 +390,13 @@ public SkyVSOut vs_sky(uint vid : SV_VertexID) {
 public float4 fs_sky(SkyVSOut inp, ConstantBuffer<GroomFrameUniforms> u) : SV_Target0 {
     float3 d = normalize(u.camera_fwd_time.xyz + u.sky_right_aspect.xyz * (inp.ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w)
                        + u.sky_up_tanfov.xyz * (inp.ndc.y * u.sky_up_tanfov.w));
-    half3 sky = lod_sky_eval_h(half3(d), half3(normalize(u.light_dir_sun.xyz))) * 0.68h;
-    half hz = exp(-abs(half(d.y)) * 4.2h);
-    return float4(float3(lod_agx_h(lerp(sky, half3(0.40h, 0.36h, 0.28h), hz * 0.68h) * half(u.camera_pos_exp.w))), 1.0f);
+    half3 sky = lod_sky_eval_h(half3(d), half3(normalize(u.light_dir_sun.xyz))) * 0.58h;
+    // Soft warm bokeh-like golden pasture horizon (replaces cold dead gray studio background!)
+    float hz = exp(-max(d.y, 0.0f) * 5.2f);
+    float bokeh_var = gr_noise2(float2(atan2(d.z, d.x) * 4.5f, d.y * 8.0f));
+    float3 pasture = lerp(float3(0.24f, 0.22f, 0.14f), float3(0.42f, 0.36f, 0.22f), bokeh_var);
+    float3 col = lerp(float3(sky), pasture, saturate(hz * 0.88f));
+    return float4(float3(lod_agx_h(half3(col) * half(u.camera_pos_exp.w))), 1.0f);
 }
 
 public struct GroundVSOut { public float4 clip_pos : SV_Position; public float3 world_pos : TEXCOORD0; public float4 light_clip : TEXCOORD1; };
@@ -391,19 +404,23 @@ public struct GroundVSOut { public float4 clip_pos : SV_Position; public float3 
 [shader("vertex")]
 public GroundVSOut vs_ground(uint vid : SV_VertexID, ConstantBuffer<GroomFrameUniforms> u) {
     static const float2 kQ[6] = { float2(-1,-1), float2(1,-1), float2(-1,1), float2(1,-1), float2(1,1), float2(-1,1) };
-    float3 wp = float3(kQ[vid].x * 5.0f, 0.0f, kQ[vid].y * 5.0f);
+    float3 wp = float3(kQ[vid].x * 5.5f, 0.0f, kQ[vid].y * 5.5f);
     GroundVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, mul(u.light_view_proj, float4(wp, 1.0f)) }; return o;
 }
 
 [shader("fragment")]
 public float4 fs_ground(GroundVSOut inp, ConstantBuffer<GroomFrameUniforms> u, Texture2D<float> shd_tex, SamplerState shd_samp) : SV_Target0 {
     float2 xz = inp.world_pos.xz;
-    float fade = 1.0f - smoothstep(0.95f, 4.2f, length(xz));
-    float fbm = gr_noise2(xz * 3.5f) * 0.50f + gr_noise2(xz * 14.0f + float2(4.2f, -1.7f)) * 0.32f + gr_noise2(xz * 48.0f - float2(2.3f, 8.1f)) * 0.18f;
-    float3 soil = lerp(float3(0.11f, 0.085f, 0.060f), float3(0.24f, 0.19f, 0.13f), fbm);
+    float fade = 1.0f - smoothstep(1.1f, 4.6f, length(xz));
+    float n0 = gr_noise2(xz * 3.5f), n1 = gr_noise2(xz * 15.0f + float2(4.2f, -1.7f)), n2 = gr_noise2(xz * 55.0f - float2(2.3f, 8.1f));
+    float fbm = n0 * 0.45f + n1 * 0.35f + n2 * 0.20f;
+    // Warm sunlit farm dirt + sparse subtle dry grass patches matching heritage_rooster_ref!
+    float grass_m = smoothstep(0.58f, 0.78f, gr_noise2(xz * 2.4f + float2(1.7f, -3.1f))) * smoothstep(0.22f, 0.45f, length(xz));
+    float3 soil = lerp(float3(0.14f, 0.105f, 0.072f), float3(0.30f, 0.23f, 0.155f), fbm);
+    soil = lerp(soil, float3(0.15f, 0.18f, 0.08f), grass_m * 0.55f);
     float shd = lerp(0.24f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0018f));
     float3 rad = soil * (max(normalize(u.light_dir_sun.xyz).y, 0.08f) * LOD_INV_PI * u.light_col_amb.rgb * u.light_dir_sun.w * shd
-                       + float3(0.20f, 0.25f, 0.34f) * u.light_col_amb.w);
-    float3 fog = float3(0.32f, 0.30f, 0.25f) * u.light_dir_sun.w * 0.12f;
+                       + float3(0.24f, 0.26f, 0.30f) * u.light_col_amb.w);
+    float3 fog = float3(0.34f, 0.30f, 0.20f) * u.light_dir_sun.w * 0.11f;
     return float4(float3(lod_agx_h(half3(lerp(fog, rad, fade)) * half(u.camera_pos_exp.w))), 1.0f);
 }

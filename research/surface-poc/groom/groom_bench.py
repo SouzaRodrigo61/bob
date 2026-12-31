@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from feather_atlas_baker import compile_feather_atlas_shader
-from groom_recipe import DEFAULT_GLB, DEFAULT_RECIPE, generate_groom_anchors
+from groom_recipe import DEFAULT_GLB, DEFAULT_RECIPE, DEFAULT_SIREN_NPZ, generate_groom_anchors, unpack_siren_npz
 
 GROOM_DIR = Path(__file__).resolve().parent
 SURFACE_DIR = GROOM_DIR.parent
@@ -27,7 +27,7 @@ CACHE_DIR = Path.home() / ".cache" / "bob-groom"
 HOST_BIN = CACHE_DIR / "groom_host"
 HOST_HASH_FILE = CACHE_DIR / "groom_host.sha256"
 HOST_SRC = GROOM_DIR / "groom_host.mm"
-HOST_HDRS = (GROOM_DIR / "groom_host_io.hpp", ARENA_DIR / "arena_image.hpp")
+HOST_HDRS = (GROOM_DIR / "groom_host_io.hpp", GROOM_DIR / "groom_v3_geom.hpp", ARENA_DIR / "arena_image.hpp")
 
 DEFAULT_REF = Path(
     "/Users/rodrigosouza/Library/Application Support/orca/agy-sessions/"
@@ -36,7 +36,7 @@ DEFAULT_REF = Path(
 )
 DEFAULT_SHOWCASE = Path(
     "/Users/rodrigosouza/Library/Application Support/orca/chat-scratch/"
-    "20be8cfed94881edf31f131a146600d1/showcase/plumb-gpu-groom-v2"
+    "20be8cfed94881edf31f131a146600d1/showcase/plumb-gpu-groom-v3"
 )
 
 
@@ -119,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Plumb GPU Groom Showcase & 1080p Metal Benchmark")
     ap.add_argument("--glb", type=Path, default=DEFAULT_GLB)
     ap.add_argument("--recipe", type=Path, default=DEFAULT_RECIPE)
+    ap.add_argument("--siren-npz", type=Path, default=DEFAULT_SIREN_NPZ)
     ap.add_argument("--ref", type=Path, default=DEFAULT_REF)
     ap.add_argument("--out", type=Path, default=DEFAULT_SHOWCASE)
     ap.add_argument("--work", type=Path, default=Path("/tmp/bob-runs/groom"))
@@ -130,7 +131,9 @@ def main(argv: list[str] | None = None) -> int:
     args.work.mkdir(parents=True, exist_ok=True)
 
     anchors_bin = args.work / "rooster_anchors.bin"
+    siren_bin = args.work / "siren_weights.bin"
     anchor_info = generate_groom_anchors(args.glb, args.recipe, anchors_bin)
+    siren_info = unpack_siren_npz(args.siren_npz, siren_bin)
 
     host_rebuilt = ensure_groom_host()
     build_dir = args.work / "build"
@@ -144,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         "--groom-lib", str(groom_lib),
         "--glb", str(args.glb),
         "--anchors", str(anchors_bin),
+        "--siren-weights", str(siren_bin),
         "--out", str(args.out),
         "--metrics", str(metrics_path),
     ]
@@ -158,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         "wall_time_s": round(time.perf_counter() - t0, 3),
         "host_rebuilt": host_rebuilt,
         "anchors": anchor_info,
+        "siren": siren_info,
         "metrics": metrics,
         "showcase_dir": str(args.out),
     }, indent=2))
