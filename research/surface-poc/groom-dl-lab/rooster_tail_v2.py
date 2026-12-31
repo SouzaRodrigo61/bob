@@ -30,12 +30,12 @@ def _feather_blade_mesh(
     n_seg = len(centerline)
     t = np.linspace(0.0, 1.0, n_seg)
 
-    # Smooth broad organic feather profile with gracefully tapered tip (zero sawtooth, zero square ends!)
-    profile = np.sin(np.pi * np.power(t, tip_roundness)) * (1.0 - 0.10 * t)
-    profile = np.maximum(profile, 0.0)
-    profile[0] = 0.50
-    profile[1] = max(profile[1], 0.76)
-    profile[-1] = 0.03
+    # Smooth rounded-lanceolate feather profile: width(t) = sin(pi * t)^0.65, zero at tip!
+    # Eliminates any needle/stalactite hanging tips on sickles and rectrices.
+    profile = np.power(np.maximum(np.sin(np.pi * t), 0.0), 0.65)
+    profile[0] = 0.48
+    profile[1] = max(profile[1], 0.72)
+    profile[-1] = 0.00
 
     tangents = np.zeros_like(centerline)
     tangents[:-1] = centerline[1:] - centerline[:-1]
@@ -127,10 +127,17 @@ def _parabolic_arch(
     x = root[0] + length * (dir_x * t + splay_x * (t ** 1.40))
     pts = np.column_stack([x, y, z])
 
-    # Ribbon width oriented mostly in YZ plane so broad blades read richly from side view
-    side_dir = np.array([0.25 * side_sign, -0.25, 0.93], dtype=np.float64)
-    side_axis = np.broadcast_to(_normalize(side_dir[None, :]), (n_seg, 3)).copy()
-    outward_hint = _normalize(np.array([[side_sign * 0.82, 0.12, 0.55]]))[0]
+    # Compute strictly orthogonal in-plane ribbon width axis (NEVER collapses when tip arches downward!)
+    tangents = np.zeros_like(pts)
+    tangents[:-1] = pts[1:] - pts[:-1]
+    tangents[-1] = tangents[-2]
+    tangents = _normalize(tangents)
+
+    # Plane normal perpendicular to the sickle's vertical arch plane
+    plane_n = _normalize(np.array([[side_sign * np.cos(yaw), -side_sign * np.sin(yaw), 0.18]], dtype=np.float64))
+    # Cross(plane_n, tangent) is strictly orthogonal to tangent at EVERY angle (+80 deg to -85 deg)!
+    side_axis = _normalize(np.cross(np.broadcast_to(plane_n, (n_seg, 3)), tangents))
+    outward_hint = _normalize(np.array([[side_sign * 0.88, 0.10, 0.46]], dtype=np.float64))[0]
     return pts, side_axis, outward_hint
 
 
@@ -189,10 +196,10 @@ def build_full_rooster_tail_v2(
     for side in (-1.0, 1.0):
         root = rump_anchor + np.array([side * 0.004, -0.006, 0.024])
         pts, sax, out_h = _parabolic_arch(
-            root, length=0.315, pitch_deg=77.0, yaw_deg=side * 2.5,
-            droop=1.10, splay_x=side * 0.024, side_sign=side, n_seg=24,
+            root, length=0.305, pitch_deg=76.0, yaw_deg=side * 3.0,
+            droop=1.02, splay_x=side * 0.024, side_sign=side, n_seg=24,
         )
-        add_blade(pts, sax, out_h, width=0.044, camber=0.15, tip_r=0.70)
+        add_blade(pts, sax, out_h, width=0.044, camber=0.14, tip_r=0.65)
         n_sickles += 1
 
     # 2b. 8 Upper/Mid Sickles (4 per side, cascading lushly in smooth crescent arch)
@@ -204,29 +211,29 @@ def build_full_rooster_tail_v2(
                 -0.008 + 0.009 * u,
                 0.022 - 0.014 * u,
             ])
-            length = 0.285 - 0.045 * u
-            pitch = 72.0 - 15.0 * u
-            yaw = side * (5.5 + 7.5 * u)
-            droop = 1.00 - 0.12 * u
-            pts, sax, out_h = _parabolic_arch(root, length, pitch, yaw, droop, side * (0.026 + 0.014 * u), side, n_seg=24)
-            add_blade(pts, sax, out_h, width=0.040 - 0.003 * u, camber=0.14, tip_r=0.70)
+            length = 0.275 - 0.045 * u
+            pitch = 70.0 - 15.0 * u
+            yaw = side * (6.0 + 7.0 * u)
+            droop = 0.92 - 0.12 * u
+            pts, sax, out_h = _parabolic_arch(root, length, pitch, yaw, droop, side * (0.026 + 0.012 * u), side, n_seg=24)
+            add_blade(pts, sax, out_h, width=0.040 - 0.003 * u, camber=0.13, tip_r=0.65)
             n_sickles += 1
 
-    # 2c. 10 Lesser Sickles (5 per side, densely filling mid/lower arch -> zero holes!)
+    # 2c. 10 Lesser Sickles (5 per side, densely filling mid/lower arch -> zero holes, zero needles!)
     for side in (-1.0, 1.0):
         for k in range(5):
             u = k / 4.0
             root = rump_anchor + np.array([
                 side * (0.014 + 0.020 * u),
                 -0.010 + 0.012 * u,
-                0.014 - 0.024 * u,
+                0.014 - 0.022 * u,
             ])
-            length = 0.215 - 0.048 * u
-            pitch = 58.0 - 24.0 * u
-            yaw = side * (8.0 + 8.0 * u)
-            droop = 0.78 - 0.12 * u
-            pts, sax, out_h = _parabolic_arch(root, length, pitch, yaw, droop, side * (0.030 + 0.014 * u), side, n_seg=20)
-            add_blade(pts, sax, out_h, width=0.036 - 0.003 * u, camber=0.13, tip_r=0.68)
+            length = 0.195 - 0.045 * u
+            pitch = 55.0 - 22.0 * u
+            yaw = side * (8.5 + 8.0 * u)
+            droop = 0.68 - 0.10 * u
+            pts, sax, out_h = _parabolic_arch(root, length, pitch, yaw, droop, side * (0.028 + 0.012 * u), side, n_seg=20)
+            add_blade(pts, sax, out_h, width=0.036 - 0.003 * u, camber=0.12, tip_r=0.65)
             n_sickles += 1
 
     # ------------------------------------------------------------------

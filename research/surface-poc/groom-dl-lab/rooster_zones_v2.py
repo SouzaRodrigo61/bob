@@ -25,13 +25,13 @@ EXCLUDED_GROUPS_V2 = {
 
 # (length_m, width_m, laydown_deg, curvature, clump_strength, area_boost)
 ZONE_PARAMS_V2 = {
-    0: (0.062, 0.0110, 6.0, 0.14, 0.30, 2.30),  # neck_hackle: full 360 mantle from behind eye to chest
-    1: (0.036, 0.0155, 5.2, 0.10, 0.24, 2.05),  # breast_chest: dense broad rounded imbricated breast
-    2: (0.046, 0.0140, 5.5, 0.10, 0.28, 1.65),  # back_upper: crisp imbricated bridge to saddle
-    3: (0.072, 0.0108, 6.0, 0.20, 0.32, 2.50),  # rump_saddle: sleek waterfall over rear wing & tail base
-    4: (0.036, 0.0138, 4.8, 0.09, 0.25, 1.85),  # wing_coverts: super compact tight imbricated flank
-    5: (0.029, 0.0155, 5.5, 0.10, 0.20, 1.65),  # belly_thigh_fluff: plump soft down over belly & thigh
-    6: (0.048, 0.0140, 6.5, 0.14, 0.28, 1.30),  # tail_base: smooth sweep into tail arch
+    0: (0.048, 0.0110, 5.2, 0.12, 0.26, 2.15),  # neck_hackle: smooth mantle blending into chest (no bib!)
+    1: (0.032, 0.0148, 4.8, 0.10, 0.22, 2.65),  # breast_chest: full overlapping soft imbricated chest
+    2: (0.040, 0.0138, 4.8, 0.10, 0.24, 1.75),  # back_upper: smooth bridge from hackles to saddle
+    3: (0.056, 0.0115, 5.2, 0.14, 0.28, 2.25),  # rump_saddle: silky rounded-lance waterfall (zero needles!)
+    4: (0.034, 0.0128, 4.0, 0.08, 0.22, 2.00),  # wing_coverts: sleek, flat, 100% parallel to wing axis!
+    5: (0.028, 0.0138, 4.6, 0.09, 0.18, 2.10),  # belly_thigh_fluff: soft vertical down over belly & thigh
+    6: (0.042, 0.0135, 5.5, 0.12, 0.24, 1.30),  # tail_base: smooth sweep into tail arch
 }
 
 
@@ -158,15 +158,17 @@ def anatomical_flow_v2(pos: np.ndarray, normals: np.ndarray, zone_ids: np.ndarra
 
     m4 = zone_ids == 4
     if np.any(m4):
-        raw[m4, 0] = -sx[m4] * 0.14
-        raw[m4, 1] = 0.96
+        # Strictly parallel to sleek aerodynamic wing axis (backward & gently down, hugging flank!)
+        raw[m4, 0] = -sx[m4] * 0.10
+        raw[m4, 1] = 0.97
         raw[m4, 2] = -0.22
 
     m5 = zone_ids == 5
     if np.any(m5):
-        raw[m5, 0] = sx[m5] * 0.04
-        raw[m5, 1] = 0.56
-        raw[m5, 2] = -0.82
+        # Soft vertical-backward drape over belly and drumstick (zero chaotic splay!)
+        raw[m5, 0] = -sx[m5] * 0.04
+        raw[m5, 1] = 0.42
+        raw[m5, 2] = -0.90
 
     m6 = zone_ids == 6
     if np.any(m6):
@@ -208,9 +210,30 @@ def sample_surface_v2(
             bw = (border_w[i0] + border_w[i1] + border_w[i2]) / 3.0
             if bw < 0.16:
                 continue
-            area = 0.5 * float(np.linalg.norm(np.cross(verts[i1] - verts[i0], verts[i2] - verts[i0])))
+            e1 = verts[i1] - verts[i0]
+            e2 = verts[i2] - verts[i0]
+            tri_n = np.cross(e1, e2)
+            area = 0.5 * float(np.linalg.norm(tri_n))
             if area < 1e-10:
                 continue
+            # Strictly keep EXTERIOR outward-facing triangles (filters out hidden inner-shell faces!)
+            # Note: wing_r in source GLB has mirrored face winding, so keep exterior wing (|x|>0.065) and orient outward!
+            c = (verts[i0] + verts[i1] + verts[i2]) / 3.0
+            if z0 == 0:
+                axis_pt = np.array([0.0, -0.125, c[2]])
+            elif z0 == 5 and c[2] < 0.195 and abs(c[0]) > 0.020:
+                axis_pt = np.array([np.sign(c[0]) * 0.044, 0.008, c[2]])
+            else:
+                axis_pt = np.array([0.0, float(np.clip(c[1], -0.115, 0.065)), 0.215])
+            rad = c - axis_pt
+            rad_len = float(np.linalg.norm(rad))
+            if rad_len > 1e-6:
+                out_dot = float(np.dot(tri_n, rad)) / (2.0 * area * rad_len)
+                is_ext_wing = (z0 == 4) and (abs(c[0]) > 0.062)
+                if (not is_ext_wing) and out_dot < 0.12:
+                    continue
+                if is_ext_wing and abs(out_dot) < 0.12:
+                    continue
             boost = ZONE_PARAMS_V2[int(z0)][5]
             tri_idx.append((i0, i1, i2))
             tri_w.append(area * boost)
@@ -229,9 +252,25 @@ def sample_surface_v2(
 
     i0, i1, i2 = tri_arr[chosen, 0], tri_arr[chosen, 1], tri_arr[chosen, 2]
     pos = b0 * verts[i0] + b1 * verts[i1] + b2 * verts[i2]
-    nrm = normalize_vec(b0 * normals[i0] + b1 * normals[i1] + b2 * normals[i2])
-    bw = b0[:, 0] * border_w[i0] + b1[:, 0] * border_w[i1] + b2[:, 0] * border_w[i2]
+    # Use fresh geometric triangle normals (never stale pre-deformation vertex normals!)
+    # and guarantee 100% outward orientation relative to local anatomical centerline!
+    tri_n_all = normalize_vec(np.cross(verts[i1] - verts[i0], verts[i2] - verts[i0]))
     zid = np.array(tri_z, dtype=np.int32)[chosen]
+    axis_pts = np.zeros_like(pos)
+    axis_pts[:, 1] = np.clip(pos[:, 1], -0.115, 0.065)
+    axis_pts[:, 2] = 0.215
+    m_nk = zid == 0
+    axis_pts[m_nk, 0] = 0.0
+    axis_pts[m_nk, 1] = -0.125
+    axis_pts[m_nk, 2] = pos[m_nk, 2]
+    m_th = (zid == 5) & (pos[:, 2] < 0.195) & (np.abs(pos[:, 0]) > 0.020)
+    axis_pts[m_th, 0] = np.sign(pos[m_th, 0]) * 0.044
+    axis_pts[m_th, 1] = 0.008
+    axis_pts[m_th, 2] = pos[m_th, 2]
+    rad_all = pos - axis_pts
+    flip_out = np.sum(tri_n_all * rad_all, axis=-1, keepdims=True) < 0.0
+    nrm = np.where(flip_out, -tri_n_all, tri_n_all)
+    bw = b0[:, 0] * border_w[i0] + b1[:, 0] * border_w[i1] + b2[:, 0] * border_w[i2]
     flow = anatomical_flow_v2(pos, nrm, zid)
     return {"pos": pos, "normal": nrm, "zone": zid, "border": bw, "flow": flow}
 
@@ -252,17 +291,22 @@ def zone_arrays_v2(zone_ids: np.ndarray, border: np.ndarray, pos: np.ndarray):
         curv[m] = cv
         clump[m] = cl
 
+    # Smooth Z-gradient on neck hackles -> chest so collar blends seamlessly (ZERO zig-zag bib!)
     m_neck = zone_ids == 0
     if np.any(m_neck):
-        t_collar = np.clip((0.410 - pos[m_neck, 2]) / 0.145, 0.0, 1.0)
-        length[m_neck] *= 0.32 + 0.78 * t_collar
-        width[m_neck] *= 0.65 + 0.38 * t_collar
-        laydown[m_neck] *= 0.55 + 0.45 * t_collar
+        z_n = pos[m_neck, 2]
+        # Short near face (z=0.41), peaks gracefully on mid-neck (z=0.31), tapers softly into chest (z=0.25)
+        t_top = np.clip((0.410 - z_n) / 0.085, 0.0, 1.0)
+        t_bot = np.clip((z_n - 0.245) / 0.065, 0.0, 1.0)
+        bell = 0.42 + 0.58 * t_top * (0.45 + 0.55 * t_bot)
+        length[m_neck] *= bell
+        width[m_neck] *= 0.72 + 0.32 * t_top
+        laydown[m_neck] *= 0.65 + 0.35 * t_top
 
     m_sad = zone_ids == 3
     if np.any(m_sad):
         t_sad = np.clip((pos[m_sad, 1] + 0.005) / 0.105, 0.0, 1.0)
-        length[m_sad] *= 0.80 + 0.34 * t_sad
+        length[m_sad] *= 0.78 + 0.28 * t_sad
 
     scale = 0.55 + 0.45 * border
     return length * scale, width * (0.72 + 0.28 * border), laydown, curv, clump
