@@ -268,8 +268,10 @@ static void gr_eval_tract_vertex(
     float3 n_vane = gr_safe_norm(cross(t_sp, side_v), bn);
     if (dot(n_vane, bn) < 0.0f) n_vane = -n_vane;
 
-    float prof = conformal ? 1.0f : pow(max(sin(GROOM_PI * saturate(v * 0.94f + 0.04f)), 0.0f), 0.42f);
-    out_wp = root + center + side_v * (side * wid_m * 0.5f * prof) - n_vane * (wid_m * 0.09f * sin(v * GROOM_PI));
+    float root_taper = lerp(0.50f, 1.0f, smoothstep(0.0f, 0.20f, v));
+    float root_embed = conformal ? (-0.0012f * (1.0f - smoothstep(0.0f, 0.22f, v))) : 0.0f;
+    float prof = conformal ? root_taper : pow(max(sin(GROOM_PI * saturate(v * 0.94f + 0.04f)), 0.0f), 0.42f);
+    out_wp = root + center + bn * root_embed + side_v * (side * wid_m * 0.5f * prof) - n_vane * (wid_m * 0.09f * sin(v * GROOM_PI));
     out_ng = gr_safe_norm(n_vane + side_v * (side * 0.14f), n_vane);
     out_bn = bn; out_ts = t_sp; out_uv = float2(side * 0.5f + 0.5f, v);
 }

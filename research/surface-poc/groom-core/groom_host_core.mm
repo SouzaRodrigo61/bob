@@ -151,6 +151,10 @@ int main(int argc, const char** argv) {
     tdA2c.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
     tdA2c.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
     id<MTLRenderPipelineState> psoTractA2c = [dev newRenderPipelineStateWithDescriptor:tdA2c error:&err];
+    if (!psoTractA2c) {
+        fprintf(stderr, "Metal A2C PSO error: %s\n", err ? err.localizedDescription.UTF8String : "nil");
+        return 1;
+    }
     id<MTLRenderPipelineState>  psoStrand   = mkR(@"vs_strand_curve", @"fs_strand_curve", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
 
     MTLDepthStencilDescriptor* ds = [MTLDepthStencilDescriptor new];
@@ -191,10 +195,13 @@ int main(int argc, const char** argv) {
     id<MTLTexture> domOp  = mkTex(MTLPixelFormatRGBA16Float,  kDomSize, kDomSize, 1, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
     id<MTLCommandQueue> q = [dev newCommandQueue];
 
-    bool hasBaseTex = !baseAlbPath.empty();
-    id<MTLTexture> baseAlb = hasBaseTex ? load_png_mtl_tex(dev, baseAlbPath) : make_1x1_tex(dev, 255, 255, 255, 255);
-    id<MTLTexture> baseNrm = !baseNrmPath.empty() ? load_png_mtl_tex(dev, baseNrmPath) : make_1x1_tex(dev, 128, 128, 255, 255);
-    id<MTLTexture> baseOrm = !baseOrmPath.empty() ? load_png_mtl_tex(dev, baseOrmPath) : make_1x1_tex(dev, 255, 138, 0, 255);
+    id<MTLTexture> loadedAlb = !baseAlbPath.empty() ? load_png_mtl_tex(dev, baseAlbPath) : nil;
+    id<MTLTexture> loadedNrm = !baseNrmPath.empty() ? load_png_mtl_tex(dev, baseNrmPath) : nil;
+    id<MTLTexture> loadedOrm = !baseOrmPath.empty() ? load_png_mtl_tex(dev, baseOrmPath) : nil;
+    bool hasBaseTex = (loadedAlb != nil);
+    id<MTLTexture> baseAlb = loadedAlb ? loadedAlb : make_1x1_tex(dev, 255, 255, 255, 255);
+    id<MTLTexture> baseNrm = loadedNrm ? loadedNrm : make_1x1_tex(dev, 128, 128, 255, 255);
+    id<MTLTexture> baseOrm = loadedOrm ? loadedOrm : make_1x1_tex(dev, 255, 138, 0, 255);
     if (hasBaseTex) {
         id<MTLCommandBuffer> mcb = [q commandBuffer]; id<MTLBlitCommandEncoder> be = [mcb blitCommandEncoder];
         if (baseAlb.mipmapLevelCount > 1) [be generateMipmapsForTexture:baseAlb];
@@ -208,21 +215,25 @@ int main(int argc, const char** argv) {
     if (hasTractAtlas) {
         id<MTLLibrary> alib = [dev newLibraryWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:atlasLibPath.c_str()]] error:&err];
         id<MTLFunction> afn = alib ? [alib newFunctionWithName:[NSString stringWithUTF8String:atlasEntry.c_str()]] : nil;
-        if (afn) {
-            id<MTLComputePipelineState> apso = [dev newComputePipelineStateWithFunction:afn error:&err];
-            MTLTextureDescriptor* atd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1024 height:1024 mipmapped:YES];
-            atd.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead; atd.storageMode = MTLStorageModePrivate;
-            tractAlb = [dev newTextureWithDescriptor:atd]; tractNrm = [dev newTextureWithDescriptor:atd];
-            uint32_t ap[4] = { 1024u, 2026u, atlasVariant, 0u };
-            id<MTLCommandBuffer> acb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [acb computeCommandEncoder];
-            [ce setComputePipelineState:apso]; [ce setBytes:ap length:sizeof(ap) atIndex:0];
-            [ce setTexture:tractAlb atIndex:0]; [ce setTexture:tractNrm atIndex:1];
-            [ce dispatchThreads:MTLSizeMake(1024, 1024, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
-            [ce endEncoding];
-            id<MTLBlitCommandEncoder> be = [acb blitCommandEncoder];
-            [be generateMipmapsForTexture:tractAlb]; [be generateMipmapsForTexture:tractNrm];
-            [be endEncoding]; [acb commit]; [acb waitUntilCompleted];
-        } else { hasTractAtlas = false; }
+        id<MTLComputePipelineState> apso = afn ? [dev newComputePipelineStateWithFunction:afn error:&err] : nil;
+        if (!apso) {
+            fprintf(stderr, "Metal atlas compute PSO error: %s\n", err ? err.localizedDescription.UTF8String : "missing function");
+            return 1;
+        }
+        MTLTextureDescriptor* atd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1024 height:1024 mipmapped:YES];
+        atd.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead; atd.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> bakedAlb = [dev newTextureWithDescriptor:atd], bakedNrm = [dev newTextureWithDescriptor:atd];
+        if (!bakedAlb || !bakedNrm) { fprintf(stderr, "Metal atlas texture allocation failed\n"); return 1; }
+        tractAlb = bakedAlb; tractNrm = bakedNrm;
+        uint32_t ap[4] = { 1024u, 2026u, atlasVariant, 0u };
+        id<MTLCommandBuffer> acb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [acb computeCommandEncoder];
+        [ce setComputePipelineState:apso]; [ce setBytes:ap length:sizeof(ap) atIndex:0];
+        [ce setTexture:tractAlb atIndex:0]; [ce setTexture:tractNrm atIndex:1];
+        [ce dispatchThreads:MTLSizeMake(1024, 1024, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+        [ce endEncoding];
+        id<MTLBlitCommandEncoder> be = [acb blitCommandEncoder];
+        [be generateMipmapsForTexture:tractAlb]; [be generateMipmapsForTexture:tractNrm];
+        [be endEncoding]; [acb commit]; [acb waitUntilCompleted];
     }
     uint32_t extraFlags = (hasBaseTex ? 4u : 0u) | (hasTractAtlas ? 8u : 0u);
 

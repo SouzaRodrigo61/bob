@@ -226,6 +226,7 @@ static inline id<MTLTexture> make_1x1_tex(id<MTLDevice> dev, uint8_t r, uint8_t 
     MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:NO];
     td.usage = MTLTextureUsageShaderRead; td.storageMode = MTLStorageModeShared;
     id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+    if (!tex) return nil;
     uint8_t px[4] = { r, g, b, a };
     [tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:px bytesPerRow:4];
     return tex;
@@ -240,6 +241,7 @@ static inline id<MTLTexture> load_png_mtl_tex(id<MTLDevice> dev, const std::stri
     CFRelease(src);
     if (!img) return nil;
     size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+    if (w == 0 || h == 0 || w > 8192 || h > 8192) { CGImageRelease(img); return nil; }
     std::vector<uint8_t> rgba(w * h * 4, 255);
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(rgba.data(), w, h, 8, w * 4, cs,
@@ -250,6 +252,7 @@ static inline id<MTLTexture> load_png_mtl_tex(id<MTLDevice> dev, const std::stri
     MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:YES];
     td.usage = MTLTextureUsageShaderRead; td.storageMode = MTLStorageModeShared;
     id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+    if (!tex) return nil;
     [tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:rgba.data() bytesPerRow:w * 4];
     return tex;
 }

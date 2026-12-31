@@ -165,7 +165,13 @@ public static float3 gr_eval_shell_dual_scattering_fast(
     return (direct * sun_col + albedo * gr_env_diffuse(N, amb_scale)) * root_ao;
 }
 
-// --- 4. Surface-Based Multiscale Micro-Fiber BSDF + PBR Base + Anisotropic Curved Blades ---
+// --- 4. Generic Data-Driven Surface Material Classes + Multiscale Micro-Fiber BSDF ---
+// surface_class mapping from micro_mask:
+//   0 = organic_matte           (micro_mask in [-0.1, 1.05))
+//   1 = glossy_lens             (micro_mask >= 1.5)
+//   2 = subsurface_tissue       (micro_mask < -1.5)
+//   3 = scaled_keratin          (micro_mask in [-1.45, -1.05])
+//   4 = anisotropic_fiber_sheet (micro_mask in [1.05, 1.5))
 
 public static float3 gr_eval_multiscale_microfiber_bsdf(
     float3 world_pos, float2 uv, float3 base_albedo, float3 N, float3 T_in, float3 V, float3 L,
@@ -177,57 +183,65 @@ public static float3 gr_eval_multiscale_microfiber_bsdf(
     float3 H = gr_safe_norm(L + V, N);
     float contact_ao = lerp(0.76f, 1.0f, smoothstep(0.0f, 0.12f, world_pos.y));
     float ao = max(tex_ao, 0.28f) * contact_ao;
+    int surface_class = (micro_mask >= 1.5f) ? 1
+                      : (micro_mask >= 1.05f) ? 4
+                      : (micro_mask < -1.5f) ? 2
+                      : (micro_mask <= -1.05f && micro_mask >= -1.45f) ? 3
+                      : (micro_mask < -0.1f) ? -1 : 0;
 
-    // Path A: Glossy wet dielectric (concentric fiery amber iris + dark pupil + wet corneal glint)
-    if (micro_mask >= 1.5f) {
+    // Class 1: glossy_lens (radial dielectric clearcoat + dark core + high-gloss GGX)
+    if (surface_class == 1) {
         float ndl = saturate(dot(N, L)), ndv = max(dot(N, V), 0.05f), ndh = saturate(dot(N, H));
         float2 d_uv = uv - float2(0.5f, 0.5f);
         float r_e = length(d_uv);
-        float rad_fib = 0.82f + 0.18f * sin(atan2(d_uv.y, d_uv.x) * 32.0f + r_e * 28.0f);
-        float pupil = smoothstep(0.25f, 0.20f, r_e);
-        float limbus = smoothstep(0.38f, 0.48f, r_e);
-        float3 iris = base_albedo * rad_fib * lerp(1.10f, 0.28f, limbus);
-        float3 alb = lerp(iris, float3(0.003f, 0.002f, 0.002f), pupil) * lerp(0.52f, 1.0f, smoothstep(0.82f, 0.42f, uv.y));
+        float rad_pat = 0.82f + 0.18f * sin(atan2(d_uv.y, d_uv.x) * 32.0f + r_e * 28.0f);
+        float core = smoothstep(0.25f, 0.20f, r_e);
+        float rim_band = smoothstep(0.38f, 0.48f, r_e);
+        float3 ring_col = base_albedo * rad_pat * lerp(1.10f, 0.28f, rim_band);
+        float3 alb = lerp(ring_col, base_albedo * 0.01f, core) * lerp(0.52f, 1.0f, smoothstep(0.82f, 0.42f, uv.y));
         float3 spec = float3(lod_ggx_specular_h(half(ndh), half(ndv), half(ndl), half(saturate(dot(V, H))), 0.025h, half3(0.08h))) * 2.4f;
         float3 env_s = gr_env_specular(N, V, L, 0.04f, 0.070f * amb_scale);
         return (alb * (ndl * LOD_INV_PI) + spec * max(ndl, 0.18f)) * sun_col * dom_tr + (alb * gr_env_diffuse(N, amb_scale) + env_s);
     }
 
-    // Path B: Anisotropic Iridescent Curved Blade (deep obsidian-black velvet + crisp emerald-petrol Fresnel/KK sheen)
-    if (micro_mask >= 1.05f) {
+    // Class 4: anisotropic_fiber_sheet (axial micro-striation + Kajiya-Kay + data-driven thin-film iridescence)
+    if (surface_class == 4) {
         float ndl = saturate(dot(N, L)), ndv = max(dot(N, V), 0.05f);
         float edge_sep = smoothstep(0.0f, 0.16f, min(uv.x, 1.0f - uv.x));
-        float barb_f = 0.80f + 0.20f * sin(uv.y * 190.0f - abs(uv.x - 0.5f) * 110.0f);
-        float rach = 1.0f - smoothstep(0.0f, 0.050f, abs(uv.x - 0.5f));
-        float3 alb = (base_albedo * barb_f + float3(0.0025f, 0.0030f, 0.0032f) * rach) * lerp(0.45f, 1.0f, edge_sep);
+        float stria = 0.80f + 0.20f * sin(uv.y * 190.0f - abs(uv.x - 0.5f) * 110.0f);
+        float center_rib = 1.0f - smoothstep(0.0f, 0.050f, abs(uv.x - 0.5f));
+        float3 alb = (base_albedo * stria + (base_albedo + float3(0.002f)) * (0.45f * center_rib)) * lerp(0.45f, 1.0f, edge_sep);
         float b_ao = clamp(layer_ao, 0.32f, 1.0f) * lerp(0.38f, 1.0f, smoothstep(0.0f, 0.45f, uv.y)) * lerp(0.62f, 1.0f, edge_sep);
         float kk_t = gr_kajiya_kay(T, H, 0.16f);
         float fres = pow(1.0f - ndv, 2.8f);
-        float3 irid = lerp(float3(0.005f, 0.032f, 0.048f), float3(0.006f, 0.052f, 0.028f), smoothstep(0.18f, 0.84f, ndv));
-        float3 spec = irid * (0.16f * fres + 0.48f * kk_t) * barb_f * (0.20f + 0.80f * ndl) * (0.45f + 0.55f * layer_ao);
+        float irid_str = max(optics_micro_irid.z, 0.16f);
+        float3 irid = gr_thin_film_iridescence(ndv, irid_str, optics_micro_irid.w + uv.y * 0.22f) * 0.42f;
+        float3 spec = irid * (0.20f * fres + 0.72f * kk_t) * stria * (0.20f + 0.80f * ndl) * (0.45f + 0.55f * layer_ao);
         float3 env_s = gr_env_specular(N, V, L, 0.34f, 0.016f * amb_scale);
         return (alb * (ndl * LOD_INV_PI) + spec * max(ndl, 0.14f)) * sun_col * (dom_tr * b_ao) + (alb * gr_env_diffuse(N, amb_scale) + env_s) * b_ao;
     }
 
-    // Path C: Bare surface / keratin scales / vascular skin (micro_mask < -0.1)
-    if (micro_mask < -0.1f) {
+    // Classes 2, 3, and -1: subsurface_tissue, scaled_keratin, or bare dielectric
+    if (surface_class == 2 || surface_class == 3 || surface_class == -1) {
         float3 N_eff = N, alb_eff = base_albedo;
         float rgh = clamp(tex_rough, 0.28f, 0.86f);
-        if (micro_mask <= -1.05f && micro_mask >= -1.45f) {
-            // Tactile imbricated keratin scale relief + ground dust gradient
-            float scute_ph = world_pos.y * 460.0f + sin(atan2(world_pos.x, world_pos.z) * 4.0f) * 0.55f;
-            float scute_grv = smoothstep(0.08f, 0.32f, 0.5f + 0.5f * sin(scute_ph));
-            float dust = saturate(1.0f - world_pos.y / 0.085f);
-            alb_eff = lerp(alb_eff * lerp(0.76f, 1.06f, scute_grv), float3(0.28f, 0.20f, 0.11f), dust * 0.30f + (1.0f - scute_grv) * 0.20f);
-            N_eff = gr_safe_norm(N + float3(0.0f, cos(scute_ph) * 0.24f, 0.0f), N);
-            ao *= lerp(0.74f, 1.0f, scute_grv);
-            rgh = lerp(0.84f, 0.62f, scute_grv);
-        } else if (micro_mask < -1.5f) {
-            // Tactile vascular skin granules (fine multi-scale papillae matching comb & wattles, zero smooth plastic!)
-            float g1 = gr_noise2(world_pos.zy * 680.0f + world_pos.x * 220.0f);
-            float g2 = gr_noise2(world_pos.zy * 1350.0f - world_pos.x * 410.0f);
-            float gx = gr_noise2((world_pos.zy + float2(0.0005f, 0.0f)) * 680.0f + world_pos.x * 220.0f);
-            float gy = gr_noise2((world_pos.zy + float2(0.0f, 0.0005f)) * 680.0f + world_pos.x * 220.0f);
+        if (surface_class == 3) {
+            // Class 3: scaled_keratin (periodic imbricated relief + contact-AO wear gradient)
+            float sc_freq = max(optics_micro_irid.x, 40.0f) * 3.4f;
+            float sc_ph = world_pos.y * sc_freq + sin(atan2(world_pos.x, world_pos.z) * 4.0f) * 0.55f;
+            float sc_grv = smoothstep(0.08f, 0.32f, 0.5f + 0.5f * sin(sc_ph));
+            float contact_wear = saturate((1.0f - contact_ao) * 3.2f);
+            alb_eff = lerp(alb_eff * lerp(0.76f, 1.06f, sc_grv), alb_eff * 0.42f, contact_wear * 0.30f + (1.0f - sc_grv) * 0.18f);
+            N_eff = gr_safe_norm(N + float3(0.0f, cos(sc_ph) * 0.24f, 0.0f), N);
+            ao *= lerp(0.74f, 1.0f, sc_grv);
+            rgh = lerp(0.84f, 0.62f, sc_grv);
+        } else if (surface_class == 2) {
+            // Class 2: subsurface_tissue (fine multi-scale granular micro-relief + data-driven transmission)
+            float g_freq = max(optics_micro_irid.x, 40.0f) * 5.0f;
+            float g1 = gr_noise2(world_pos.zy * g_freq + world_pos.x * (g_freq * 0.32f));
+            float g2 = gr_noise2(world_pos.zy * (g_freq * 2.0f) - world_pos.x * (g_freq * 0.60f));
+            float gx = gr_noise2((world_pos.zy + float2(0.0005f, 0.0f)) * g_freq + world_pos.x * (g_freq * 0.32f));
+            float gy = gr_noise2((world_pos.zy + float2(0.0f, 0.0005f)) * g_freq + world_pos.x * (g_freq * 0.32f));
             float gran = g1 * 0.62f + g2 * 0.38f;
             alb_eff *= lerp(0.80f, 1.16f, gran);
             N_eff = gr_safe_norm(N + float3((gran - 0.5f) * 0.08f, (gy - g1) * 0.52f, (gx - g1) * 0.52f), N);
@@ -235,12 +249,14 @@ public static float3 gr_eval_multiscale_microfiber_bsdf(
         }
         float ndl = saturate(dot(N_eff, L)), ndv = max(dot(N_eff, V), 0.05f), ndh = saturate(dot(N_eff, H));
         float3 spec = float3(lod_ggx_specular_h(half(ndh), half(ndv), half(ndl), half(saturate(dot(V, H))), half(rgh), half3(0.04h)));
-        float3 skin_sss = (micro_mask < -1.5f) ? float3(0.85f, 0.08f, 0.04f) * (pow(saturate(dot(V, -(L + N_eff * 0.2f))), 3.0f) * 0.85f) : float3(0.0f);
+        float3 tissue_sss = (surface_class == 2)
+            ? (base_albedo * (2.6f * optics_dual_sss.z * pow(saturate(dot(V, -(L + N_eff * 0.2f))), 3.0f)))
+            : float3(0.0f);
         float3 env_s = gr_env_specular(N_eff, V, L, rgh, 0.022f * amb_scale);
-        return (alb_eff * (ndl * LOD_INV_PI) + spec * max(ndl, 0.14f) + skin_sss) * sun_col * dom_tr + (alb_eff * gr_env_diffuse(N_eff, amb_scale) + env_s) * ao;
+        return (alb_eff * (ndl * LOD_INV_PI) + spec * max(ndl, 0.14f) + tissue_sss) * sun_col * dom_tr + (alb_eff * gr_env_diffuse(N_eff, amb_scale) + env_s) * ao;
     }
 
-    // Path D: Continuous Surface-Based Multiscale Micro-Fiber BSDF (zero triangular mosaic!)
+    // Class 0: organic_matte (continuous surface-based multiscale micro-fiber BSDF)
     float freq = max(optics_micro_irid.x, 24.0f);
     float scallop_amp = saturate(optics_micro_irid.y) * saturate(micro_mask);
     float flow_u = dot(world_pos, B) * freq, flow_v = dot(world_pos, T) * (freq * 0.72f);
@@ -258,7 +274,7 @@ public static float3 gr_eval_multiscale_microfiber_bsdf(
                                    optics_marschner, optics_dual_sss, optics_micro_irid.z * saturate(micro_mask), optics_micro_irid.w);
 }
 
-// --- 5. Textured Ordered Tract Evaluator (3x2 Silk Atlas + 84% Surface Normal Blend + Kajiya-Kay) ---
+// --- 5. Textured Ordered Tract Evaluator (3x2 Atlas + Surface Normal Blend + Kajiya-Kay) ---
 
 public static float4 gr_eval_textured_tract_bsdf(
     float2 uv, float4 tint_meta, float3 world_pos, float3 body_nrm, float3 Ng, float3 T, float3 V, float3 L,
@@ -284,8 +300,8 @@ public static float4 gr_eval_textured_tract_bsdf(
     float root_ao = lerp(0.60f, 1.0f, smoothstep(0.0f, 0.55f, uv.y));
     float shd = lerp(0.36f, 1.0f, gr_sample_shadow_pcf(dom_depth, lin_samp, light_clip, 0.0055f));
     float NdotL = saturate(dot(N, L) * 0.84f + 0.16f), NdotV = max(dot(N, V), 0.06f);
-    float3 T_barb = gr_safe_norm(T * 0.84f + B * ((uv.x >= 0.5f ? 1.0f : -1.0f) * 0.54f), T);
-    float kk = gr_kajiya_kay(T_barb, H, rgh) * optics_marschner.x;
+    float3 T_fiber = gr_safe_norm(T * 0.84f + B * ((uv.x >= 0.5f ? 1.0f : -1.0f) * 0.54f), T);
+    float kk = gr_kajiya_kay(T_fiber, H, rgh) * optics_marschner.x;
     float lum_a = dot(alb, float3(0.299f, 0.587f, 0.114f));
     float3 spec = (alb * 1.65f + float3(0.025f, 0.018f, 0.012f) * saturate(lum_a * 8.0f)) * (kk * 0.30f * saturate(dot(N, L) + 0.12f));
     if (irid_f > 0.05f) spec += gr_thin_film_iridescence(NdotV, irid_f * 1.6f, uv.y) * (0.20f + 0.80f * kk);
