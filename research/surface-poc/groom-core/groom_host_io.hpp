@@ -33,6 +33,10 @@ struct GroomStrandGPU {
 struct GroomLocalDynGPU {
     simd::float4 disp_tbn;
 };
+struct GroomProxyAnchorGPU {
+    simd::uint4 tri_verts_en;
+    simd::float4 bary_off, local_dir;
+};
 struct GroomCoreUniformsGPU {
     simd::float4x4 view_proj, light_view_proj;
     simd::float4 camera_pos_exp, camera_fwd_time, light_dir_sun, light_col_amb;
@@ -45,7 +49,7 @@ struct GroomCoreUniformsGPU {
 struct GroomSceneHeader {
     uint32_t magic, version, mode, shell_count;
     uint32_t num_verts, num_indices, num_tracts, num_strands;
-    uint32_t num_mlp_floats, num_shots, pad0, pad1;
+    uint32_t num_mlp_floats, num_shots, num_proxy_anchors, pad1;
     simd::float4 optics_marschner, optics_dual_sss, optics_micro_irid;
     simd::float4 shell_params, wind_params, dom_z_params;
     simd::float4 light_dir_sun, light_col_amb, bounds_center_rad;
@@ -66,6 +70,7 @@ struct LoadedGroomScene {
     std::vector<GroomTractGPU> tracts;
     std::vector<GroomStrandGPU> strands;
     std::vector<float> mlp_weights;
+    std::vector<GroomProxyAnchorGPU> proxy_anchors;
 };
 
 static inline bool load_groom_scene_bin(const std::string& path, LoadedGroomScene& out) {
@@ -86,6 +91,7 @@ static inline bool load_groom_scene_bin(const std::string& path, LoadedGroomScen
     out.tracts.resize(out.hdr.num_tracts);
     out.strands.resize(out.hdr.num_strands);
     out.mlp_weights.resize(std::max(out.hdr.num_mlp_floats, 64u), 0.0f);
+    out.proxy_anchors.resize(out.hdr.num_proxy_anchors);
 
     if (out.hdr.num_shots)   f.read(reinterpret_cast<char*>(out.shots.data()), out.shots.size() * sizeof(GroomShotDesc));
     f.read(reinterpret_cast<char*>(out.verts.data()), out.verts.size() * sizeof(GroomMeshVertGPU));
@@ -93,6 +99,7 @@ static inline bool load_groom_scene_bin(const std::string& path, LoadedGroomScen
     if (out.hdr.num_tracts)  f.read(reinterpret_cast<char*>(out.tracts.data()), out.tracts.size() * sizeof(GroomTractGPU));
     if (out.hdr.num_strands) f.read(reinterpret_cast<char*>(out.strands.data()), out.strands.size() * sizeof(GroomStrandGPU));
     if (out.hdr.num_mlp_floats) f.read(reinterpret_cast<char*>(out.mlp_weights.data()), out.hdr.num_mlp_floats * sizeof(float));
+    if (out.hdr.num_proxy_anchors) f.read(reinterpret_cast<char*>(out.proxy_anchors.data()), out.proxy_anchors.size() * sizeof(GroomProxyAnchorGPU));
     return (bool)f;
 }
 
@@ -171,7 +178,8 @@ static inline GroomCoreUniformsGPU build_frame_uniforms(
                         : hdr.wind_params;
     u.dom_z_params = hdr.dom_z_params;
     uint32_t prim_cnt = (hdr.mode == 1u) ? hdr.num_tracts : ((hdr.mode == 2u) ? hdr.num_strands : 0u);
-    u.counts = simd::make_uint4(hdr.mode, hdr.shell_count, prim_cnt, (hdr.num_mlp_floats >= 64u) ? 1u : 0u);
+    uint32_t flags = ((hdr.num_mlp_floats >= 64u) ? 1u : 0u) | ((hdr.num_proxy_anchors > 0u) ? 2u : 0u);
+    u.counts = simd::make_uint4(hdr.mode, hdr.shell_count, prim_cnt, flags);
     return u;
 }
 

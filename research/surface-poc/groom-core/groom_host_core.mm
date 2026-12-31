@@ -15,7 +15,7 @@ namespace fs = std::filesystem;
 static void bind_common_buffers(
     id<MTLRenderCommandEncoder> re, const GroomCoreUniformsGPU& u,
     id<MTLBuffer> vBuf, id<MTLBuffer> iBuf, id<MTLBuffer> tBuf,
-    id<MTLBuffer> sBuf, id<MTLBuffer> mBuf, id<MTLBuffer> dBuf,
+    id<MTLBuffer> sBuf, id<MTLBuffer> mBuf, id<MTLBuffer> dBuf, id<MTLBuffer> pBuf,
     id<MTLTexture> domDep, id<MTLTexture> domOp, id<MTLSamplerState> samp
 ) {
     [re setVertexBytes:&u length:sizeof(u) atIndex:0];
@@ -25,6 +25,7 @@ static void bind_common_buffers(
     [re setVertexBuffer:sBuf offset:0 atIndex:4];
     [re setVertexBuffer:mBuf offset:0 atIndex:5];
     [re setVertexBuffer:dBuf offset:0 atIndex:6];
+    [re setVertexBuffer:pBuf offset:0 atIndex:7];
 
     [re setFragmentBytes:&u length:sizeof(u) atIndex:0];
     [re setFragmentBuffer:vBuf offset:0 atIndex:1];
@@ -33,6 +34,7 @@ static void bind_common_buffers(
     [re setFragmentBuffer:sBuf offset:0 atIndex:4];
     [re setFragmentBuffer:mBuf offset:0 atIndex:5];
     [re setFragmentBuffer:dBuf offset:0 atIndex:6];
+    [re setFragmentBuffer:pBuf offset:0 atIndex:7];
     if (domDep) [re setFragmentTexture:domDep atIndex:0];
     if (domOp)  [re setFragmentTexture:domOp  atIndex:1];
     [re setFragmentSamplerState:samp atIndex:0];
@@ -146,6 +148,7 @@ int main(int argc, const char** argv) {
     id<MTLBuffer> tBuf = mkBuf(sc.tracts.data(), sc.tracts.size() * sizeof(GroomTractGPU));
     id<MTLBuffer> sBuf = mkBuf(sc.strands.data(), sc.strands.size() * sizeof(GroomStrandGPU));
     id<MTLBuffer> mBuf = mkBuf(sc.mlp_weights.data(), sc.mlp_weights.size() * sizeof(float));
+    id<MTLBuffer> pBuf = mkBuf(sc.proxy_anchors.data(), sc.proxy_anchors.size() * sizeof(GroomProxyAnchorGPU));
     uint32_t dynCount = std::max(1u, std::max(sc.hdr.num_tracts, sc.hdr.num_strands));
     id<MTLBuffer> dBuf = [dev newBufferWithLength:(size_t)dynCount * sizeof(GroomLocalDynGPU) options:MTLResourceStorageModePrivate];
 
@@ -172,7 +175,8 @@ int main(int argc, const char** argv) {
             [ce setBuffer:sBuf offset:0 atIndex:4];
             [ce setBuffer:mBuf offset:0 atIndex:5];
             [ce setBuffer:dBuf offset:0 atIndex:6];
-            [ce setBuffer:dBuf offset:0 atIndex:7];
+            [ce setBuffer:pBuf offset:0 atIndex:7];
+            [ce setBuffer:dBuf offset:0 atIndex:8];
             [ce dispatchThreads:MTLSizeMake(u.counts.z, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
             [ce endEncoding];
         }
@@ -186,7 +190,7 @@ int main(int argc, const char** argv) {
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
             [re setDepthStencilState:dsWrite];
             [re setRenderPipelineState:psoDomDep];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, nil, nil, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, nil, nil, linSamp);
             [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sc.hdr.num_indices];
             [re endEncoding];
         }
@@ -198,7 +202,7 @@ int main(int argc, const char** argv) {
             rp.colorAttachments[0].storeAction = MTLStoreActionStore;
             rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, domDep, nil, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, nil, linSamp);
             if (sc.hdr.mode == 0u && sc.hdr.shell_count > 0u) {
                 [re setRenderPipelineState:psoDomShell];
                 [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sc.hdr.num_indices instanceCount:std::min(sc.hdr.shell_count, 4u)];
@@ -224,7 +228,7 @@ int main(int argc, const char** argv) {
             rp.depthAttachment.clearDepth = 1.0;
 
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, domDep, domOp, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, domOp, linSamp);
             // Sky + Ground
             [re setDepthStencilState:dsOff];
             [re setRenderPipelineState:psoSky];

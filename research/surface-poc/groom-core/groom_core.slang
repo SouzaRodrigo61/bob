@@ -19,6 +19,7 @@ StructuredBuffer<GroomTractInstance>   g_tracts;
 StructuredBuffer<GroomStrandCurve>     g_strands;
 StructuredBuffer<float>                g_mlp_weights;
 StructuredBuffer<GroomLocalDynState>   g_dyn_ro;
+StructuredBuffer<GroomProxyAnchor>     g_proxy_anchors;
 Texture2D<float>                       g_dom_depth;
 Texture2D<float4>                      g_dom_opacity;
 SamplerState                           g_lin_samp;
@@ -64,7 +65,7 @@ public void cs_groom_local_dynamics(uint3 tid : SV_DispatchThreadID, RWStructure
         dot(wind_vec, N) * gust * 0.35f
     );
 
-    if (g_u.counts.w > 0u) {
+    if ((g_u.counts.w & 1u) != 0u) {
         float inp[4] = { root_p.x * 2.0f, root_p.y * 2.0f, root_p.z * 2.0f, gust };
         float res[3] = { 0.0f, 0.0f, 0.0f };
         for (uint h = 0u; h < 8u; ++h) {
@@ -205,13 +206,16 @@ public float4 fs_volumetric_shell(ShellVSOut inp) : SV_Target {
 // --- 4. MODE_ORDERED_TRACTS (Ordered Rows + 88% Surface Normal Blend + Soft Alpha-Fade) ---
 
 static void gr_eval_tract_vertex(
-    GroomTractInstance tr, GroomLocalDynState dyn, uint vid,
+    GroomTractInstance tr, GroomLocalDynState dyn, uint vid, uint iid,
     out float3 out_wp, out float3 out_ng, out float3 out_bn, out float3 out_ts, out float2 out_uv
 ) {
     const uint segs = 5u;
     float v = float(min(vid / 2u, segs)) / float(segs);
     float side = ((vid & 1u) == 0u) ? -1.0f : 1.0f;
     float3 root = tr.root_len.xyz, spine = gr_safe_norm(tr.dir_wid.xyz, float3(0,-1,0)), bn = gr_safe_norm(tr.body_nrm_arch.xyz, float3(0,1,0));
+    if ((g_u.counts.w & 2u) != 0u) {
+        gr_apply_proxy_anchor(g_proxy_anchors[iid], g_verts, root, spine, bn);
+    }
     float len_m = tr.root_len.w, wid_m = tr.dir_wid.w, arch = tr.body_nrm_arch.w;
 
     float3 side_v = gr_safe_norm(cross(bn, spine), gr_safe_norm(cross(float3(0,1,0), spine), float3(1,0,0)));
@@ -249,7 +253,7 @@ public struct TractVSOut {
 [shader("vertex")]
 public TractVSOut vs_ordered_tract(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float3 wp, ng, bn, ts; float2 uv;
-    gr_eval_tract_vertex(g_tracts[iid], g_dyn_ro[iid], vid, wp, ng, bn, ts, uv);
+    gr_eval_tract_vertex(g_tracts[iid], g_dyn_ro[iid], vid, iid, wp, ng, bn, ts, uv);
     TractVSOut o;
     o.world_pos = wp; o.clip_pos = mul(g_u.view_proj, float4(wp, 1.0f));
     o.body_nrm = bn; o.geom_nrm = ng; o.tang_spine = ts;
@@ -372,7 +376,7 @@ public DomAccumVSOut vs_dom_accum_shell(uint vid : SV_VertexID, uint iid : SV_In
 [shader("vertex")]
 public DomAccumVSOut vs_dom_accum_tract(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float3 wp, ng, bn, ts; float2 uv;
-    gr_eval_tract_vertex(g_tracts[iid], g_dyn_ro[iid], vid, wp, ng, bn, ts, uv);
+    gr_eval_tract_vertex(g_tracts[iid], g_dyn_ro[iid], vid, iid, wp, ng, bn, ts, uv);
     float4 lp = mul(g_u.light_view_proj, float4(wp, 1.0f));
     DomAccumVSOut o = { lp, float2(0.32f, lp.z / max(lp.w, 1e-5f)) };
     return o;

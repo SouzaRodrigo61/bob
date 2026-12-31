@@ -61,6 +61,7 @@ class GroomPipeSpec:
     dom_z_params: tuple[float, float, float, float] = (0.045, 0.002, 0.012, 0.0)
     light_dir_sun: tuple[float, float, float, float] = (0.58, 0.68, 0.44, 2.75)
     light_col_amb: tuple[float, float, float, float] = (1.04, 0.96, 0.86, 0.82)
+    deformer_pipeline: object | None = None
 
 
 @dataclass(frozen=True)
@@ -128,10 +129,13 @@ def _extract_scalar(text: str, key: str, default: float) -> float:
 
 def parse_groom_pipe(path: Path) -> GroomPipeSpec:
     """Parse a declarative `.groom.pipe` (< 1 KB) into a species-agnostic GroomPipeSpec."""
+    from groom_deformer_stack import parse_deformer_pipeline
+
     text = path.read_text(encoding="utf-8")
     m_name = re.search(r'groom\("([^"]+)"\)', text)
     m_mode = re.search(r'mode\s*=\s*"([^"]+)"', text)
     mode = MODE_NAME_TO_ID.get(m_mode.group(1).lower(), MODE_VOLUMETRIC_SHELLS) if m_mode else MODE_VOLUMETRIC_SHELLS
+    pipeline = parse_deformer_pipeline(text, default_mode=mode)
     return GroomPipeSpec(
         name=m_name.group(1) if m_name else path.stem,
         mode=mode,
@@ -144,6 +148,7 @@ def parse_groom_pipe(path: Path) -> GroomPipeSpec:
         dom_z_params=_extract_floats(text, "dom_z_params", (0.045, 0.002, 0.012, 0.0)),  # type: ignore[arg-type]
         light_dir_sun=_extract_floats(text, "light_dir_sun", (0.58, 0.68, 0.44, 2.75)),  # type: ignore[arg-type]
         light_col_amb=_extract_floats(text, "light_col_amb", (1.04, 0.96, 0.86, 0.82)),  # type: ignore[arg-type]
+        deformer_pipeline=pipeline,
     )
 
 
@@ -195,6 +200,7 @@ def pack_scene_bin(
     spec: GroomPipeSpec,
     shots: Sequence[ShotSpec],
     out_path: Path,
+    proxy_anchors: Sequence[object] | None = None,
 ) -> dict[str, object]:
     """Evaluate DomainRuleProvider and serialize a species-agnostic binary scene for groom_host_core."""
     mesh = provider.build_base_mesh()
@@ -215,6 +221,7 @@ def pack_scene_bin(
     if len(mlp_raw) > 256 * 1024:
         raise ValueError(f"Micro-MLP weights exceed 256 KB budget ({len(mlp_raw)} bytes)")
     n_mlp_floats = len(mlp_raw) // 4
+    anchors = list(proxy_anchors) if proxy_anchors else []
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("wb") as f:
@@ -222,7 +229,7 @@ def pack_scene_bin(
             "<12I36f",
             SCENE_MAGIC, 2, spec.mode, spec.shell_count,
             n_verts, n_indices, len(tracts), len(strands),
-            n_mlp_floats, len(shots), 0, 0,
+            n_mlp_floats, len(shots), len(anchors), 0,
             *spec.optics_marschner, *spec.optics_dual_sss, *spec.optics_micro_irid,
             *spec.shell_params, *spec.wind_params, *spec.dom_z_params,
             *spec.light_dir_sun, *spec.light_col_amb,
@@ -270,6 +277,12 @@ def pack_scene_bin(
             ))
         if n_mlp_floats > 0:
             f.write(mlp_raw[: n_mlp_floats * 4])
+        for a in anchors:
+            tv = getattr(a, "tri_verts")
+            b0, b1, b2 = getattr(a, "bary")
+            noff = float(getattr(a, "normal_offset", 0.0))
+            ld = getattr(a, "local_dir_tbn", (1.0, 0.0, 0.0))
+            f.write(struct.pack("<4I8f", int(tv[0]), int(tv[1]), int(tv[2]), 1, float(b0), float(b1), float(b2), noff, float(ld[0]), float(ld[1]), float(ld[2]), 0.0))
 
     return {
         "scene_bin": str(out_path),
@@ -279,5 +292,6 @@ def pack_scene_bin(
         "shells": spec.shell_count if spec.mode == MODE_VOLUMETRIC_SHELLS else 0,
         "tracts": len(tracts),
         "strands": len(strands),
+        "proxy_anchors": len(anchors),
         "mlp_kb": round(len(mlp_raw) / 1024.0, 2),
     }

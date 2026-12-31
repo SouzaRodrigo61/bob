@@ -60,6 +60,13 @@ public struct GroomLocalDynState {
     public float4 disp_tbn;
 };
 
+// Barycentric proxy-cage anchor (48 bytes, 16-byte aligned) for VFX Grace Surface Deform.
+public struct GroomProxyAnchor {
+    public uint4  tri_verts_en; // xyz = triangle vertex indices in g_verts, w = enabled (>0)
+    public float4 bary_off;     // xyz = barycentric (b0, b1, b2), w = outward normal offset (m)
+    public float4 local_dir;    // xyz = direction in triangle local (T, B, N), w = reserved
+};
+
 // Universal frame uniforms (species-agnostic optical, shell, tract, strand, DOM & dynamics params).
 public struct GroomCoreUniforms {
     public float4x4 view_proj;
@@ -95,6 +102,28 @@ public static float gr_hash01(uint s) {
 public static float3 gr_safe_norm(float3 v, float3 fb) {
     float l2 = dot(v, v);
     return (l2 > 1e-10f) ? (v * rsqrt(l2)) : fb;
+}
+
+public static void gr_apply_proxy_anchor(
+    GroomProxyAnchor a,
+    StructuredBuffer<GroomMeshVert> verts,
+    inout float3 root,
+    inout float3 spine,
+    inout float3 bn
+) {
+    if (a.tri_verts_en.w == 0u) return;
+    GroomMeshVert v0 = verts[a.tri_verts_en.x];
+    GroomMeshVert v1 = verts[a.tri_verts_en.y];
+    GroomMeshVert v2 = verts[a.tri_verts_en.z];
+    float3 b = a.bary_off.xyz;
+    float3 pos = v0.pos_u.xyz * b.x + v1.pos_u.xyz * b.y + v2.pos_u.xyz * b.z;
+    float3 N = gr_safe_norm(v0.nrm_v.xyz * b.x + v1.nrm_v.xyz * b.y + v2.nrm_v.xyz * b.z, bn);
+    float3 e1 = v1.pos_u.xyz - v0.pos_u.xyz;
+    float3 T = gr_safe_norm(e1 - N * dot(e1, N), spine);
+    float3 B = gr_safe_norm(cross(N, T), float3(0.0f, 0.0f, 1.0f));
+    root = pos + N * max(0.0f, a.bary_off.w);
+    spine = gr_safe_norm(T * a.local_dir.x + B * a.local_dir.y + N * max(0.0f, a.local_dir.z), T);
+    bn = N;
 }
 
 public static float gr_value_noise3(float3 p) {
