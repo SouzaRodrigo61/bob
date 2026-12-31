@@ -79,8 +79,8 @@ static inline void apply_rooster_silhouette_v3(std::vector<VertT>& verts, const 
         if ((is_leg_l || is_leg_r) && !is_toe && vz > 0.008f && vz < 0.125f) {
             float ss = is_leg_l ? 1.0f : -1.0f;
             float cx = ss * 0.041f, cy = 0.019f;
-            float w_spur = v3_gauss(vz, 0.044f, 0.014f) * v3_smoothstep(0.022f, 0.034f, vy);
-            float sc = 1.28f + 0.18f * w_spur;
+            // Smooth uniform radial thickening (keeps spur base 100% welded, ZERO hole behind tarsus!)
+            float sc = 1.24f;
             x = cx + (x - cx) * sc; y = cy + (y - cy) * sc;
         }
         if (is_toe) {
@@ -122,11 +122,13 @@ static inline void apply_rooster_silhouette_v3(std::vector<VertT>& verts, const 
             float w_bz = v3_smoothstep(0.398f, 0.412f, vz) * v3_smoothstep(0.448f, 0.436f, vz);
             float wb = v3_smoothstep(-0.166f, -0.215f, vy) * w_bz;
             if (wb > 1e-4f) {
-                y += 0.0210f * wb;
+                y += 0.0235f * wb;
                 float w_base = (1.0f - 0.35f * wb) * w_bz * v3_smoothstep(-0.164f, -0.178f, vy);
-                x *= (1.0f + 0.30f * w_base);
+                x *= (1.0f + 0.34f * w_base);
                 float zm = 0.422f - leg_shorten;
-                z = zm + (z - zm) * (1.0f + 0.22f * w_base) - 0.0056f * std::pow(wb, 1.8f);
+                // Gently close lower mandible into upper mandible -> stout, cleanly closed curved beak!
+                float lower_pull = v3_smoothstep(0.421f, 0.413f, vz) * v3_smoothstep(-0.168f, -0.192f, vy);
+                z = zm + (z - zm) * (1.0f + 0.18f * w_base) - 0.0046f * std::pow(wb, 1.8f) + 0.0028f * lower_pull;
             }
             float wc = v3_smoothstep(0.442f, 0.456f, vz);
             if (wc > 1e-4f) {
@@ -183,7 +185,7 @@ static inline void append_dense_tail_v3(std::vector<VertT>& verts, std::vector<u
     const simd::float3 rump = simd::make_float3(0.0f, 0.095f, 0.245f); // Blender Z-up
 
     auto add_blade = [&](simd::float3 root, float length, float pitch_deg, float yaw_deg,
-                         float droop, float splay_x, float side_sign, float width, float camber, int n_seg) {
+                         float droop, float splay_x, float side_sign, float width, float camber, int n_seg, float layer_ao) {
         float pitch = pitch_deg * 0.0174532925f, yaw = yaw_deg * 0.0174532925f;
         float dy = std::cos(pitch) * std::cos(yaw), dz = std::sin(pitch), dx = std::cos(pitch) * std::sin(yaw);
         std::vector<simd::float3> pts(n_seg), tang(n_seg), side(n_seg), up(n_seg);
@@ -192,7 +194,7 @@ static inline void append_dense_tail_v3(std::vector<VertT>& verts, std::vector<u
             pts[s] = simd::make_float3(
                 root.x + length * (dx * t + splay_x * std::pow(t, 1.40f)),
                 root.y + length * (dy * t + 0.20f * droop * std::pow(t, 1.45f) - 0.12f * droop * t * t * t),
-                root.z + length * (dz * t - 1.28f * droop * std::pow(t, 2.10f)));
+                root.z + length * (dz * t - 1.24f * droop * std::pow(t, 2.05f)));
         }
         simd::float3 pn = v3_norm(simd::make_float3(side_sign * std::cos(yaw), -side_sign * std::sin(yaw), 0.18f));
         simd::float3 out_h = v3_norm(simd::make_float3(side_sign * 0.88f, 0.10f, 0.46f));
@@ -206,11 +208,11 @@ static inline void append_dense_tail_v3(std::vector<VertT>& verts, std::vector<u
         if (dot_sum < 0.0f) for (int s = 0; s < n_seg; ++s) { side[s] = -side[s]; up[s] = -up[s]; }
 
         uint32_t vbase = (uint32_t)verts.size();
-        auto push_v = [&](simd::float3 p_bl, simd::float3 n_bl, float u, float v) {
+        auto push_v = [&](simd::float3 p_bl, simd::float3 n_bl, float u, float v, float ao_v) {
             VertT mv;
             mv.pos_u = simd::make_float4(p_bl.x, p_bl.z, -p_bl.y, u);
             mv.nrm_v = simd::make_float4(n_bl.x, n_bl.z, -n_bl.y, v);
-            mv.col_mat = simd::make_float4(1, 1, 1, 1);
+            mv.col_mat = simd::make_float4(ao_v, 1.0f, 1.0f, 1.0f);
             verts.push_back(mv);
         };
         const float kLat[5] = { -1.0f, -0.5f, 0.0f, 0.5f, 1.0f };
@@ -219,14 +221,15 @@ static inline void append_dense_tail_v3(std::vector<VertT>& verts, std::vector<u
         for (int face = 0; face < 2; ++face) {
             for (int s = 0; s < n_seg; ++s) {
                 float t = (float)s / (float)(n_seg - 1);
-                float prof = std::pow(std::max(std::sin(3.14159265f * t), 0.0f), 0.65f);
-                if (s == 0) prof = 0.48f; else if (s == 1) prof = std::max(prof, 0.72f); else if (s == n_seg - 1) prof = 0.0f;
+                // Smoothly rounded broad feather silhouette (eliminates sawtooth triangular tips!)
+                float prof = std::pow(std::max(std::sin(3.14159265f * t), 0.0f), 0.42f);
+                if (s == 0) prof = 0.52f; else if (s == 1) prof = std::max(prof, 0.78f); else if (s == n_seg - 1) prof = 0.06f;
                 float hw = 0.5f * width * prof, rh = width * camber * prof, th = 0.0022f * (0.35f + 0.65f * prof);
                 for (int k = 0; k < 5; ++k) {
                     simd::float3 p = pts[s] + side[s] * (kLat[k] * hw) + up[s] * (kArc[k] * rh - (face ? kThk[k] * th : 0.0f));
-                    simd::float3 loc_n = v3_norm(up[s] + side[s] * (kLat[k] * 0.38f));
-                    simd::float3 n = v3_norm(up[s] * 0.80f + loc_n * 0.20f) * (face ? -1.0f : 1.0f);
-                    push_v(p, n, (float)k * 0.25f, t);
+                    simd::float3 loc_n = v3_norm(up[s] + side[s] * (kLat[k] * 0.48f));
+                    simd::float3 n = v3_norm(up[s] * 0.62f + loc_n * 0.38f) * (face ? -1.0f : 1.0f);
+                    push_v(p, n, (float)k * 0.25f, t, layer_ao);
                 }
             }
         }
@@ -243,36 +246,36 @@ static inline void append_dense_tail_v3(std::vector<VertT>& verts, std::vector<u
         }
     };
 
-    // 1. 18 Broad Rectrices
+    // 1. 18 Broad Rounded Rectrices (inner layer_ao = 0.48..0.60)
     for (int l = 0; l < 2; ++l) {
-        float yo = l ? 0.009f : 0.0f, zo = l ? -0.008f : 0.004f, ls = l ? 0.93f : 1.0f, wd = l ? 0.042f : 0.044f;
+        float yo = l ? 0.009f : 0.0f, zo = l ? -0.008f : 0.004f, ls = l ? 0.94f : 1.0f, wd = l ? 0.046f : 0.048f;
         int nk = l ? 4 : 5;
         for (float side : { -1.0f, 1.0f }) for (int k = 0; k < nk; ++k) {
             float u = (float)k / (float)(nk - 1);
             simd::float3 r = rump + simd::make_float3(side*(0.005f+0.018f*u), yo+0.006f*u, zo+0.022f*(1-u)-0.020f*u);
-            add_blade(r, (0.185f-0.048f*u)*ls, 56.0f-30.0f*u-3.0f*l, side*(6.0f+9.0f*u+2.5f*l), 0.36f+0.16f*(1-u), side*0.028f, side, wd, 0.11f, 8);
+            add_blade(r, (0.188f-0.042f*u)*ls, 54.0f-26.0f*u-3.0f*l, side*(6.0f+9.0f*u+2.5f*l), 0.42f+0.14f*(1-u), side*0.028f, side, wd, 0.12f, 9, l ? 0.58f : 0.48f);
         }
     }
-    // 2. 20 Tall Wide Parabolic Sickles (2 hero + 8 upper/mid + 10 lesser)
+    // 2. 20 Tall Wide Parabolic Sickles (outer hero sickles layer_ao = 0.78..1.00 for clear separation!)
     for (float side : { -1.0f, 1.0f }) {
-        add_blade(rump + simd::make_float3(side*0.004f, -0.006f, 0.024f), 0.305f, 76.0f, side*3.0f, 1.02f, side*0.024f, side, 0.044f, 0.14f, 13);
+        add_blade(rump + simd::make_float3(side*0.004f, -0.006f, 0.024f), 0.305f, 75.0f, side*3.0f, 1.02f, side*0.024f, side, 0.046f, 0.16f, 13, 1.00f);
         for (int k = 0; k < 4; ++k) {
             float u = (float)k / 3.0f;
             add_blade(rump + simd::make_float3(side*(0.008f+0.015f*u), -0.008f+0.009f*u, 0.022f-0.014f*u),
-                      0.275f-0.045f*u, 70.0f-15.0f*u, side*(6.0f+7.0f*u), 0.92f-0.12f*u, side*(0.026f+0.012f*u), side, 0.040f-0.003f*u, 0.13f, 12);
+                      0.278f-0.042f*u, 69.0f-14.0f*u, side*(6.0f+7.0f*u), 0.92f-0.10f*u, side*(0.026f+0.012f*u), side, 0.042f-0.002f*u, 0.15f, 12, 0.94f - 0.12f * u);
         }
         for (int k = 0; k < 5; ++k) {
             float u = (float)k / 4.0f;
             add_blade(rump + simd::make_float3(side*(0.014f+0.020f*u), -0.010f+0.012f*u, 0.014f-0.022f*u),
-                      0.195f-0.045f*u, 55.0f-22.0f*u, side*(8.5f+8.0f*u), 0.68f-0.10f*u, side*(0.028f+0.012f*u), side, 0.036f-0.003f*u, 0.12f, 10);
+                      0.200f-0.040f*u, 54.0f-20.0f*u, side*(8.5f+8.0f*u), 0.72f-0.08f*u, side*(0.028f+0.012f*u), side, 0.038f-0.002f*u, 0.14f, 10, 0.80f - 0.14f * u);
         }
     }
     // 3. 48 Tail-Base Coverts bridging rump into tail arch
     for (int row = 0; row < 2; ++row) for (float side : { -1.0f, 1.0f }) for (int k = 0; k < 12; ++k) {
         float u = (float)k / 11.0f, ang = (-58.0f + 120.0f * u) * 0.0174532925f, rr = 0.038f + 0.007f * row;
         simd::float3 r = rump + simd::make_float3(side*(rr*std::cos(ang)*0.85f+0.004f), -0.022f+0.014f*row, rr*std::sin(ang)*0.80f);
-        add_blade(r, 0.102f-0.016f*row+0.014f*std::sin(3.14159265f*u), 42.0f*std::sin(ang)+22.0f, side*(10.0f+12.0f*std::cos(ang)),
-                  0.48f+0.10f*(1-u), side*0.028f, side, 0.022f, 0.12f, 6);
+        add_blade(r, 0.104f-0.014f*row+0.014f*std::sin(3.14159265f*u), 42.0f*std::sin(ang)+22.0f, side*(10.0f+12.0f*std::cos(ang)),
+                  0.50f+0.10f*(1-u), side*0.028f, side, 0.024f, 0.13f, 6, row ? 0.72f : 0.62f);
     }
     out_idx_cnt = (uint32_t)indices.size() - out_idx_off;
 }
@@ -292,7 +295,8 @@ static inline bool eval_siren_mlp_v3(const std::string& weightsBinPath, const st
     f.read((char*)W3.data(), W3.size()*4); f.read((char*)b3.data(), b3.size()*4);
     if (!f) return false;
 
-    static const float kZoneWid[7] = { 0.0135f, 0.0220f, 0.0175f, 0.0148f, 0.0190f, 0.0215f, 0.0175f };
+    // Sleeker wing coverts (0 thick petals!) + plush overlapping chest/belly + fine hackles/saddle
+    static const float kZoneWid[7] = { 0.0118f, 0.0235f, 0.0160f, 0.0128f, 0.0146f, 0.0225f, 0.0165f };
     const float w0 = 1.8f;
     out_preds.resize(anchors.size());
     float x[34], h0[160], h1[160], h2[160], out7[7];

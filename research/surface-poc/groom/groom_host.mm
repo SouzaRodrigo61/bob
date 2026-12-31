@@ -241,9 +241,9 @@ int main(int argc, const char** argv) {
     simd::float3 sunGold = simd::make_float3(-0.66f, 0.44f, 0.60f);
     simd::float3 sunBack = simd::make_float3( 0.78f, 0.30f, -0.54f);
 
-    // 1) Side profile & 1:1 Ref vs Groom comparison (also save standalone /tmp copy via bench for Visual Judge)
+    // 1) Side profile & 1:1 Ref vs Groom comparison
     auto px_side = capture_shot(simd::make_float3(-0.94f, 0.25f, 0.01f), simd::make_float3(0.0f, 0.225f, -0.02f), 34.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
-    save_rgba_png(outDir + "/v3_rooster_side_full.png", px_side.data(), kShotW, kShotH);
+    save_rgba_png(outDir + "/v35_rooster_side_full.png", px_side.data(), kShotW, kShotH);
     if (!refPath.empty()) {
         auto px_ref = load_image_resized(refPath, kShotW / 2, kShotH);
         auto px_cmp = capture_shot(simd::make_float3(-1.04f, 0.25f, 0.01f), simd::make_float3(0.0f, 0.225f, -0.025f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
@@ -251,44 +251,41 @@ int main(int argc, const char** argv) {
         std::vector<uint8_t> px_crop((size_t)hw * kShotH * 4);
         for (uint32_t y = 0; y < kShotH; ++y)
             std::memcpy(&px_crop[(size_t)y * hw * 4], &px_cmp[((size_t)y * kShotW + x0) * 4], (size_t)hw * 4);
-        compose_strip_png(outDir + "/v3_ref_vs_groom_side.png", kShotW, kShotH,
-                          { px_ref, px_crop }, { "REAL PHOTO REF", "PLUMB GPU GROOM V3" }, hw, kShotH);
+        compose_strip_png(outDir + "/v35_ref_vs_groom_side.png", kShotW, kShotH,
+                          { px_ref, px_crop }, { "REAL PHOTO REF", "PLUMB GPU GROOM V3.5" }, hw, kShotH);
     }
 
     // 2) 3/4 Hero shot
     auto px_hero = capture_shot(simd::make_float3(-0.76f, 0.27f, 0.46f), simd::make_float3(0.0f, 0.23f, -0.01f), 35.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
-    save_rgba_png(outDir + "/v3_rooster_34_hero.png", px_hero.data(), kShotW, kShotH);
+    save_rgba_png(outDir + "/v35_rooster_34_hero.png", px_hero.data(), kShotW, kShotH);
 
     // 3) Macro Head, Beak, Eye, Comb & Hackles
     auto px_head = capture_shot(simd::make_float3(-0.34f, 0.385f, 0.16f), simd::make_float3(0.0f, 0.360f, 0.095f), 32.0f, sunGold, 5.2f, 0.38f, 1.22f, 0.0f);
-    save_rgba_png(outDir + "/v3_macro_head_hackles.png", px_head.data(), kShotW, kShotH);
+    save_rgba_png(outDir + "/v35_macro_head_hackles.png", px_head.data(), kShotW, kShotH);
 
-    // 4) Macro Wing, Petrol Bar, Saddle & Obsidian-Black Tail
+    // 4) Macro Wing, Petrol Bar, Saddle & Iridescent Tail
     auto px_wing = capture_shot(simd::make_float3(-0.46f, 0.30f, -0.07f), simd::make_float3(0.0f, 0.245f, -0.055f), 34.0f, sunGold, 5.2f, 0.38f, 1.24f, 0.0f);
-    save_rgba_png(outDir + "/v3_macro_wing_saddle_tail.png", px_wing.data(), kShotW, kShotH);
+    save_rgba_png(outDir + "/v35_macro_wing_saddle_tail.png", px_wing.data(), kShotW, kShotH);
 
-    // 5) Front + Rear 360 split
+    // 5) NEW: Macro Legs, Podotheca Scales, Spurs & Feet
+    auto px_legs = capture_shot(simd::make_float3(-0.28f, 0.095f, 0.18f), simd::make_float3(0.0f, 0.060f, 0.00f), 34.0f, sunGold, 5.2f, 0.38f, 1.24f, 0.0f);
+    save_rgba_png(outDir + "/v35_macro_legs_feet.png", px_legs.data(), kShotW, kShotH);
+
+    // 6) Front + Rear 360 split (proving ZERO hole behind left tarsus!)
     auto px_fr = capture_shot(simd::make_float3(-0.26f, 0.27f, 0.82f), simd::make_float3(0.0f, 0.235f, 0.02f), 38.0f, simd::make_float3(-0.45f, 0.48f, 0.75f), 5.2f, 0.38f, 1.24f, 0.0f);
     auto px_rr = capture_shot(simd::make_float3(-0.56f, 0.31f, -0.78f), simd::make_float3(0.0f, 0.235f, -0.04f), 38.0f, simd::make_float3(-0.60f, 0.48f, -0.45f), 5.2f, 0.38f, 1.24f, 0.0f);
-    compose_strip_png(outDir + "/v3_rooster_front_rear.png", kShotW, kShotH,
+    compose_strip_png(outDir + "/v35_rooster_front_rear.png", kShotW, kShotH,
                       { px_fr, px_rr }, { "FRONT 360", "REAR 360" }, kShotW, kShotH);
 
-    // 6) Backlit SSS
+    // 7) Backlit SSS
     auto px_sss = capture_shot(simd::make_float3(-0.92f, 0.25f, 0.03f), simd::make_float3(0.0f, 0.225f, -0.02f), 34.0f, sunBack, 6.2f, 0.24f, 1.32f, 0.0f);
-    save_rgba_png(outDir + "/v3_backlit_sss.png", px_sss.data(), kShotW, kShotH);
-
-    // 7) LOD 0 | LOD 1 | LOD 2 Compare
-    auto px_l0 = capture_shot(simd::make_float3(-1.46f, 0.25f, -0.02f), simd::make_float3(0.0f, 0.225f, -0.03f), 44.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f);
-    auto px_l1 = capture_shot(simd::make_float3(-1.46f, 0.25f, -0.02f), simd::make_float3(0.0f, 0.225f, -0.03f), 44.0f, sunGold, 5.2f, 0.36f, 1.24f, 1.0f);
-    auto px_l2 = capture_shot(simd::make_float3(-1.46f, 0.25f, -0.02f), simd::make_float3(0.0f, 0.225f, -0.03f), 44.0f, sunGold, 5.2f, 0.36f, 1.24f, 2.0f);
-    compose_strip_png(outDir + "/v3_lod_0_1_2_compare.png", kShotW, kShotH,
-                      { px_l0, px_l1, px_l2 }, { "LOD0 12K SIREN", "LOD1 3K CLUSTERS", "LOD2 2K ATLAS" }, kShotW, kShotH);
+    save_rgba_png(outDir + "/v35_backlit_sss.png", px_sss.data(), kShotW, kShotH);
 
     // 8) Wind Motion Compare (0.0s Calm | 0.6s Breeze | 1.2s Gust)
     auto px_w0 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 0.0f, 0.05f);
     auto px_w1 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 0.6f, 0.85f);
     auto px_w2 = capture_shot(simd::make_float3(-1.12f, 0.27f, 0.02f), simd::make_float3(0.0f, 0.245f, -0.01f), 38.0f, sunGold, 5.2f, 0.36f, 1.24f, 0.0f, 1.2f, 1.35f);
-    compose_strip_png(outDir + "/v3_wind_motion_compare.png", kShotW, kShotH,
+    compose_strip_png(outDir + "/v35_wind_motion_compare.png", kShotW, kShotH,
                       { px_w0, px_w1, px_w2 }, { "0.0S CALM", "0.6S BREEZE", "1.2S GUST" }, kShotW, kShotH);
 
     // 3. Benchmark 60 frames @ 100% 1080p (1920x1080, 4x MSAA, LOD 0)

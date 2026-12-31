@@ -239,7 +239,8 @@ public float4 fs_groom_feather(
     float4 s_alb = atlas_alb.Sample(lin_samp, auv);
     if (s_alb.a < 0.20f) discard;
     float4 s_nrm = atlas_nrm.Sample(lin_samp, auv);
-    float3 alb = float3(lod_srgb_to_linear_h(half3(s_alb.rgb))) * inp.tint_lin * lerp(0.90f, 1.10f, inp.uv_meta.w);
+    float var_lo = (slot == 2u) ? 0.94f : 0.90f, var_hi = (slot == 2u) ? 1.06f : 1.10f;
+    float3 alb = float3(lod_srgb_to_linear_h(half3(s_alb.rgb))) * inp.tint_lin * lerp(var_lo, var_hi, inp.uv_meta.w);
 
     float3 V = normalize(u.camera_pos_exp.xyz - inp.world_pos), L = normalize(u.light_dir_sun.xyz), H = normalize(V + L);
     float2 nxy = s_nrm.rg * 2.0f - 1.0f;
@@ -250,16 +251,16 @@ public float4 fs_groom_feather(
     float3 N = normalize(lerp(N_detail, normalize(inp.body_nrm), clamp(u.shade_cfg.x, 0.72f, 0.86f)));
 
     float rgh = clamp(s_nrm.b, 0.24f, 0.84f), sss_m = s_nrm.a;
-    float ao_base = (slot == 1u) ? max(u.shade_cfg.y, 0.48f) : u.shade_cfg.y;
-    float root_ao = lerp(ao_base, 1.0f, smoothstep(0.0f, 0.62f, local_uv.y));
+    float ao_base = (slot == 0u || slot == 1u) ? 0.66f : ((slot == 2u) ? 0.62f : u.shade_cfg.y);
+    float root_ao = lerp(ao_base, 1.0f, smoothstep(0.0f, 0.58f, local_uv.y));
     float shd = lerp(0.38f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0055f));
     float NdotL = saturate(dot(N, L) * 0.84f + 0.16f), NdotV = max(dot(N, V), 0.06f), d_vis = saturate(dot(N, L) + 0.12f);
 
     float3 T_barb = normalize(T * 0.84f + B * ((local_uv.x >= 0.5f ? 1.0f : -1.0f) * 0.54f));
     float kk = gr_kajiya_kay(T_barb, H, rgh) * u.shade_cfg.w;
-    float3 spec_tint = (slot == 1u || slot == 3u) ? float3(0.68f, 0.30f, 0.06f)
-                     : ((slot == 5u) ? float3(0.02f, 0.11f, 0.16f) : float3(0.18f, 0.12f, 0.08f));
-    float3 spec = spec_tint * (kk * 0.20f * d_vis);
+    float3 spec_tint = (slot == 1u || slot == 3u) ? float3(0.84f, 0.38f, 0.07f)
+                     : ((slot == 5u) ? float3(0.02f, 0.11f, 0.16f) : float3(0.16f, 0.11f, 0.08f));
+    float3 spec = spec_tint * (kk * ((slot == 1u || slot == 3u) ? 0.28f : 0.18f) * d_vis);
 
     // Subtle dark petrol-blue iridescence ONLY on specular/Fresnel of wing bar (slot 5) -> ZERO fluorescent turquoise!
     if (slot == 5u) {
@@ -287,7 +288,7 @@ public float4 fs_groom_feather(
 
 public struct UndercoatVSOut {
     public float4 clip_pos : SV_Position;
-    public float3 world_pos : TEXCOORD0, normal_w : TEXCOORD1; public float2 uv : TEXCOORD2; public float4 light_clip : TEXCOORD3;
+    public float3 world_pos : TEXCOORD0, normal_w : TEXCOORD1; public float3 uv_ao : TEXCOORD2; public float4 light_clip : TEXCOORD3;
 };
 
 [shader("vertex")]
@@ -301,7 +302,7 @@ public UndercoatVSOut vs_undercoat(uint vid : SV_VertexID, ConstantBuffer<GroomF
                                    StructuredBuffer<MeshVert> verts, StructuredBuffer<uint> indices, uniform uint idx_offset) {
     MeshVert v = verts[indices[idx_offset + vid]];
     UndercoatVSOut o = { mul(u.view_proj, float4(v.pos_u.xyz, 1.0f)), v.pos_u.xyz, normalize(v.nrm_v.xyz),
-                         float2(v.pos_u.w, v.nrm_v.w), mul(u.light_view_proj, float4(v.pos_u.xyz, 1.0f)) };
+                         float3(v.pos_u.w, v.nrm_v.w, v.col_mat.r), mul(u.light_view_proj, float4(v.pos_u.xyz, 1.0f)) };
     return o;
 }
 
@@ -311,40 +312,69 @@ public float4 fs_undercoat(
     Texture2D<float4> alb_tex, Texture2D<float4> nrm_tex, Texture2D<float4> orm_tex, Texture2D<float> shd_tex,
     SamplerState lin_samp, SamplerState shd_samp, uniform uint mat_id
 ) : SV_Target0 {
-    float3 alb = float3(lod_srgb_to_linear_h(half3(alb_tex.Sample(lin_samp, inp.uv).rgb)));
-    float4 orm = orm_tex.Sample(lin_samp, inp.uv);
+    float2 uv = inp.uv_ao.xy;
+    float layer_ao = inp.uv_ao.z;
+    float3 alb = float3(lod_srgb_to_linear_h(half3(alb_tex.Sample(lin_samp, uv).rgb)));
+    float4 orm = orm_tex.Sample(lin_samp, uv);
     float ao = max(orm.r, 0.28f), rgh = clamp(orm.g, 0.10f, 0.94f);
+    float3 N = normalize(inp.normal_w);
 
     if (mat_id == 0u) {
-        // Legs/Tarsi/Toes UV region (u>=0.595, v in [0.48,0.77]): warm sunlit straw-beige / dusty cream (0 mustard, 0 ash-gray!)
-        if (inp.uv.x >= 0.595f && inp.uv.y >= 0.48f && inp.uv.y <= 0.77f) {
+        if (uv.x >= 0.595f && uv.y >= 0.48f && uv.y <= 0.77f) {
+            // Legs/Tarsi/Toes: warm natural straw-beige/golden-cream + tactile horizontal podotheca scute relief!
             float lum = dot(alb, float3(0.299f, 0.587f, 0.114f));
-            float dust = saturate(1.0f - inp.world_pos.y / 0.080f);
-            float3 cream = float3(0.46f, 0.32f, 0.16f) * lerp(0.68f, 1.28f, saturate(lum * 2.3f));
-            alb = lerp(cream, float3(0.28f, 0.21f, 0.12f), dust * 0.32f);
-            rgh = max(rgh, 0.72f);
-        } else if (inp.uv.x >= 0.595f && inp.uv.x < 0.795f && inp.uv.y > 0.77f) {
-            // Comb & wattles: deep vascular crimson-red
-            alb *= float3(0.88f, 0.52f, 0.48f);
-            rgh = clamp(rgh, 0.38f, 0.62f);
+            float scute_ph = inp.world_pos.y * 460.0f + sin(atan2(inp.world_pos.x, inp.world_pos.z) * 4.0f) * 0.55f;
+            float scute = 0.5f + 0.5f * sin(scute_ph);
+            float scute_grv = smoothstep(0.08f, 0.32f, scute);
+            float dust = saturate(1.0f - inp.world_pos.y / 0.085f);
+            float3 straw = float3(0.56f, 0.38f, 0.18f) * lerp(0.68f, 1.24f, saturate(lum * 2.1f));
+            alb = lerp(straw * lerp(0.76f, 1.06f, scute_grv), float3(0.28f, 0.20f, 0.11f), dust * 0.32f + (1.0f - scute_grv) * 0.22f);
+            N = normalize(N + float3(0.0f, cos(scute_ph) * 0.28f, 0.0f));
+            ao *= lerp(0.74f, 1.0f, scute_grv);
+            rgh = lerp(0.84f, 0.64f, scute_grv);
+        } else if (uv.x >= 0.595f && uv.x < 0.795f && uv.y > 0.77f) {
+            // Comb & wattles: deep vascular crimson-red with crisp micro-pores
+            alb *= float3(0.88f, 0.46f, 0.42f);
+            rgh = clamp(rgh, 0.36f, 0.58f);
+        } else if (uv.x >= 0.795f && uv.y > 0.77f && inp.world_pos.y > 0.30f) {
+            // Beak: real keratin horn gradient (dark brown-horn base -> warm pale ivory-horn tip)
+            float tip_t = smoothstep(0.145f, 0.195f, inp.world_pos.z);
+            alb = lerp(float3(0.16f, 0.10f, 0.055f), float3(0.48f, 0.36f, 0.20f), tip_t);
+            rgh = lerp(0.46f, 0.32f, tip_t);
+        } else if (uv.x < 0.595f && inp.world_pos.y > 0.340f && inp.world_pos.z > 0.095f) {
+            // Bare red cheek/face skin: organic pebbled vascular skin (ZERO stretched feather stripes!)
+            float pore = gr_noise2(inp.world_pos.zy * 260.0f) * 0.55f + gr_noise2(inp.world_pos.zy * 520.0f) * 0.45f;
+            float3 face_skin = float3(0.28f, 0.048f, 0.036f) * lerp(0.78f, 1.22f, pore);
+            float face_w = smoothstep(0.095f, 0.125f, inp.world_pos.z) * smoothstep(0.340f, 0.372f, inp.world_pos.y);
+            alb = lerp(alb, face_skin, face_w * 0.88f);
+            rgh = lerp(rgh, 0.50f, face_w);
+        } else if (uv.x < 0.595f && inp.world_pos.y < 0.285f && inp.world_pos.z > -0.09f) {
+            // Match chest/belly/thigh undercoat strictly to velvety charcoal feathers (ZERO mosaic triangle contrast!)
+            alb = min(alb * 0.20f, float3(0.0075f, 0.0070f, 0.0068f));
         }
     } else if (mat_id == 1u) {
-        // Dense 86-plume tail: TRUE VELVETY OBSIDIAN-BLACK (#060808) with crisp silky barb micro-striations!
-        float barb_s = inp.uv.y * 190.0f - abs(inp.uv.x - 0.5f) * 110.0f;
+        // Dense 86-plume tail: velvety obsidian-black with per-blade separation, crisp rachis & silky barb sheen!
+        float edge_sep = smoothstep(0.0f, 0.16f, min(uv.x, 1.0f - uv.x));
+        float barb_s = uv.y * 190.0f - abs(uv.x - 0.5f) * 110.0f;
         float barb_f = 0.78f + 0.22f * sin(barb_s);
-        float rach = 1.0f - smoothstep(0.0f, 0.045f, abs(inp.uv.x - 0.5f));
-        alb = float3(0.0028f, 0.0038f, 0.0040f) * barb_f + float3(0.003f, 0.003f, 0.003f) * rach;
-        rgh = lerp(0.32f, 0.24f, rach);
+        float rach = 1.0f - smoothstep(0.0f, 0.055f, abs(uv.x - 0.5f));
+        alb = (float3(0.0045f, 0.0075f, 0.0080f) * barb_f + float3(0.005f, 0.006f, 0.006f) * rach) * lerp(0.45f, 1.0f, edge_sep);
+        ao = layer_ao * lerp(0.42f, 1.0f, smoothstep(0.0f, 0.45f, uv.y)) * lerp(0.65f, 1.0f, edge_sep);
+        rgh = lerp(0.30f, 0.22f, rach);
+    } else if (mat_id == 2u) {
+        // Living avian eye: deep burnt-amber iris + upper eyelid shadow + crisp black pupil
+        float lid_sh = smoothstep(0.82f, 0.42f, uv.y);
+        alb *= float3(0.68f, 0.36f, 0.16f) * lerp(0.48f, 1.0f, lid_sh);
     }
 
-    float3 N = normalize(inp.normal_w);
     if (mat_id != 1u) {
-        float3 n_map = nrm_tex.Sample(lin_samp, inp.uv).xyz * 2.0f - 1.0f;
+        float3 n_map = nrm_tex.Sample(lin_samp, uv).xyz * 2.0f - 1.0f;
         float3 dpx = ddx(inp.world_pos), dpy = ddy(inp.world_pos);
-        float2 dux = ddx(inp.uv), duy = ddy(inp.uv);
+        float2 dux = ddx(uv), duy = ddy(uv);
         float3 T = normalize(dpx * duy.y - dpy * dux.y + float3(1e-5f, 0.0f, 0.0f));
         float3 B = normalize(cross(N, T));
-        N = normalize(T * (n_map.x * 0.55f) + B * (n_map.y * 0.55f) + N * max(n_map.z, 0.25f));
+        float n_str = (mat_id == 0u && uv.x >= 0.595f && uv.y >= 0.48f && uv.y <= 0.77f) ? 0.92f : 0.55f;
+        N = normalize(T * (n_map.x * n_str) + B * (n_map.y * n_str) + N * max(n_map.z, 0.25f));
     }
 
     float3 V = normalize(u.camera_pos_exp.xyz - inp.world_pos), L = normalize(u.light_dir_sun.xyz), H = normalize(V + L);
@@ -353,26 +383,26 @@ public float4 fs_undercoat(
 
     half3 spec = lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), half(rgh), half3(0.04h));
     if (mat_id == 1u) {
-        // Tight, dark, realistic emerald/petrol-blue iridescence ONLY on specular crest & grazing rim (0 solid green!)
-        float fres = pow(1.0f - NdotV, 3.0f);
-        float hl = pow(saturate(dot(N, H)), 38.0f);
-        float barb_hl = 0.70f + 0.30f * sin(inp.uv.y * 190.0f - abs(inp.uv.x - 0.5f) * 110.0f);
-        float3 irid = lerp(float3(0.003f, 0.022f, 0.030f), float3(0.005f, 0.034f, 0.020f), smoothstep(0.15f, 0.85f, NdotV));
-        spec = half3(irid * (0.35f * fres + 1.35f * hl) * barb_hl * (0.22f + 0.78f * NdotL));
+        // Kajiya-Kay anisotropic emerald/petrol iridescence along each curved sickle blade (clear blade separation!)
+        float3 T_bl = normalize(ddx(inp.world_pos) * ddy(uv).y - ddy(inp.world_pos) * ddx(uv).y + float3(0.0f, 0.0f, -1e-4f));
+        float kk_t = gr_kajiya_kay(T_bl, H, 0.36f);
+        float fres = pow(1.0f - NdotV, 2.2f);
+        float barb_hl = 0.72f + 0.28f * sin(uv.y * 190.0f - abs(uv.x - 0.5f) * 110.0f);
+        float3 irid = lerp(float3(0.012f, 0.082f, 0.105f), float3(0.016f, 0.128f, 0.062f), smoothstep(0.12f, 0.88f, NdotV));
+        spec = half3(irid * (0.34f * fres + 1.15f * kk_t) * barb_hl * (0.26f + 0.74f * NdotL) * (0.45f + 0.55f * layer_ao));
     } else if (mat_id == 2u) {
-        spec = lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), 0.04h, half3(0.05h)) * 1.4h;
+        spec = lod_ggx_specular_h(half(saturate(dot(N, H))), half(NdotV), half(NdotL), half(saturate(dot(V, H))), 0.04h, half3(0.06h)) * 1.6h;
     }
 
-    // Subtle vascular SSS warmth on comb/wattles when backlit
     float3 comb_sss = float3(0.0f);
-    if (mat_id == 0u && inp.uv.x >= 0.595f && inp.uv.x < 0.795f && inp.uv.y > 0.77f) {
+    if (mat_id == 0u && uv.x >= 0.595f && uv.x < 0.795f && uv.y > 0.77f) {
         float bl = pow(saturate(dot(V, -(L + N * 0.2f))), 3.0f);
         comb_sss = float3(0.85f, 0.08f, 0.04f) * (bl * 0.90f);
     }
 
-    float3 direct = (alb * (NdotL * LOD_INV_PI) + float3(spec) * max(NdotL, 0.12f) + comb_sss) * u.light_col_amb.rgb * (u.light_dir_sun.w * shd);
+    float3 direct = (alb * (NdotL * LOD_INV_PI) + float3(spec) * max(NdotL, 0.14f) + comb_sss) * u.light_col_amb.rgb * (u.light_dir_sun.w * shd * (mat_id == 1u ? ao : 1.0f));
     float3 env_d = lerp(float3(0.22f, 0.16f, 0.10f), float3(0.26f, 0.34f, 0.44f), saturate(N.y * 0.5f + 0.5f));
-    float3 env_s = float3(lod_sky_eval_h(half3(reflect(-V, N)), half3(L))) * (mat_id == 2u ? 0.05f : (mat_id == 1u ? 0.025f : 0.02f * (1.0f - rgh)));
+    float3 env_s = float3(lod_sky_eval_h(half3(reflect(-V, N)), half3(L))) * (mat_id == 2u ? 0.05f : (mat_id == 1u ? 0.045f : 0.02f * (1.0f - rgh)));
     return float4(float3(lod_agx_h(half3(direct + (alb * env_d + env_s) * (u.light_col_amb.w * ao)) * half(u.camera_pos_exp.w))), 1.0f);
 }
 
@@ -380,47 +410,29 @@ public float4 fs_undercoat(
 
 public struct SkyVSOut { public float4 clip_pos : SV_Position; public float2 ndc : TEXCOORD0; };
 
-[shader("vertex")]
-public SkyVSOut vs_sky(uint vid : SV_VertexID) {
-    float2 pos = float2((vid == 1u) ? 3.0f : -1.0f, (vid == 2u) ? 3.0f : -1.0f);
-    SkyVSOut o = { float4(pos, 1.0f, 1.0f), pos }; return o;
-}
-
+[shader("vertex")] public SkyVSOut vs_sky(uint vid : SV_VertexID) { float2 pos = float2((vid == 1u) ? 3.0f : -1.0f, (vid == 2u) ? 3.0f : -1.0f); SkyVSOut o = { float4(pos, 1.0f, 1.0f), pos }; return o; }
 [shader("fragment")]
 public float4 fs_sky(SkyVSOut inp, ConstantBuffer<GroomFrameUniforms> u) : SV_Target0 {
-    float3 d = normalize(u.camera_fwd_time.xyz + u.sky_right_aspect.xyz * (inp.ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w)
-                       + u.sky_up_tanfov.xyz * (inp.ndc.y * u.sky_up_tanfov.w));
+    float3 d = normalize(u.camera_fwd_time.xyz + u.sky_right_aspect.xyz * (inp.ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w) + u.sky_up_tanfov.xyz * (inp.ndc.y * u.sky_up_tanfov.w));
     half3 sky = lod_sky_eval_h(half3(d), half3(normalize(u.light_dir_sun.xyz))) * 0.58h;
-    // Soft warm bokeh-like golden pasture horizon (replaces cold dead gray studio background!)
     float hz = exp(-max(d.y, 0.0f) * 5.2f);
-    float bokeh_var = gr_noise2(float2(atan2(d.z, d.x) * 4.5f, d.y * 8.0f));
-    float3 pasture = lerp(float3(0.24f, 0.22f, 0.14f), float3(0.42f, 0.36f, 0.22f), bokeh_var);
-    float3 col = lerp(float3(sky), pasture, saturate(hz * 0.88f));
-    return float4(float3(lod_agx_h(half3(col) * half(u.camera_pos_exp.w))), 1.0f);
+    float3 pasture = lerp(float3(0.24f, 0.22f, 0.14f), float3(0.42f, 0.36f, 0.22f), gr_noise2(float2(atan2(d.z, d.x) * 4.5f, d.y * 8.0f)));
+    return float4(float3(lod_agx_h(half3(lerp(float3(sky), pasture, saturate(hz * 0.88f))) * half(u.camera_pos_exp.w))), 1.0f);
 }
-
 public struct GroundVSOut { public float4 clip_pos : SV_Position; public float3 world_pos : TEXCOORD0; public float4 light_clip : TEXCOORD1; };
-
-[shader("vertex")]
-public GroundVSOut vs_ground(uint vid : SV_VertexID, ConstantBuffer<GroomFrameUniforms> u) {
+[shader("vertex")] public GroundVSOut vs_ground(uint vid : SV_VertexID, ConstantBuffer<GroomFrameUniforms> u) {
     static const float2 kQ[6] = { float2(-1,-1), float2(1,-1), float2(-1,1), float2(1,-1), float2(1,1), float2(-1,1) };
     float3 wp = float3(kQ[vid].x * 5.5f, 0.0f, kQ[vid].y * 5.5f);
     GroundVSOut o = { mul(u.view_proj, float4(wp, 1.0f)), wp, mul(u.light_view_proj, float4(wp, 1.0f)) }; return o;
 }
-
 [shader("fragment")]
 public float4 fs_ground(GroundVSOut inp, ConstantBuffer<GroomFrameUniforms> u, Texture2D<float> shd_tex, SamplerState shd_samp) : SV_Target0 {
     float2 xz = inp.world_pos.xz;
     float fade = 1.0f - smoothstep(1.1f, 4.6f, length(xz));
-    float n0 = gr_noise2(xz * 3.5f), n1 = gr_noise2(xz * 15.0f + float2(4.2f, -1.7f)), n2 = gr_noise2(xz * 55.0f - float2(2.3f, 8.1f));
-    float fbm = n0 * 0.45f + n1 * 0.35f + n2 * 0.20f;
-    // Warm sunlit farm dirt + sparse subtle dry grass patches matching heritage_rooster_ref!
+    float fbm = gr_noise2(xz * 3.5f) * 0.45f + gr_noise2(xz * 15.0f + float2(4.2f, -1.7f)) * 0.35f + gr_noise2(xz * 55.0f - float2(2.3f, 8.1f)) * 0.20f;
     float grass_m = smoothstep(0.58f, 0.78f, gr_noise2(xz * 2.4f + float2(1.7f, -3.1f))) * smoothstep(0.22f, 0.45f, length(xz));
-    float3 soil = lerp(float3(0.14f, 0.105f, 0.072f), float3(0.30f, 0.23f, 0.155f), fbm);
-    soil = lerp(soil, float3(0.15f, 0.18f, 0.08f), grass_m * 0.55f);
+    float3 soil = lerp(lerp(float3(0.14f, 0.105f, 0.072f), float3(0.30f, 0.23f, 0.155f), fbm), float3(0.15f, 0.18f, 0.08f), grass_m * 0.55f);
     float shd = lerp(0.24f, 1.0f, gr_sample_shadow_pcf(shd_tex, shd_samp, inp.light_clip, 0.0018f));
-    float3 rad = soil * (max(normalize(u.light_dir_sun.xyz).y, 0.08f) * LOD_INV_PI * u.light_col_amb.rgb * u.light_dir_sun.w * shd
-                       + float3(0.24f, 0.26f, 0.30f) * u.light_col_amb.w);
-    float3 fog = float3(0.34f, 0.30f, 0.20f) * u.light_dir_sun.w * 0.11f;
-    return float4(float3(lod_agx_h(half3(lerp(fog, rad, fade)) * half(u.camera_pos_exp.w))), 1.0f);
+    float3 rad = soil * (max(normalize(u.light_dir_sun.xyz).y, 0.08f) * LOD_INV_PI * u.light_col_amb.rgb * u.light_dir_sun.w * shd + float3(0.24f, 0.26f, 0.30f) * u.light_col_amb.w);
+    return float4(float3(lod_agx_h(half3(lerp(float3(0.34f, 0.30f, 0.20f) * u.light_dir_sun.w * 0.11f, rad, fade)) * half(u.camera_pos_exp.w))), 1.0f);
 }

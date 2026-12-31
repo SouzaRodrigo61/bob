@@ -29,25 +29,25 @@ static FeatherEval eval_individual_feather(float2 uv, uint slot, uint seed) {
 
     float half_w = 0.30f, barb_angle = 0.48f, barb_freq = 96.0f, fringe_amt = 0.40f, split_amt = 0.22f;
     if (slot == 0u) {
-        half_w = 0.36f * pow(max(vc, 1e-4f), 0.34f) * pow(max(1.0f - vc, 1e-4f), 0.58f) * 1.96f;
-        barb_angle = 0.54f; barb_freq = 90.0f; fringe_amt = 0.48f; split_amt = 0.18f;
+        half_w = 0.35f * pow(max(vc, 1e-4f), 0.34f) * pow(max(1.0f - vc, 1e-4f), 0.62f) * 1.96f;
+        barb_angle = 0.50f; barb_freq = 112.0f; fringe_amt = 0.56f; split_amt = 0.18f;
     } else if (slot == 1u) {
-        half_w = 0.27f * pow(max(vc, 1e-4f), 0.26f) * pow(max(1.0f - vc, 1e-4f), 1.24f) * 2.28f;
-        barb_angle = 0.36f; barb_freq = 122.0f; fringe_amt = 0.72f; split_amt = 0.34f;
+        half_w = 0.25f * pow(max(vc, 1e-4f), 0.26f) * pow(max(1.0f - vc, 1e-4f), 1.30f) * 2.30f;
+        barb_angle = 0.34f; barb_freq = 148.0f; fringe_amt = 0.78f; split_amt = 0.34f;
     } else if (slot == 2u) {
-        half_w = 0.43f * pow(max(vc, 1e-4f), 0.30f) * pow(max(1.0f - vc, 1e-4f), 0.44f) * 1.84f;
-        barb_angle = 0.58f; barb_freq = 94.0f; fringe_amt = 0.56f; split_amt = 0.22f;
+        half_w = 0.44f * pow(max(vc, 1e-4f), 0.28f) * pow(max(1.0f - vc, 1e-4f), 0.42f) * 1.84f;
+        barb_angle = 0.56f; barb_freq = 128.0f; fringe_amt = 0.68f; split_amt = 0.20f;
     } else if (slot == 3u) {
-        half_w = 0.30f * pow(max(vc, 1e-4f), 0.26f) * pow(max(1.0f - vc, 1e-4f), 1.08f) * 2.18f;
-        barb_angle = 0.40f; barb_freq = 116.0f; fringe_amt = 0.68f; split_amt = 0.32f;
+        half_w = 0.28f * pow(max(vc, 1e-4f), 0.26f) * pow(max(1.0f - vc, 1e-4f), 1.14f) * 2.20f;
+        barb_angle = 0.38f; barb_freq = 142.0f; fringe_amt = 0.74f; split_amt = 0.32f;
     } else if (slot == 4u) {
-        float asym = (sgn > 0.0f) ? 1.12f : 0.86f;
-        half_w = 0.38f * pow(max(vc, 1e-4f), 0.24f) * pow(max(1.0f - vc, 1e-4f), 0.50f) * 1.88f * asym;
-        barb_angle = 0.52f; barb_freq = 110.0f; fringe_amt = 0.30f; split_amt = 0.22f;
+        float asym = (sgn > 0.0f) ? 1.10f : 0.88f;
+        half_w = 0.35f * pow(max(vc, 1e-4f), 0.24f) * pow(max(1.0f - vc, 1e-4f), 0.56f) * 1.88f * asym;
+        barb_angle = 0.48f; barb_freq = 136.0f; fringe_amt = 0.48f; split_amt = 0.26f;
     } else {
         float asym = (sgn > 0.0f) ? 1.08f : 0.90f;
-        half_w = 0.36f * pow(max(vc, 1e-4f), 0.24f) * pow(max(1.0f - vc, 1e-4f), 0.60f) * 1.94f * asym;
-        barb_angle = 0.44f; barb_freq = 118.0f; fringe_amt = 0.34f; split_amt = 0.24f;
+        half_w = 0.34f * pow(max(vc, 1e-4f), 0.24f) * pow(max(1.0f - vc, 1e-4f), 0.62f) * 1.94f * asym;
+        barb_angle = 0.44f; barb_freq = 138.0f; fringe_amt = 0.46f; split_amt = 0.26f;
     }
 
     half_w = max(half_w, 0.006f);
@@ -85,17 +85,17 @@ static FeatherEval eval_individual_feather(float2 uv, uint slot, uint seed) {
     float3 root_c, mid_c, tip_c, rach_c;
     float base_rgh = 0.48f;
     if (slot == 0u) {
-        // Crown/cheek micro-feathers: deep dark mahogany -> burnished copper-red
-        root_c = float3(0.020f, 0.004f, 0.001f); mid_c = float3(0.115f, 0.020f, 0.002f);
-        tip_c  = float3(0.215f, 0.052f, 0.005f); rach_c = float3(0.140f, 0.032f, 0.004f); base_rgh = 0.48f;
+        // Crown/cheek micro-feathers: smooth warm copper-auburn (0 dark nape step!)
+        root_c = float3(0.055f, 0.014f, 0.003f); mid_c = float3(0.135f, 0.028f, 0.003f);
+        tip_c  = float3(0.225f, 0.058f, 0.006f); rach_c = float3(0.155f, 0.038f, 0.004f); base_rgh = 0.46f;
     } else if (slot == 1u) {
-        // Neck hackles: deep espresso root -> rich burnt copper -> warm golden-amber tips (0 pale straw!)
-        root_c = float3(0.014f, 0.003f, 0.001f); mid_c = float3(0.145f, 0.028f, 0.002f);
-        tip_c  = float3(0.320f, 0.105f, 0.008f); rach_c = float3(0.210f, 0.062f, 0.006f); base_rgh = 0.42f;
+        // Neck hackles: warm burnt-copper root -> rich golden-amber silk tips
+        root_c = float3(0.048f, 0.011f, 0.002f); mid_c = float3(0.160f, 0.034f, 0.003f);
+        tip_c  = float3(0.325f, 0.110f, 0.009f); rach_c = float3(0.225f, 0.068f, 0.007f); base_rgh = 0.40f;
     } else if (slot == 2u) {
-        // Chest, belly & thighs: DEEP velvety obsidian-charcoal (0 light gray!)
-        root_c = float3(0.003f, 0.003f, 0.003f); mid_c = float3(0.006f, 0.0055f, 0.005f);
-        tip_c  = float3(0.014f, 0.011f, 0.009f); rach_c = float3(0.005f, 0.005f, 0.005f); base_rgh = 0.56f;
+        // Chest, belly & thighs: low-contrast velvety obsidian-charcoal (ZERO speckled mosaic!)
+        root_c = float3(0.006f, 0.0055f, 0.0055f); mid_c = float3(0.0085f, 0.008f, 0.008f);
+        tip_c  = float3(0.0135f, 0.0115f, 0.0105f); rach_c = float3(0.0075f, 0.007f, 0.007f); base_rgh = 0.54f;
     } else if (slot == 3u) {
         // Back & saddle cascade: deep burnt mahogany -> rich fiery copper-amber
         root_c = float3(0.015f, 0.003f, 0.001f); mid_c = float3(0.130f, 0.022f, 0.002f);
