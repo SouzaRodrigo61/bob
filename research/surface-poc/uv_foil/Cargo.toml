@@ -1,0 +1,15 @@
+[package]
+name = "plumb-uv-foil"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Native zero-Blender UV unwrap CLI wrapper over codepawl/foil (MIT)"
+
+[[bin]]
+name = "plumb-uv-foil"
+path = "src/main.rs"
+
+[dependencies]
+foil-core = { git = "https://github.com/codepawl/foil", rev = "c4185b1353ae920685c4a483a28529b784417b46" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
