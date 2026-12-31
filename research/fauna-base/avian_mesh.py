@@ -11,12 +11,13 @@ from mathutils import Vector
 
 MAT_NAMES: tuple[str, ...] = (
     "crista_barbela",   # 0: comb, wattles, earlobes, eye-ring/facial skin
-    "bico_corneo",      # 1: beak, claws, spurs, glossy cornea
+    "bico_corneo",      # 1: beak, claws, spurs
     "pescoco_hackles",  # 2: crown, nape, neck hackles, rear saddle
     "corpo_peito",      # 3: chest, belly, central back, thighs
     "asa_voo",          # 4: solid folded wing (shoulder + coverts + remiges)
     "cauda_foice",      # 5: inverted-V rectrices + arching sickles
     "pata_podoteca",    # 6: scaled tarsus + 4 toes (cylindrical UV)
+    "olho_cornea",      # 7: radiant amber-orange iris + sharp black pupil + wet cornea
 )
 
 # Non-overlapping UV0 tiles per material zone inside [0, 1]^2
@@ -325,7 +326,7 @@ def _build_wattles_and_earlobes(variant: str) -> list[PartSpec]:
         bmesh.ops.create_icosphere(bm_eye, subdivisions=2, radius=eye_r)
         for v in bm_eye.verts:
             v.co += eye_c
-        parts.append(PartSpec(f"AvianEye_{side}", link_mesh(f"AvianEye_{side}", bm_eye), "head", mat_idx=5, subsurf=1))
+        parts.append(PartSpec(f"AvianEye_{side}", link_mesh(f"AvianEye_{side}", bm_eye), "head", mat_idx=7, subsurf=1, uv_mode="eye"))
     return parts
 
 

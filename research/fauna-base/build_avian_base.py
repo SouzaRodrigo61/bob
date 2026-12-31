@@ -25,9 +25,9 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from avian_materials import (
     ZONE_IDS,
+    build_khr_extensions_for_mat,
     cook_avian_zone_maps,
     get_gltf_base_color_factors,
-    get_gltf_optical_extensions,
     get_normal_strength,
 )
 from avian_mesh import MAT_NAMES, PartSpec, build_all_avian_parts
@@ -122,16 +122,21 @@ def _assign_part_uvs(parts: list[PartSpec], variant: str = "rooster") -> None:
                     # Toe UV: U=0.5 dorsal top (transverse scutes), V runs along toe length base -> claw
                     u_loc = 0.5 + 0.25 * ((co.x - cx) / max(dx, 1e-4) if dy >= dx else (co.y - cy) / max(dy, 1e-4))
                     v_loc = (co.y - min_y) / dy if dy >= dx else (co.x - min_x) / dx
+                elif p.uv_mode == "eye":
+                    # Spherical-frontal eye UV: sharp black pupil + radiant amber-orange iris centered outward along +/-X
+                    u_loc = 0.5 + (co.y - cy) / max(dy, 1e-4)
+                    v_loc = 0.5 + (co.z - cz) / max(dz, 1e-4)
                 elif p.uv_mode == "tube" and m_idx == 2:
                     if co.y < -0.02:
-                        # Neck hackles: wrap cleanly around actual neck centerline, V strictly head (0) -> shoulder (1)
+                        # Neck hackles: V flipped (0=shoulder -> 1=head in Blender -> 0=head -> 1=shoulder in glTF!)
+                        # so ALL hackle tips cascade DOWNWARD from head to shoulders!
                         ang = math.atan2(co.x, -(co.y - neck_cy))
                         u_loc = 0.5 + ang / (2.0 * math.pi)
-                        v_loc = 1.0 - (co.z - h_zmin) / h_dz
+                        v_loc = (co.z - h_zmin) / h_dz
                     else:
-                        # Rear saddle mantle: V flows smoothly front -> tail
+                        # Rear saddle mantle: V cascades smoothly backward & downward over tail base
                         u_loc = 0.5 + (co.x / max(dx, 1e-4))
-                        v_loc = (co.y - 0.02) / max(max_y - 0.02, 1e-4)
+                        v_loc = 1.0 - (co.y - 0.02) / max(max_y - 0.02, 1e-4)
                 elif p.uv_mode == "tube":
                     ang = math.atan2(co.x, co.z - cz)
                     u_loc = 0.5 + ang / (2.0 * math.pi)
@@ -210,12 +215,14 @@ def _join_parts(parts: list[PartSpec], variant: str = "rooster") -> tuple[bpy.ty
 
 
 def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str, Any]]) -> None:
-    """Embed plumb_rig_contract, bob_material_physical, occlusionTexture, and glTF anti-plastic extensions."""
+    """Embed plumb_rig_contract, bob_material_physical, Horizon AO occlusionTexture, anisotropyTexture, and 4 KHR extensions."""
     raw = glb_path.read_bytes()
     magic, version, _ = struct.unpack("<4sII", raw[:12])
     jlen, jtype = struct.unpack("<II", raw[12:20])
     gltf = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
-    bin_chunk = raw[20 + jlen :]
+    boff = 20 + jlen
+    blen, btype = struct.unpack("<II", raw[boff : boff + 8])
+    bin_buf = bytearray(raw[boff + 8 : boff + 8 + blen])
 
     gltf.setdefault("extras", {})["plumb_rig_contract"] = {
         "schema": "plumb.rig_contract.v1",
@@ -224,34 +231,70 @@ def _patch_glb_contract(glb_path: Path, variant: str, cooked: dict[str, dict[str
     }
     gltf["extras"]["bob_material_physical"] = PHYSICAL_PROFILE
 
-    opt_exts = get_gltf_optical_extensions(variant)
     bcf_map = get_gltf_base_color_factors(variant)
     used_exts: set[str] = set(gltf.get("extensionsUsed", []))
+    views = gltf.setdefault("bufferViews", [])
+    images = gltf.setdefault("images", [])
+    textures = gltf.setdefault("textures", [])
+    sampler_idx = 0 if gltf.get("samplers") else None
+
     for mat in gltf.get("materials", []):
         mname = str(mat.get("name", ""))
         extras = mat.setdefault("extras", {})
         if mname in ZONE_IDS:
             extras["bob_material_zone"] = ZONE_IDS[mname]
-        extras["bob_material_physical"] = cooked[mname]["physical"] if mname in cooked else PHYSICAL_PROFILE
+        c_info = cooked.get(mname)
+        extras["bob_material_physical"] = c_info["physical"] if c_info else PHYSICAL_PROFILE
+        if c_info and c_info.get("optics"):
+            extras["bob_material_optics"] = c_info["optics"]
         pbr = mat.setdefault("pbrMetallicRoughness", {})
         if mname in bcf_map:
             pbr["baseColorFactor"] = bcf_map[mname]
         mr_tex = pbr.get("metallicRoughnessTexture")
         if isinstance(mr_tex, dict) and "index" in mr_tex:
-            mat["occlusionTexture"] = {"index": mr_tex["index"], "strength": 0.85}
-        if mname in opt_exts:
+            mat["occlusionTexture"] = {"index": mr_tex["index"], "strength": 1.0}
+
+        aniso_tex_idx: int | None = None
+        aniso_path = c_info.get("anisotropy") if c_info else None
+        if isinstance(aniso_path, Path) and aniso_path.is_file() and float((c_info.get("optics") or {}).get("anisotropy", 0.0)) > 1e-4:
+            if (rem := len(bin_buf) % 4):
+                bin_buf.extend(b"\x00" * (4 - rem))
+            a_bytes = aniso_path.read_bytes()
+            bv_idx = len(views)
+            views.append({"buffer": 0, "byteOffset": len(bin_buf), "byteLength": len(a_bytes)})
+            bin_buf.extend(a_bytes)
+            img_idx = len(images)
+            images.append({"name": f"{variant}_{mname}_anisotropy", "mimeType": "image/png", "bufferView": bv_idx})
+            aniso_tex_idx = len(textures)
+            tex_obj: dict[str, Any] = {"source": img_idx}
+            if sampler_idx is not None:
+                tex_obj["sampler"] = sampler_idx
+            textures.append(tex_obj)
+
+        mat_exts = build_khr_extensions_for_mat(mname, (c_info.get("optics") if c_info else None) or {}, aniso_tex_idx)
+        if mat_exts:
             exts = mat.setdefault("extensions", {})
-            for ek, ev in opt_exts[mname].items():
+            for ek, ev in mat_exts.items():
                 exts[ek] = ev
                 used_exts.add(ek)
+
+    if (rem := len(bin_buf) % 4):
+        bin_buf.extend(b"\x00" * (4 - rem))
+    gltf["buffers"][0]["byteLength"] = len(bin_buf)
     if used_exts:
         gltf["extensionsUsed"] = sorted(used_exts)
 
     jbytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
     pad = (4 - (len(jbytes) % 4)) % 4
     jbytes += b" " * pad
-    total_len = 12 + 8 + len(jbytes) + len(bin_chunk)
-    out = struct.pack("<4sII", magic, version, total_len) + struct.pack("<II", len(jbytes), jtype) + jbytes + bin_chunk
+    total_len = 12 + 8 + len(jbytes) + 8 + len(bin_buf)
+    out = (
+        struct.pack("<4sII", magic, version, total_len)
+        + struct.pack("<II", len(jbytes), jtype)
+        + jbytes
+        + struct.pack("<II", len(bin_buf), btype)
+        + bytes(bin_buf)
+    )
     glb_path.write_bytes(out)
 
 
