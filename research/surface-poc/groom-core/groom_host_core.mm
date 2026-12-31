@@ -47,7 +47,13 @@ int main(int argc, const char** argv) {
         std::string a = argv[i];
         if (a == "--compose-strip" && i + 3 < argc) {
             std::string outPng = argv[++i];
-            int count = std::stoi(argv[++i]);
+            char* endp = nullptr;
+            long count_l = std::strtol(argv[++i], &endp, 10);
+            if (!endp || *endp != '\0' || count_l < 1 || count_l > 16) {
+                std::cerr << "Invalid --compose-strip count\n";
+                return 2;
+            }
+            int count = (int)count_l;
             std::vector<std::string> imgs, lbls;
             for (int k = 0; k < count && i + 2 < argc; ++k) {
                 imgs.push_back(argv[++i]);

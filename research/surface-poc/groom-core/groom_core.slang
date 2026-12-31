@@ -213,8 +213,8 @@ static void gr_eval_tract_vertex(
     float v = float(min(vid / 2u, segs)) / float(segs);
     float side = ((vid & 1u) == 0u) ? -1.0f : 1.0f;
     float3 root = tr.root_len.xyz, spine = gr_safe_norm(tr.dir_wid.xyz, float3(0,-1,0)), bn = gr_safe_norm(tr.body_nrm_arch.xyz, float3(0,1,0));
-    if ((g_u.counts.w & 2u) != 0u) {
-        gr_apply_proxy_anchor(g_proxy_anchors[iid], g_verts, root, spine, bn);
+    if ((g_u.counts.w & 2u) != 0u && iid < g_u.proxy_counts.x) {
+        gr_apply_proxy_anchor(g_proxy_anchors[iid], g_verts, g_u.proxy_counts.y, root, spine, bn);
     }
     float len_m = tr.root_len.w, wid_m = tr.dir_wid.w, arch = tr.body_nrm_arch.w;
 
@@ -266,7 +266,7 @@ public TractVSOut vs_ordered_tract(uint vid : SV_VertexID, uint iid : SV_Instanc
 public float4 fs_ordered_tract(TractVSOut inp) : SV_Target {
     float2 uv = inp.uv;
     float cx = abs(uv.x - 0.5f) * 2.0f;
-    float barb = 0.5f + 0.5f * sin((uv.y * 42.0f - cx * 18.0f) * GROOM_PI);
+    float micro_fiber = 0.5f + 0.5f * sin((uv.y * 42.0f - cx * 18.0f) * GROOM_PI);
     float edge_fade = smoothstep(1.0f, 0.72f + 0.08f * sin(uv.y * 26.0f + cx * 7.0f), cx);
     float alpha = saturate(edge_fade * smoothstep(1.0f, 0.84f, uv.y) * smoothstep(0.0f, 0.10f, uv.y));
     if (alpha < 0.01f) return float4(0.0f);
@@ -277,9 +277,9 @@ public float4 fs_ordered_tract(TractVSOut inp) : SV_Target {
     float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0,0,1));
     float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
 
-    float rachis = smoothstep(0.09f, 0.0f, cx);
-    float3 albedo = inp.tint_meta.rgb * lerp(0.84f, 1.14f, uv.y) * lerp(0.90f, 1.08f, barb);
-    albedo = lerp(albedo, albedo * 1.18f + float3(0.02f), rachis * 0.45f);
+    float central_shaft = smoothstep(0.09f, 0.0f, cx);
+    float3 albedo = inp.tint_meta.rgb * lerp(0.84f, 1.14f, uv.y) * lerp(0.90f, 1.08f, micro_fiber);
+    albedo = lerp(albedo, albedo * 1.18f + float3(0.02f), central_shaft * 0.45f);
 
     float dom_tr = gr_sample_dom_transmittance(g_dom_depth, g_dom_opacity, g_lin_samp, inp.light_clip, g_u.dom_z_params, g_u.optics_dual_sss.w);
     float root_ao = lerp(0.62f, 1.02f, smoothstep(0.0f, 0.45f, uv.y));

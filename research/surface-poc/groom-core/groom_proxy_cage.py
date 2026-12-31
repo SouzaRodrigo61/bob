@@ -313,7 +313,7 @@ def build_articulated_fan_proxy_cage(
     uvs: list[tuple[float, float]] = []
     indices: list[int] = []
 
-    # Smooth folding kinematics: shoulder sweep + elbow fold + wrist fan extension
+    # Smooth folding kinematics: proximal sweep + mid-hinge fold + distal fan extension
     span_eff = span_u * (0.42 + 0.58 * f)
     fan_sweep = (1.0 - f) * 0.78  # rearward fold angle (radians)
     arch_lift = (0.28 + 0.72 * f) * camber

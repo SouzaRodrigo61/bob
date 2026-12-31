@@ -201,7 +201,7 @@ public static float3 gr_eval_shell_dual_scattering_fast(
 }
 
 // --- 4. Surface-Based Multiscale Micro-Fiber BSDF (Unizar / Lingqi Yan style) ---
-// Renders dense overlapping micro-barbs/micro-hairs + analytical masking + optional iridescence
+// Renders dense overlapping micro-fibers + analytical masking + optional iridescence
 // directly on the continuous base mesh — zero card/triangle mosaic on tight coats!
 
 public static float3 gr_eval_multiscale_microfiber_bsdf(
@@ -223,7 +223,7 @@ public static float3 gr_eval_multiscale_microfiber_bsdf(
     float3 T = gr_safe_norm(T_in - N * dot(T_in, N), gr_safe_norm(cross(N, float3(1.0f, 0.0f, 0.0f)), float3(0.0f, 1.0f, 0.0f)));
     float3 B = gr_safe_norm(cross(N, T), float3(1.0f, 0.0f, 0.0f));
 
-    // Bare keratin/skin/beak/legs/comb path (micro_mask < 0)
+    // Bare surface / hard_surface path (micro_mask < 0)
     if (micro_mask < -0.1f) {
         float3 H = gr_safe_norm(L + V, N);
         float ndl = saturate(dot(N, L));
@@ -239,7 +239,7 @@ public static float3 gr_eval_multiscale_microfiber_bsdf(
         return base_albedo * ((ndl * 0.72f + sss_wrap * 0.28f) * dom_tr * sun_col + sky_amb) + (float3(spec) * dom_tr + skin_sss) * sun_col;
     }
 
-    // Glossy eye/cornea path (micro_mask >= 1.5)
+    // Glossy dielectric surface path (micro_mask >= 1.5)
     if (micro_mask >= 1.5f) {
         float3 H = gr_safe_norm(L + V, N);
         float ndh = saturate(dot(N, H));
@@ -251,7 +251,7 @@ public static float3 gr_eval_multiscale_microfiber_bsdf(
         return base_albedo * (0.28f + 0.72f * ndl) * sun_col + env * fres + float3(1.0f, 0.98f, 0.94f) * glint * sun_col;
     }
 
-    // Multiscale Micro-Fiber BSDF: overlapping micro-scallops + fine anisotropic micro-barbs
+    // Multiscale Micro-Fiber BSDF: overlapping micro-scallops + fine anisotropic micro-fibers
     float freq = max(optics_micro_irid.x, 24.0f);
     float scallop_amp = saturate(optics_micro_irid.y) * saturate(micro_mask);
 
@@ -268,21 +268,21 @@ public static float3 gr_eval_multiscale_microfiber_bsdf(
     float scallop_grad_x = clamp(cell.x * 2.1f, -1.0f, 1.0f);
     float scallop_grad_y = clamp((cell.y - 0.55f) * 1.6f, -1.0f, 1.0f);
 
-    // High-frequency micro-barbs radiating at +/-32 deg from local rachis
-    float barb_phase = (abs(cell.x) * 18.0f + cell.y * 9.0f) * GROOM_PI;
-    float micro_barb = sin(barb_phase) * 0.5f + 0.5f;
+    // High-frequency micro-fibers radiating at +/-32 deg from local central_shaft
+    float fiber_phase = (abs(cell.x) * 18.0f + cell.y * 9.0f) * GROOM_PI;
+    float micro_fiber = sin(fiber_phase) * 0.5f + 0.5f;
     float micro_var = gr_value_noise3(world_pos * (freq * 0.35f));
 
-    // Analytical normal perturbation + multiscale barb tilt (no geometry facets, 100% smooth coat!)
+    // Analytical normal perturbation + multiscale micro-fiber tilt (no geometry facets, 100% smooth coat!)
     float3 N_micro = gr_safe_norm(
         N + B * (scallop_grad_x * 0.16f * scallop_amp)
-          + T * ((scallop_grad_y * 0.14f + (micro_barb - 0.5f) * 0.08f) * scallop_amp),
+          + T * ((scallop_grad_y * 0.14f + (micro_fiber - 0.5f) * 0.08f) * scallop_amp),
         N
     );
     float3 T_micro = gr_safe_norm(T + B * (sign(cell.x) * 0.28f * scallop_amp), T);
 
     // Analytical Smith-like micro-fiber masking-shadowing along tangent
-    float micro_ao = lerp(1.0f, (0.78f + 0.22f * scallop_edge) * (0.92f + 0.08f * micro_barb), scallop_amp);
+    float micro_ao = lerp(1.0f, (0.78f + 0.22f * scallop_edge) * (0.92f + 0.08f * micro_fiber), scallop_amp);
     float3 col_mod = base_albedo * lerp(0.90f, 1.12f, micro_var) * lerp(1.0f, 0.88f + 0.22f * scallop_edge, scallop_amp);
 
     return gr_eval_dual_scattering(

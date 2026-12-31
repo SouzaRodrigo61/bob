@@ -275,7 +275,7 @@ def transport_tangent_frames(
 ) -> list[SurfaceSample]:
     """Smoothly transport `(T, B, N)` across curved surfaces using neighbor-interpolated frames.
 
-    Eliminates abrupt frame discontinuities over high-curvature shoulders, necks, and wing edges.
+    Eliminates abrupt frame discontinuities over high-curvature transitions and feature_edges.
     """
     if len(samples) <= 1:
         return samples

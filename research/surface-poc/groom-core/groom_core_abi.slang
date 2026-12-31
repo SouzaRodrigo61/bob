@@ -18,8 +18,8 @@ public static const float GROOM_PI = 3.14159265358979323846f;
 // nrm_v:       xyz = smooth surface normal, w = v
 // tang_zone:   xyz = surface tangent flow (combing direction), w = packed zone/shell_mask
 // albedo_mask: rgb = linear base albedo, w = material_flags:
-//              [0..1) = micro-fiber density/scallop mask, >= 1.5 = glossy eye/cornea,
-//              -1.0 = bare keratin/skin (no shells, no micro-fibers)
+//              [0..1) = micro-fiber density/scallop mask, >= 1.5 = glossy dielectric surface,
+//              -1.0 = bare_surface / hard_surface (no shells, no micro-fibers)
 public struct GroomMeshVert {
     public float4 pos_u;
     public float4 nrm_v;
@@ -86,7 +86,8 @@ public struct GroomCoreUniforms {
     // Wind & local-frame dynamics + optional Micro-MLP
     public float4 wind_params;         // xyz = wind dir * strength, w = freq
     public float4 dom_z_params;        // x = layer_thickness_ndc, y = bias, z = mlp_weight_scale, w = ground_y
-    public uint4  counts;              // x = mode, y = shell_count, z = tract_or_strand_count, w = mlp_enabled
+    public uint4  counts;              // x = mode, y = shell_count, z = tract_or_strand_count, w = flags
+    public uint4  proxy_counts;        // x = num_proxy_anchors, y = num_verts, z = num_indices, w = reserved
 };
 
 public static uint gr_pcg(uint v) {
@@ -107,11 +108,13 @@ public static float3 gr_safe_norm(float3 v, float3 fb) {
 public static void gr_apply_proxy_anchor(
     GroomProxyAnchor a,
     StructuredBuffer<GroomMeshVert> verts,
+    uint num_verts,
     inout float3 root,
     inout float3 spine,
     inout float3 bn
 ) {
     if (a.tri_verts_en.w == 0u) return;
+    if (a.tri_verts_en.x >= num_verts || a.tri_verts_en.y >= num_verts || a.tri_verts_en.z >= num_verts) return;
     GroomMeshVert v0 = verts[a.tri_verts_en.x];
     GroomMeshVert v1 = verts[a.tri_verts_en.y];
     GroomMeshVert v2 = verts[a.tri_verts_en.z];
