@@ -44,6 +44,53 @@ def _build_uv_sphere(lat: int = 24, lon: int = 32, r: float = 0.5) -> tuple[byte
     return bytes(pos), bytes(nrm), bytes(tan), bytes(uv), bytes(idx), pmin, pmax, (lat + 1) * (lon + 1), lat * lon * 6
 
 
+def build_khr_material_extensions(
+    optics: dict[str, Any],
+    aniso_tex_idx: int | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Single source of truth for glTF 2.0 KHR_{anisotropy,sheen,iridescence,clearcoat} extensions."""
+    mat_ext: dict[str, Any] = {}
+    ext_used: list[str] = []
+
+    aniso_val = float(optics.get("anisotropy", 0.0))
+    if aniso_val > 1e-4:
+        aniso_obj: dict[str, Any] = {
+            "anisotropyStrength": round(aniso_val, 4),
+            "anisotropyRotation": round(math.radians(float(optics.get("anisotropy_rotation_deg", 0.0))), 4),
+        }
+        if aniso_tex_idx is not None:
+            aniso_obj["anisotropyTexture"] = {"index": aniso_tex_idx}
+        mat_ext["KHR_materials_anisotropy"] = aniso_obj
+        ext_used.append("KHR_materials_anisotropy")
+
+    sheen_hex = str(optics.get("sheen_color", "#000000")).lower()
+    if sheen_hex != "#000000":
+        mat_ext["KHR_materials_sheen"] = {
+            "sheenColorFactor": _hex_to_linear_rgb(sheen_hex),
+            "sheenRoughnessFactor": round(float(optics.get("sheen_roughness", 0.5)), 4),
+        }
+        ext_used.append("KHR_materials_sheen")
+
+    irid_val = float(optics.get("iridescence", 0.0))
+    if irid_val > 1e-4:
+        mat_ext["KHR_materials_iridescence"] = {
+            "iridescenceFactor": round(irid_val, 4),
+            "iridescenceIor": round(float(optics.get("iridescence_ior", 1.3)), 4),
+            "iridescenceThicknessMinimum": 100.0,
+            "iridescenceThicknessMaximum": round(float(optics.get("iridescence_thickness_nm", 400.0)), 2),
+        }
+        ext_used.append("KHR_materials_iridescence")
+
+    cc_val = float(optics.get("clearcoat", 0.0))
+    if cc_val > 1e-4:
+        mat_ext["KHR_materials_clearcoat"] = {
+            "clearcoatFactor": round(cc_val, 4),
+            "clearcoatRoughnessFactor": round(float(optics.get("clearcoat_roughness", 0.2)), 4),
+        }
+        ext_used.append("KHR_materials_clearcoat")
+    return mat_ext, ext_used
+
+
 def export_material_glb(
     out_glb: Path,
     contract: dict[str, Any],
@@ -86,50 +133,14 @@ def export_material_glb(
     ]
 
     optics = contract.get("optics") or {}
-    mat_ext: dict[str, Any] = {}
-    ext_used: list[str] = []
-
-    aniso_val = float(optics.get("anisotropy", 0.0))
-    if aniso_val > 1e-4:
-        aniso_obj: dict[str, Any] = {
-            "anisotropyStrength": round(aniso_val, 4),
-            "anisotropyRotation": round(math.radians(float(optics.get("anisotropy_rotation_deg", 0.0))), 4),
-        }
-        if anisotropy_png is not None and anisotropy_png.is_file():
-            bv_aniso = add_view(anisotropy_png.read_bytes())
-            aniso_img_idx = len(images)
-            images.append({"name": "anisotropy", "mimeType": "image/png", "bufferView": bv_aniso})
-            aniso_tex_idx = len(textures)
-            textures.append({"sampler": 0, "source": aniso_img_idx})
-            aniso_obj["anisotropyTexture"] = {"index": aniso_tex_idx}
-        mat_ext["KHR_materials_anisotropy"] = aniso_obj
-        ext_used.append("KHR_materials_anisotropy")
-
-    sheen_hex = str(optics.get("sheen_color", "#000000")).lower()
-    if sheen_hex != "#000000":
-        mat_ext["KHR_materials_sheen"] = {
-            "sheenColorFactor": _hex_to_linear_rgb(sheen_hex),
-            "sheenRoughnessFactor": round(float(optics.get("sheen_roughness", 0.5)), 4),
-        }
-        ext_used.append("KHR_materials_sheen")
-
-    irid_val = float(optics.get("iridescence", 0.0))
-    if irid_val > 1e-4:
-        mat_ext["KHR_materials_iridescence"] = {
-            "iridescenceFactor": round(irid_val, 4),
-            "iridescenceIor": round(float(optics.get("iridescence_ior", 1.3)), 4),
-            "iridescenceThicknessMinimum": 100.0,
-            "iridescenceThicknessMaximum": round(float(optics.get("iridescence_thickness_nm", 400.0)), 2),
-        }
-        ext_used.append("KHR_materials_iridescence")
-
-    cc_val = float(optics.get("clearcoat", 0.0))
-    if cc_val > 1e-4:
-        mat_ext["KHR_materials_clearcoat"] = {
-            "clearcoatFactor": round(cc_val, 4),
-            "clearcoatRoughnessFactor": round(float(optics.get("clearcoat_roughness", 0.2)), 4),
-        }
-        ext_used.append("KHR_materials_clearcoat")
+    aniso_tex_idx: int | None = None
+    if float(optics.get("anisotropy", 0.0)) > 1e-4 and anisotropy_png is not None and anisotropy_png.is_file():
+        bv_aniso = add_view(anisotropy_png.read_bytes())
+        aniso_img_idx = len(images)
+        images.append({"name": "anisotropy", "mimeType": "image/png", "bufferView": bv_aniso})
+        aniso_tex_idx = len(textures)
+        textures.append({"sampler": 0, "source": aniso_img_idx})
+    mat_ext, ext_used = build_khr_material_extensions(optics, aniso_tex_idx)
 
     _pad4(bin_buf)
 
