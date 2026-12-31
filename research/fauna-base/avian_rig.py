@@ -8,9 +8,10 @@ import bpy
 from bpy_extras import anim_utils
 from mathutils import Euler, Vector
 
+BoneDef = tuple[str, str | None, tuple[float, float, float], tuple[float, float, float]]
+
 # Canonical 23-bone avian hierarchy (matches validate_fauna_asset.py --family avian!)
-# Format: (bone_name, parent_name, head_xyz, tail_xyz) in Blender Z-up, -Y forward
-AVIAN_BONES: tuple[tuple[str, str | None, tuple[float, float, float], tuple[float, float, float]], ...] = (
+ROOSTER_BONES: tuple[BoneDef, ...] = (
     ("root",             None,              (0.0,    0.000, 0.000), (0.0,    0.000, 0.060)),
     ("pelvis",           "root",            (0.0,    0.025, 0.245), (0.0,   -0.015, 0.252)),
     ("spine_01",         "pelvis",          (0.0,   -0.015, 0.252), (0.0,   -0.075, 0.265)),
@@ -20,25 +21,52 @@ AVIAN_BONES: tuple[tuple[str, str | None, tuple[float, float, float], tuple[floa
     ("head",             "neck_02",         (0.0,   -0.135, 0.422), (0.0,   -0.210, 0.425)),
     ("tail_01",          "pelvis",          (0.0,    0.085, 0.268), (0.0,    0.155, 0.320)),
     ("tail_02",          "tail_01",         (0.0,    0.155, 0.320), (0.0,    0.255, 0.360)),
-    # Left wing (upper-mid flank folded rest pose -> clean outward abduction in jump_flap/tpose)
     ("wing_l_shoulder",  "spine_02",        (+0.068, -0.065, 0.270), (+0.082, -0.005, 0.262)),
     ("wing_l_elbow",     "wing_l_shoulder", (+0.082, -0.005, 0.262), (+0.076, +0.065, 0.258)),
     ("wing_l_wrist",     "wing_l_elbow",    (+0.076, +0.065, 0.258), (+0.056, +0.142, 0.268)),
-    # Right wing (mirrored across X = 0)
     ("wing_r_shoulder",  "spine_02",        (-0.068, -0.065, 0.270), (-0.082, -0.005, 0.262)),
     ("wing_r_elbow",     "wing_r_shoulder", (-0.082, -0.005, 0.262), (-0.076, +0.065, 0.258)),
     ("wing_r_wrist",     "wing_r_elbow",    (-0.076, +0.065, 0.258), (-0.056, +0.142, 0.268)),
-    # Left leg
     ("leg_l_thigh",      "pelvis",          (+0.048, +0.010, 0.225), (+0.047, +0.025, 0.122)),
     ("leg_l_shin",       "leg_l_thigh",     (+0.047, +0.025, 0.122), (+0.045, +0.012, 0.065)),
     ("leg_l_tarsus",     "leg_l_shin",      (+0.045, +0.012, 0.065), (+0.044, -0.003, 0.008)),
     ("leg_l_toe",        "leg_l_tarsus",    (+0.044, -0.003, 0.008), (+0.044, -0.058, 0.004)),
-    # Right leg
     ("leg_r_thigh",      "pelvis",          (-0.048, +0.010, 0.225), (-0.047, +0.025, 0.122)),
     ("leg_r_shin",       "leg_r_thigh",     (-0.047, +0.025, 0.122), (-0.045, +0.012, 0.065)),
     ("leg_r_tarsus",     "leg_r_shin",      (-0.045, +0.012, 0.065), (-0.044, -0.003, 0.008)),
     ("leg_r_toe",        "leg_r_tarsus",    (-0.044, -0.003, 0.008), (-0.044, -0.058, 0.004)),
 )
+
+HEN_BONES: tuple[BoneDef, ...] = (
+    ("root",             None,              (0.0,    0.000, 0.000), (0.0,    0.000, 0.050)),
+    ("pelvis",           "root",            (0.0,    0.020, 0.208), (0.0,   -0.014, 0.214)),
+    ("spine_01",         "pelvis",          (0.0,   -0.014, 0.214), (0.0,   -0.066, 0.226)),
+    ("spine_02",         "spine_01",        (0.0,   -0.066, 0.226), (0.0,   -0.114, 0.264)),
+    ("neck_01",          "spine_02",        (0.0,   -0.114, 0.264), (0.0,   -0.118, 0.318)),
+    ("neck_02",          "neck_01",         (0.0,   -0.118, 0.318), (0.0,   -0.116, 0.365)),
+    ("head",             "neck_02",         (0.0,   -0.116, 0.365), (0.0,   -0.184, 0.366)),
+    ("tail_01",          "pelvis",          (0.0,    0.074, 0.230), (0.0,    0.130, 0.268)),
+    ("tail_02",          "tail_01",         (0.0,    0.130, 0.268), (0.0,    0.195, 0.295)),
+    ("wing_l_shoulder",  "spine_02",        (+0.065, -0.058, 0.232), (+0.079, -0.004, 0.224)),
+    ("wing_l_elbow",     "wing_l_shoulder", (+0.079, -0.004, 0.224), (+0.073, +0.057, 0.220)),
+    ("wing_l_wrist",     "wing_l_elbow",    (+0.073, +0.057, 0.220), (+0.054, +0.125, 0.230)),
+    ("wing_r_shoulder",  "spine_02",        (-0.065, -0.058, 0.232), (-0.079, -0.004, 0.224)),
+    ("wing_r_elbow",     "wing_r_shoulder", (-0.079, -0.004, 0.224), (-0.073, +0.057, 0.220)),
+    ("wing_r_wrist",     "wing_r_elbow",    (-0.073, +0.057, 0.220), (-0.054, +0.125, 0.230)),
+    ("leg_l_thigh",      "pelvis",          (+0.045, +0.008, 0.190), (+0.044, +0.022, 0.104)),
+    ("leg_l_shin",       "leg_l_thigh",     (+0.044, +0.022, 0.104), (+0.043, +0.010, 0.055)),
+    ("leg_l_tarsus",     "leg_l_shin",      (+0.043, +0.010, 0.055), (+0.042, -0.003, 0.007)),
+    ("leg_l_toe",        "leg_l_tarsus",    (+0.042, -0.003, 0.007), (+0.042, -0.050, 0.004)),
+    ("leg_r_thigh",      "pelvis",          (-0.045, +0.008, 0.190), (-0.044, +0.022, 0.104)),
+    ("leg_r_shin",       "leg_r_thigh",     (-0.044, +0.022, 0.104), (-0.043, +0.010, 0.055)),
+    ("leg_r_tarsus",     "leg_r_shin",      (-0.043, +0.010, 0.055), (-0.042, -0.003, 0.007)),
+    ("leg_r_toe",        "leg_r_tarsus",    (-0.042, -0.003, 0.007), (-0.042, -0.050, 0.004)),
+)
+
+
+def get_avian_bones(variant: str = "rooster") -> tuple[BoneDef, ...]:
+    return HEN_BONES if variant == "hen" else ROOSTER_BONES
+
 
 JOINT_LIMITS_DEG: dict[str, list[float]] = {
     "pelvis": [-25.0, 25.0],
@@ -76,8 +104,9 @@ GROUP_CHAINS: dict[str, tuple[str, ...]] = {
 }
 
 
-def build_armature() -> bpy.types.Object:
+def build_armature(variant: str = "rooster") -> bpy.types.Object:
     """Create the canonical 23-bone Blender Armature."""
+    bones = get_avian_bones(variant)
     arm_data = bpy.data.armatures.new("AvianArmature")
     arm_obj = bpy.data.objects.new("AvianArmature", arm_data)
     bpy.context.collection.objects.link(arm_obj)
@@ -85,7 +114,7 @@ def build_armature() -> bpy.types.Object:
     bpy.ops.object.mode_set(mode="EDIT")
     ebones = arm_data.edit_bones
     created: dict[str, bpy.types.EditBone] = {}
-    for name, parent, head, tail in AVIAN_BONES:
+    for name, parent, head, tail in bones:
         eb = ebones.new(name)
         eb.head = Vector(head)
         eb.tail = Vector(tail)
@@ -108,30 +137,42 @@ def _point_seg_dist(pt: Vector, a: Vector, b: Vector) -> float:
     return (pt - (a + ab * t)).length
 
 
-def assign_anatomical_weights(mesh_obj: bpy.types.Object, arm_obj: bpy.types.Object, vert_groups: list[str]) -> None:
+def assign_anatomical_weights(
+    mesh_obj: bpy.types.Object,
+    arm_obj: bpy.types.Object,
+    vert_groups: list[str],
+    variant: str = "rooster",
+) -> None:
     """Zone-isolated, zero-bleed normalized skinning (top-4 weights, sum == 1.0)."""
-    bone_segs = {name: (Vector(h), Vector(t)) for name, _, h, t in AVIAN_BONES}
-    vg_map = {name: mesh_obj.vertex_groups.new(name=name) for name, _, _, _ in AVIAN_BONES}
+    bones = get_avian_bones(variant)
+    bone_segs = {name: (Vector(h), Vector(t)) for name, _, h, t in bones}
+    vg_map = {name: mesh_obj.vertex_groups.new(name=name) for name, _, _, _ in bones}
+    head_base = bone_segs["head"][0]
+    thigh_cut_z = 0.14 if variant == "hen" else 0.17
+    thigh_blend_z = 0.174 if variant == "hen" else 0.208
+    tail_cut_y = 0.13 if variant == "hen" else 0.15
 
     for v_idx, v in enumerate(mesh_obj.data.vertices):
         rg = vert_groups[v_idx]
-        if rg == "head":
+        pt = v.co
+        # 100% exclusive weight on "head" for comb, wattles, earlobes, eyes, eyelids, beak AND the entire skull/chin!
+        if rg == "head" or (rg == "body" and (pt.z > head_base.z - 0.010 or (pt.y < head_base.y + 0.004 and pt.z > head_base.z - 0.022))):
             vg_map["head"].add([v_idx], 1.0, "REPLACE")
             continue
+        # Unified body+thighs: route Boolean-unioned thigh protrusion vertices cleanly to leg_l / leg_r chain
+        if rg == "body" and pt.z < thigh_blend_z and abs(pt.x) > 0.016 and -0.045 < pt.y < 0.075:
+            rg = "leg_l" if pt.x > 0.0 else "leg_r"
         chain = GROUP_CHAINS[rg]
-        pt = v.co
-        # Tight falloff so joints bend crisply without distant bleed
-        sigma = 0.032 if rg.startswith(("wing_", "leg_")) else 0.045
+        sigma = 0.030 if rg.startswith(("wing_", "leg_")) else 0.042
         raw: list[tuple[str, float]] = []
         for bname in chain:
             a, b = bone_segs[bname]
             d = _point_seg_dist(pt, a, b)
-            # Suppress spine_02 / pelvis bleed onto outer wing / lower leg
             if rg.startswith("wing_") and bname == "spine_02":
                 d += 0.028
-            elif rg.startswith("leg_") and bname == "pelvis" and pt.z < 0.17:
+            elif rg.startswith("leg_") and bname == "pelvis" and pt.z < thigh_cut_z:
                 d += 0.12
-            elif rg == "tail" and bname == "pelvis" and pt.y > 0.15:
+            elif rg == "tail" and bname == "pelvis" and pt.y > tail_cut_y:
                 d += 0.10
             w = math.exp(-((d / sigma) ** 2))
             raw.append((bname, w))
@@ -151,22 +192,23 @@ def assign_anatomical_weights(mesh_obj: bpy.types.Object, arm_obj: bpy.types.Obj
     mod.object = arm_obj
 
 
-def add_morph_targets(mesh_obj: bpy.types.Object) -> None:
+def add_morph_targets(mesh_obj: bpy.types.Object, variant: str = "rooster") -> None:
     """Add real Basis + breathe_chest + wattle_jiggle shape keys (passes --strict morph check)."""
     mesh_obj.shape_key_add(name="Basis", from_mix=False)
     sk_breath = mesh_obj.shape_key_add(name="breathe_chest", from_mix=False)
     sk_wattle = mesh_obj.shape_key_add(name="wattle_jiggle", from_mix=False)
+    z_lo, z_hi = (0.14, 0.27) if variant == "hen" else (0.17, 0.31)
+    y_head = -0.128 if variant == "hen" else -0.145
+    z_wat, z_cmb = (0.352, 0.382) if variant == "hen" else (0.408, 0.450)
     for i, v in enumerate(mesh_obj.data.vertices):
         co = v.co
-        # Gentle pectoral breathing expansion
-        if -0.14 < co.y < 0.03 and 0.17 < co.z < 0.31:
-            amp = max(0.0, 1.0 - abs(co.y + 0.06) / 0.10) * 0.0045
+        if -0.14 < co.y < 0.03 and z_lo < co.z < z_hi:
+            amp = max(0.0, 1.0 - abs(co.y + 0.05) / 0.10) * 0.0045
             sk_breath.data[i].co = Vector((co.x * (1.0 + amp * 3.0), co.y - amp, co.z - amp * 0.3))
         else:
             sk_breath.data[i].co = co.copy()
-        # Soft-tissue wattle/comb secondary jiggle displacement
-        if co.y < -0.145 and (co.z < 0.405 or co.z > 0.455):
-            sk_wattle.data[i].co = Vector((co.x + 0.0035, co.y, co.z))
+        if co.y < y_head and (co.z < z_wat or co.z > z_cmb):
+            sk_wattle.data[i].co = Vector((co.x + 0.0030, co.y, co.z))
         else:
             sk_wattle.data[i].co = co.copy()
 
@@ -182,7 +224,6 @@ def _create_action(
     slot = action.slots.new(id_type="OBJECT", name=arm_obj.name)
     cb = anim_utils.action_ensure_channelbag_for_slot(action, slot)
 
-    # Collect bones animated by this clip
     sample0 = pose_fn(0.0)
     rot_curves: dict[str, list[bpy.types.FCurve]] = {}
     loc_curves: dict[str, list[bpy.types.FCurve]] = {}
@@ -289,7 +330,6 @@ def build_animations(arm_obj: bpy.types.Object) -> None:
         }
 
     def _jump_flap(p: float) -> dict[str, tuple[tuple[float, float, float], tuple[float, float, float] | None]]:
-        # Peak open wingspan around p = 0.45..0.55 with clean upward/outward abduction!
         air = math.sin(math.pi * p)
         flap = math.sin(4.0 * math.pi * p) * air
         spread = min(1.0, air * 1.35)
@@ -298,7 +338,6 @@ def build_animations(arm_obj: bpy.types.Object) -> None:
             "spine_02": ((-8.0 * air, 0.0, 0.0), None),
             "neck_01": ((-10.0 * air, 0.0, 0.0), None),
             "tail_01": ((-16.0 * air, 0.0, 0.0), None),
-            # Pronate/roll wing blade ~68 deg around bone Y-axis so the broad airfoil chord lies HORIZONTAL!
             "wing_l_shoulder": ((14.0 * spread + 22.0 * flap, +68.0 * spread, -78.0 * spread), None),
             "wing_l_elbow": ((8.0 * flap, +8.0 * spread, -12.0 * spread), None),
             "wing_l_wrist": ((6.0 * flap, +6.0 * spread, -8.0 * spread), None),

@@ -1,4 +1,4 @@
-"""Avian limbs (solid folded wings, inverted-V tail + sickles, thighs, scaled legs & toes)."""
+"""Avian limbs (volumetric folded wings, inverted-V tail + sickles, anatomical legs, phalanges & curved claws)."""
 from __future__ import annotations
 
 import math
@@ -10,24 +10,24 @@ from mathutils import Vector
 from avian_mesh import PartSpec, add_loft_tube, link_mesh
 
 
-def build_wings() -> list[PartSpec]:
-    """Solid anatomical folded wings seated on upper-mid flank (Z in [0.215, 0.305], above belly).
-
-    Sculpted as a real airfoil shell (rounded leading-edge covert bow, concave inner flank face,
-    crisp tapered trailing edge + 4 layered primary flight-feather tips for clean Jump Flap spread).
-    """
+def build_wings(variant: str = "rooster") -> list[PartSpec]:
+    """Volumetric organic folded wings seated high on upper flank (above thigh, zero clipping)."""
     parts: list[PartSpec] = []
+    dz = -0.036 if variant == "hen" else 0.006
+    sy = 0.88 if variant == "hen" else 1.0
+    sx = 0.96 if variant == "hen" else 1.0
     for side, sgn in (("L", 1.0), ("R", -1.0)):
         bm = bmesh.new()
+        # Fuller, plumper covert dome & rounded shoulder bow hugging the upper flank cleanly
         w_st = [
-            (sgn * 0.062, -0.092, 0.272, 0.012, 0.019, 0.016),  # seated shoulder/carpal bow
-            (sgn * 0.075, -0.070, 0.270, 0.018, 0.032, 0.030),  # muscular shoulder + coverts
-            (sgn * 0.082, -0.035, 0.266, 0.019, 0.038, 0.042),  # widest covert dome
-            (sgn * 0.083, +0.008, 0.262, 0.017, 0.036, 0.046),  # mid-wing secondaries
-            (sgn * 0.079, +0.052, 0.260, 0.013, 0.030, 0.040),  # rear secondaries
-            (sgn * 0.072, +0.094, 0.262, 0.009, 0.022, 0.028),  # folded primaries
-            (sgn * 0.062, +0.128, 0.267, 0.006, 0.014, 0.016),  # tapered primary tip
-            (sgn * 0.054, +0.152, 0.272, 0.0032, 0.007, 0.007), # primary point
+            (sgn * 0.060 * sx, -0.095 * sy, 0.274 + dz, 0.015, 0.022, 0.018),
+            (sgn * 0.074 * sx, -0.070 * sy, 0.273 + dz, 0.023, 0.035, 0.032),
+            (sgn * 0.083 * sx, -0.032 * sy, 0.270 + dz, 0.025, 0.040, 0.042),
+            (sgn * 0.084 * sx, +0.012 * sy, 0.266 + dz, 0.023, 0.038, 0.044),
+            (sgn * 0.079 * sx, +0.056 * sy, 0.265 + dz, 0.018, 0.032, 0.038),
+            (sgn * 0.071 * sx, +0.096 * sy, 0.267 + dz, 0.012, 0.024, 0.028),
+            (sgn * 0.061 * sx, +0.130 * sy, 0.271 + dz, 0.007, 0.015, 0.017),
+            (sgn * 0.053 * sx, +0.154 * sy, 0.275 + dz, 0.0036, 0.008, 0.008),
         ]
         pts = [Vector((s[0], s[1], s[2])) for s in w_st]
         rings = [
@@ -35,39 +35,35 @@ def build_wings() -> list[PartSpec]:
              Vector((0.0, 0.0, 1.0)), s[3], s[4], s[5])
             for i, s in enumerate(w_st)
         ]
-        vert_rings = add_loft_tube(bm, rings, segs=16)
-        # Sculpt true airfoil cross-section: concave inner flank face + thin crisp ventral trailing edge
+        vert_rings, _ = add_loft_tube(bm, rings, segs=16)
         for r_idx, ring in enumerate(vert_rings):
             zc = w_st[r_idx][2]
             xc = abs(w_st[r_idx][0])
             for v in ring:
-                # Flatten inner medial face cleanly against torso contour
-                if sgn * v.co.x < xc - 0.002:
-                    v.co.x = sgn * (xc - 0.002 - 0.30 * ((xc - 0.002) - sgn * v.co.x))
-                # Taper bottom trailing edge (secondaries/primaries) into crisp airfoil blade
+                if sgn * v.co.x < xc - 0.003:
+                    v.co.x = sgn * (xc - 0.003 - 0.35 * ((xc - 0.003) - sgn * v.co.x))
                 if v.co.z < zc - 0.008:
                     t = min(1.0, (zc - 0.008 - v.co.z) / 0.036)
-                    v.co.x = sgn * (abs(v.co.x) * (1.0 - 0.10 * t) + (xc - 0.003) * (0.10 * t))
+                    v.co.x = sgn * (abs(v.co.x) * (1.0 - 0.12 * t) + (xc - 0.003) * (0.12 * t))
         parts.append(PartSpec(f"AvianWing_{side}", link_mesh(f"AvianWing_{side}", bm), f"wing_{side.lower()}", mat_idx=4, subsurf=2, uv_mode="wing"))
 
-        # 4 sculpted overlapping primary feather tips tucked seamlessly along outer-rear wing edge
         for p_idx in range(4):
             f = p_idx / 3.0
-            y0 = 0.045 + 0.015 * f
-            z0 = 0.244 + 0.008 * f
-            x0 = sgn * (0.082 - 0.005 * f)
+            y0 = (0.045 + 0.015 * f) * sy
+            z0 = 0.248 + dz + 0.008 * f
+            x0 = sgn * (0.083 - 0.005 * f) * sx
             p_pts = [
                 Vector((x0, y0, z0)),
-                Vector((sgn * (abs(x0) - 0.006), y0 + 0.042, z0 - 0.006 + 0.005 * f)),
-                Vector((sgn * (abs(x0) - 0.016), y0 + 0.082, z0 + 0.002 + 0.008 * f)),
-                Vector((sgn * (abs(x0) - 0.025), y0 + 0.114 - 0.010 * f, z0 + 0.012 + 0.008 * f)),
+                Vector((sgn * (abs(x0) - 0.006), y0 + 0.042 * sy, z0 - 0.005 + 0.005 * f)),
+                Vector((sgn * (abs(x0) - 0.016), y0 + 0.082 * sy, z0 + 0.003 + 0.008 * f)),
+                Vector((sgn * (abs(x0) - 0.025), y0 + (0.114 - 0.010 * f) * sy, z0 + 0.012 + 0.008 * f)),
             ]
             parts.append(
                 _build_feather_blade(
                     f"AvianPrimary_{side}_{p_idx}",
                     p_pts,
-                    [0.011, 0.012, 0.009, 0.0032],
-                    0.0022,
+                    [0.012, 0.013, 0.010, 0.0035],
+                    0.0024,
                     sgn * math.radians(82.0),
                     mat_idx=4,
                     rig_group=f"wing_{side.lower()}",
@@ -99,16 +95,22 @@ def _build_feather_blade(
     return PartSpec(name, link_mesh(name, bm), rig_group, mat_idx=mat_idx, subsurf=1, uv_mode="feather")
 
 
-def build_tail() -> list[PartSpec]:
-    """Full feathered tail base + inverted-V (^) rectrices + arching 3D main & lesser sickles."""
+def build_tail(variant: str = "rooster") -> list[PartSpec]:
+    """Feathered tail base + inverted-V rectrices + wide rooster sickles (or compact hen coverts)."""
     parts: list[PartSpec] = []
-    # 0. Plump tail-base covert cushion bridging rump cleanly into rectrix fan
     bm_base = bmesh.new()
-    tb_st = [
-        (+0.105, 0.274, 0.044, 0.032, 0.032),
-        (+0.132, 0.290, 0.036, 0.028, 0.024),
-        (+0.158, 0.312, 0.024, 0.022, 0.018),
-    ]
+    if variant == "hen":
+        tb_st = [
+            (+0.092, 0.236, 0.042, 0.030, 0.030),
+            (+0.114, 0.248, 0.034, 0.025, 0.022),
+            (+0.134, 0.264, 0.022, 0.019, 0.016),
+        ]
+    else:
+        tb_st = [
+            (+0.105, 0.274, 0.044, 0.032, 0.032),
+            (+0.132, 0.290, 0.036, 0.028, 0.024),
+            (+0.158, 0.312, 0.024, 0.022, 0.018),
+        ]
     pts_tb = [Vector((0.0, s[0], s[1])) for s in tb_st]
     rings_tb = [
         (pts_tb[i], (pts_tb[1] - pts_tb[0]) if i == 0 else ((pts_tb[-1] - pts_tb[-2]) if i == 2 else (pts_tb[2] - pts_tb[0])),
@@ -121,128 +123,224 @@ def build_tail() -> list[PartSpec]:
     for idx in range(5):
         frac = idx / 4.0
         for side, sgn in (("L", 1.0), ("R", -1.0)):
-            x0 = sgn * (0.008 + 0.022 * frac)
-            y0 = 0.118 - 0.010 * frac
-            z0 = 0.285 - 0.022 * frac
-            length = 0.140 - 0.024 * frac
-            pitch = math.radians(52.0 - 16.0 * frac)
-            splay = sgn * math.radians(6.0 + 11.0 * frac)
+            if variant == "hen":
+                x0 = sgn * (0.006 + 0.018 * frac)
+                y0 = 0.102 - 0.008 * frac
+                z0 = 0.244 - 0.016 * frac
+                length = 0.102 - 0.018 * frac
+                pitch = math.radians(38.0 - 12.0 * frac)
+                splay = sgn * math.radians(4.0 + 7.0 * frac)
+                widths = [0.009, 0.014, 0.015, 0.012, 0.005]
+            else:
+                x0 = sgn * (0.008 + 0.022 * frac)
+                y0 = 0.118 - 0.010 * frac
+                z0 = 0.285 - 0.022 * frac
+                length = 0.145 - 0.024 * frac
+                pitch = math.radians(52.0 - 16.0 * frac)
+                splay = sgn * math.radians(6.0 + 11.0 * frac)
+                widths = [0.009, 0.015, 0.016, 0.013, 0.005]
             pts = [
                 Vector((
                     x0 + math.sin(splay) * length * (k / 4.0),
                     y0 + math.cos(pitch) * length * (k / 4.0),
-                    z0 + math.sin(pitch) * length * (k / 4.0) - 0.012 * ((k / 4.0) ** 2),
+                    z0 + math.sin(pitch) * length * (k / 4.0) - 0.010 * ((k / 4.0) ** 2),
                 ))
                 for k in range(5)
             ]
-            widths = [0.008, 0.013, 0.014, 0.011, 0.0045]
             roll = sgn * math.radians(68.0 - 10.0 * frac)
-            parts.append(_build_feather_blade(f"AvianRectrix_{side}_{idx}", pts, widths, 0.0024, roll, mat_idx=5, rig_group="tail"))
+            parts.append(_build_feather_blade(f"AvianRectrix_{side}_{idx}", pts, widths, 0.0025, roll, mat_idx=5, rig_group="tail"))
 
-    sickle_defs = [
-        ("MainL",  +0.007, 0.455, 0.288, 0.305, 0.014, +18.0),
-        ("MainR",  -0.007, 0.455, 0.288, 0.305, 0.014, -18.0),
-        ("LessL1", +0.018, 0.422, 0.268, 0.285, 0.012, +32.0),
-        ("LessR1", -0.018, 0.422, 0.268, 0.285, 0.012, -32.0),
-        ("LessL2", +0.028, 0.388, 0.245, 0.265, 0.011, +44.0),
-        ("LessR2", -0.028, 0.388, 0.245, 0.265, 0.011, -44.0),
-    ]
-    for sname, x_off, z_pk, y_end, z_end, wm, rdeg in sickle_defs:
-        p0 = Vector((x_off * 0.6, 0.112, 0.292))
-        p1 = Vector((x_off * 1.1, 0.162, z_pk))
-        p2 = Vector((x_off * 1.5, 0.235, z_pk - 0.028))
-        p3 = Vector((x_off * 1.7, y_end, z_end))
-        pts = [
-            ((1 - k / 6.0) ** 3) * p0
-            + 3 * ((1 - k / 6.0) ** 2) * (k / 6.0) * p1
-            + 3 * (1 - k / 6.0) * ((k / 6.0) ** 2) * p2
-            + ((k / 6.0) ** 3) * p3
-            for k in range(7)
+    if variant == "rooster":
+        sickle_defs = [
+            ("MainL",  +0.008, 0.458, 0.292, 0.300, 0.023, +16.0),
+            ("MainR",  -0.008, 0.458, 0.292, 0.300, 0.023, -16.0),
+            ("LessL1", +0.020, 0.425, 0.270, 0.282, 0.019, +30.0),
+            ("LessR1", -0.020, 0.425, 0.270, 0.282, 0.019, -30.0),
+            ("LessL2", +0.032, 0.390, 0.248, 0.262, 0.016, +42.0),
+            ("LessR2", -0.032, 0.390, 0.248, 0.262, 0.016, -42.0),
         ]
-        widths = [0.007, wm * 0.9, wm, wm * 0.95, wm * 0.78, wm * 0.52, 0.0032]
-        parts.append(_build_feather_blade(f"AvianSickle_{sname}", pts, widths, 0.0022, math.radians(rdeg), mat_idx=5, rig_group="tail"))
+        for sname, x_off, z_pk, y_end, z_end, wm, rdeg in sickle_defs:
+            p0 = Vector((x_off * 0.6, 0.112, 0.292))
+            p1 = Vector((x_off * 1.1, 0.164, z_pk))
+            p2 = Vector((x_off * 1.5, 0.238, z_pk - 0.026))
+            p3 = Vector((x_off * 1.7, y_end, z_end))
+            pts = [
+                ((1 - k / 6.0) ** 3) * p0
+                + 3 * ((1 - k / 6.0) ** 2) * (k / 6.0) * p1
+                + 3 * (1 - k / 6.0) * ((k / 6.0) ** 2) * p2
+                + ((k / 6.0) ** 3) * p3
+                for k in range(7)
+            ]
+            widths = [0.010, wm * 0.92, wm, wm * 0.96, wm * 0.80, wm * 0.56, 0.0040]
+            parts.append(_build_feather_blade(f"AvianSickle_{sname}", pts, widths, 0.0028, math.radians(rdeg), mat_idx=5, rig_group="tail"))
+    else:
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            for c_idx in range(2):
+                xo = sgn * (0.010 + 0.014 * c_idx)
+                p0 = Vector((xo * 0.7, 0.098, 0.248 - 0.006 * c_idx))
+                p1 = Vector((xo * 1.0, 0.135, 0.278 - 0.008 * c_idx))
+                p2 = Vector((xo * 1.2, 0.172, 0.290 - 0.012 * c_idx))
+                parts.append(_build_feather_blade(f"AvianCovert_{side}_{c_idx}", [p0, p1, p2], [0.011, 0.014, 0.006], 0.0024, sgn * math.radians(24.0 + 18.0 * c_idx), mat_idx=5, rig_group="tail"))
     return parts
 
 
-def build_legs_and_feet() -> list[PartSpec]:
-    """Conical feathered thighs + cylindrical-UV tarsus + 4 toes + claws + medial spur."""
+def _build_articulated_toe_and_claw(
+    side: str, sgn: float, rg: str, foot_base: Vector,
+    tname: str, yaw_d: float, tlen: float, bz: float, rad: float, t_scale: float,
+) -> list[PartSpec]:
+    """Articulated avian toe (7 stations with phalanx knuckles & plantar pads) + curved continuous talon."""
+    ang = math.radians(yaw_d)
+    dvec = Vector((math.sin(ang), -math.cos(ang), 0.0))
+    lat = Vector((math.cos(ang), math.sin(ang), 0.0))
+    bend = (0.0035 if tname == "Outer" else (-0.0030 if tname == "Inner" else 0.0)) * sgn * t_scale
+    is_hallux = (tname == "Hallux")
+
+    # 7 stations with natural phalanx knuckles & soft ventral plantar pads (zero straight PVC sticks!)
+    fracs = (0.0, 0.16, 0.34, 0.52, 0.70, 0.86, 1.0)
+    t_pts: list[Vector] = []
+    t_rads: list[tuple[float, float, float]] = []  # (rx, rz_top, rz_bot)
+    for k, u in enumerate(fracs):
+        arch = math.sin(math.pi * u) * (0.0022 if not is_hallux else 0.0015) * t_scale
+        z_cur = bz * (1.0 - u) + (0.0042 * t_scale) * u + arch
+        pt = Vector((foot_base.x, foot_base.y, 0.0)) + dvec * (tlen * u) + lat * (bend * (u ** 1.6)) + Vector((0.0, 0.0, z_cur))
+        t_pts.append(pt)
+        taper = 1.0 - 0.36 * u
+        # Gentle phalanx knuckle & plantar pad swell at joints (k=2, 4)
+        knuckle = 1.14 if k in (2, 4) else (0.94 if k in (1, 3, 5) else 1.0)
+        pad_bot = 1.24 if k in (2, 4) else 0.92
+        rx = rad * taper * knuckle
+        rz_t = rad * taper * (1.08 if k in (2, 4) else 0.96)
+        rz_b = rad * taper * pad_bot * 0.82
+        t_rads.append((rx, rz_t, rz_b))
+
+    bm_toe = bmesh.new()
+    t_rings = [
+        (t_pts[i], (t_pts[1] - t_pts[0]) if i == 0 else ((t_pts[-1] - t_pts[-2]) if i == len(t_pts) - 1 else (t_pts[i + 1] - t_pts[i - 1])),
+         Vector((0.0, 0.0, 1.0)), t_rads[i][0], t_rads[i][1], t_rads[i][2])
+        for i in range(len(t_pts))
+    ]
+    add_loft_tube(bm_toe, t_rings, segs=10)
+    toe_spec = PartSpec(f"AvianToe_{side}_{tname}", link_mesh(f"AvianToe_{side}_{tname}", bm_toe), rg, mat_idx=6, subsurf=1, uv_mode="cyl_leg")
+
+    # 5-station smooth curved talon emerging continuously from the distal phalanx tip
+    p_tip = t_pts[-1]
+    t_dir = (t_pts[-1] - t_pts[-2]).normalized()
+    t_dir.z = 0.0
+    t_dir.normalize()
+    cl_len = (0.016 if not is_hallux else 0.012) * t_scale
+    c_pts = [
+        p_tip - t_dir * (0.0025 * t_scale) + Vector((0.0, 0.0, 0.0004)),
+        p_tip + t_dir * (cl_len * 0.25) + Vector((0.0, 0.0, 0.0006 * t_scale)),
+        p_tip + t_dir * (cl_len * 0.55) - Vector((0.0, 0.0, 0.0004 * t_scale)),
+        p_tip + t_dir * (cl_len * 0.82) - Vector((0.0, 0.0, 0.0018 * t_scale)),
+        p_tip + t_dir * cl_len - Vector((0.0, 0.0, 0.0032 * t_scale)),
+    ]
+    r0 = rad * 0.62
+    c_rads = [(r0, r0 * 1.05, r0 * 0.85), (r0 * 0.86, r0 * 0.92, r0 * 0.72), (r0 * 0.66, r0 * 0.72, r0 * 0.56), (r0 * 0.42, r0 * 0.46, r0 * 0.36), (0.0012, 0.0013, 0.0011)]
+    bm_cl = bmesh.new()
+    c_rings = [
+        (c_pts[i], (c_pts[1] - c_pts[0]) if i == 0 else ((c_pts[-1] - c_pts[-2]) if i == len(c_pts) - 1 else (c_pts[i + 1] - c_pts[i - 1])),
+         Vector((0.0, 0.0, 1.0)), c_rads[i][0], c_rads[i][1], c_rads[i][2])
+        for i in range(len(c_pts))
+    ]
+    add_loft_tube(bm_cl, c_rings, segs=8)
+    claw_spec = PartSpec(f"AvianClaw_{side}_{tname}", link_mesh(f"AvianClaw_{side}_{tname}", bm_cl), rg, mat_idx=1, subsurf=1)
+    return [toe_spec, claw_spec]
+
+
+def build_legs_and_feet(variant: str = "rooster") -> list[PartSpec]:
+    """Feathered thighs + anatomical hock/tarsus + articulated toes/pads/curved claws (+ curved spur on rooster)."""
     parts: list[PartSpec] = []
+    is_hen = variant == "hen"
     for side, sgn in (("L", 1.0), ("R", -1.0)):
         rg = f"leg_{side.lower()}"
         bm_th = bmesh.new()
-        th_st = [
-            (sgn * 0.042, +0.006, 0.242, 0.044, 0.048),
-            (sgn * 0.048, +0.012, 0.200, 0.036, 0.040),
-            (sgn * 0.048, +0.020, 0.154, 0.023, 0.025),
-            (sgn * 0.046, +0.026, 0.118, 0.012, 0.012),
-        ]
+        if is_hen:
+            th_st = [
+                (sgn * 0.042, +0.006, 0.210, 0.046, 0.048),
+                (sgn * 0.046, +0.012, 0.170, 0.036, 0.039),
+                (sgn * 0.046, +0.019, 0.132, 0.023, 0.025),
+                (sgn * 0.044, +0.023, 0.102, 0.012, 0.013),
+            ]
+            # 8-station anatomical hen tarsus: hock condyle -> organic tapered shaft -> metatarsal ankle pad
+            ta_st = [
+                (sgn * 0.044, +0.023, 0.108, 0.0110, 0.0122),  # hock joint condyle
+                (sgn * 0.044, +0.022, 0.094, 0.0088, 0.0096),  # upper shaft
+                (sgn * 0.043, +0.016, 0.074, 0.0072, 0.0080),  # mid-upper taper
+                (sgn * 0.042, +0.010, 0.052, 0.0066, 0.0074),  # slender mid-tarsus
+                (sgn * 0.042, +0.004, 0.032, 0.0070, 0.0078),  # lower flare
+                (sgn * 0.042, -0.001, 0.016, 0.0094, 0.0102),  # metatarsal ankle knuckle
+                (sgn * 0.042, -0.003, 0.007, 0.0090, 0.0095),  # plantar foot pad
+                (sgn * 0.042, -0.004, 0.003, 0.0064, 0.0064),  # sole contact
+            ]
+            foot_base = Vector((sgn * 0.042, -0.003, 0.006))
+            t_scale = 0.88
+        else:
+            th_st = [
+                (sgn * 0.042, +0.006, 0.246, 0.046, 0.050),
+                (sgn * 0.048, +0.012, 0.202, 0.037, 0.041),
+                (sgn * 0.048, +0.021, 0.156, 0.024, 0.026),
+                (sgn * 0.046, +0.027, 0.120, 0.013, 0.014),
+            ]
+            # 8-station anatomical rooster tarsus: hock condyle -> organic curved tapered shaft -> ankle pad
+            ta_st = [
+                (sgn * 0.046, +0.027, 0.126, 0.0120, 0.0134),  # hock joint condyle
+                (sgn * 0.046, +0.025, 0.108, 0.0096, 0.0106),  # upper shaft
+                (sgn * 0.045, +0.019, 0.084, 0.0078, 0.0088),  # mid-upper taper
+                (sgn * 0.044, +0.012, 0.058, 0.0072, 0.0082),  # slender mid-tarsus (spur zone)
+                (sgn * 0.044, +0.005, 0.034, 0.0078, 0.0086),  # lower flare
+                (sgn * 0.044, -0.001, 0.017, 0.0104, 0.0114),  # metatarsal ankle knuckle
+                (sgn * 0.044, -0.003, 0.008, 0.0098, 0.0104),  # plantar foot pad
+                (sgn * 0.044, -0.004, 0.003, 0.0070, 0.0070),  # sole contact
+            ]
+            foot_base = Vector((sgn * 0.044, -0.003, 0.007))
+            t_scale = 1.0
+
         pts = [Vector((s[0], s[1], s[2])) for s in th_st]
         rings = [
             (pts[i], (pts[1] - pts[0]) if i == 0 else ((pts[-1] - pts[-2]) if i == len(pts) - 1 else (pts[i + 1] - pts[i - 1])),
              Vector((0.0, -1.0, 0.0)), s[3], s[4], s[4])
             for i, s in enumerate(th_st)
         ]
-        add_loft_tube(bm_th, rings, segs=12)
+        add_loft_tube(bm_th, rings, segs=14)
         parts.append(PartSpec(f"AvianThigh_{side}", link_mesh(f"AvianThigh_{side}", bm_th), rg, mat_idx=3, subsurf=2))
 
         bm_ta = bmesh.new()
-        ta_st = [
-            (sgn * 0.046, +0.026, 0.122, 0.0095, 0.0105),
-            (sgn * 0.045, +0.018, 0.085, 0.0078, 0.0085),
-            (sgn * 0.044, +0.008, 0.048, 0.0072, 0.0078),
-            (sgn * 0.044, -0.002, 0.015, 0.0088, 0.0095),
-            (sgn * 0.044, -0.005, 0.005, 0.0075, 0.0075),
-        ]
         pts_t = [Vector((s[0], s[1], s[2])) for s in ta_st]
         rings_t = [
             (pts_t[i], (pts_t[1] - pts_t[0]) if i == 0 else ((pts_t[-1] - pts_t[-2]) if i == len(pts_t) - 1 else (pts_t[i + 1] - pts_t[i - 1])),
              Vector((0.0, -1.0, 0.0)), s[3], s[4], s[4])
             for i, s in enumerate(ta_st)
         ]
-        add_loft_tube(bm_ta, rings_t, segs=12)
+        add_loft_tube(bm_ta, rings_t, segs=14)
         parts.append(PartSpec(f"AvianTarsus_{side}", link_mesh(f"AvianTarsus_{side}", bm_ta), rg, mat_idx=6, subsurf=1, uv_mode="cyl_leg"))
 
-        foot_base = Vector((sgn * 0.044, -0.003, 0.007))
         toe_defs = [
-            ("Inner",  sgn * -28.0,  0.044, 0.007, 0.0045, 0.0046),
-            ("Mid",    sgn * +2.0,   0.060, 0.007, 0.0045, 0.0050),
-            ("Outer",  sgn * +32.0,  0.046, 0.007, 0.0045, 0.0045),
-            ("Hallux", sgn * -155.0, 0.028, 0.014, 0.0050, 0.0042),
+            ("Inner",  sgn * -28.0,  0.044 * t_scale, 0.008, 0.0046 * t_scale),
+            ("Mid",    sgn * +2.0,   0.060 * t_scale, 0.008, 0.0050 * t_scale),
+            ("Outer",  sgn * +32.0,  0.046 * t_scale, 0.008, 0.0045 * t_scale),
+            ("Hallux", sgn * -155.0, 0.027 * t_scale, 0.014, 0.0042 * t_scale),
         ]
-        for tname, yaw_d, tlen, bz, tz, rad in toe_defs:
-            ang = math.radians(yaw_d)
-            dvec = Vector((math.sin(ang), -math.cos(ang), 0.0))
-            p0 = Vector((foot_base.x, foot_base.y, bz))
-            p1 = p0 + dvec * (tlen * 0.45) + Vector((0.0, 0.0, (tz - bz) * 0.55))
-            p2 = p0 + dvec * tlen + Vector((0.0, 0.0, tz - bz))
-            bm_toe = bmesh.new()
-            t_pts = [p0, p1, p2]
-            t_rads = [rad, rad * 0.85, rad * 0.68]
-            t_rings = [
-                (t_pts[i], (t_pts[1] - t_pts[0]) if i == 0 else ((t_pts[-1] - t_pts[-2]) if i == 2 else (t_pts[2] - t_pts[0])),
-                 Vector((0.0, 0.0, 1.0)), t_rads[i], t_rads[i], t_rads[i] * 0.85)
-                for i in range(3)
-            ]
-            add_loft_tube(bm_toe, t_rings, segs=8)
-            parts.append(PartSpec(f"AvianToe_{side}_{tname}", link_mesh(f"AvianToe_{side}_{tname}", bm_toe), rg, mat_idx=6, subsurf=1, uv_mode="cyl_leg"))
+        for tname, yaw_d, tlen, bz, rad in toe_defs:
+            parts.extend(_build_articulated_toe_and_claw(side, sgn, rg, foot_base, tname, yaw_d, tlen, bz, rad, t_scale))
 
-            bm_cl = bmesh.new()
-            c_pts = [p2 - dvec * 0.002, p2 + dvec * 0.008 - Vector((0.0, 0.0, 0.0012)), p2 + dvec * 0.015 - Vector((0.0, 0.0, 0.0034))]
-            c_rads = [rad * 0.64, rad * 0.44, 0.0020]
-            c_rings = [
-                (c_pts[i], (c_pts[1] - c_pts[0]) if i == 0 else ((c_pts[-1] - c_pts[-2]) if i == 2 else (c_pts[2] - c_pts[0])),
-                 Vector((0.0, 0.0, 1.0)), c_rads[i], c_rads[i], c_rads[i])
-                for i in range(3)
+        if not is_hen:
+            # 5-station organically flared & upward-curving rooster spur (0 spurs on hen!)
+            bm_sp = bmesh.new()
+            s0 = Vector((sgn * 0.043, +0.012, 0.052))
+            s_pts = [
+                s0,
+                s0 + Vector((-sgn * 0.0045, +0.0055, +0.0012)),
+                s0 + Vector((-sgn * 0.0095, +0.0110, +0.0038)),
+                s0 + Vector((-sgn * 0.0135, +0.0155, +0.0076)),
+                s0 + Vector((-sgn * 0.0160, +0.0185, +0.0120)),
             ]
-            add_loft_tube(bm_cl, c_rings, segs=6)
-            parts.append(PartSpec(f"AvianClaw_{side}_{tname}", link_mesh(f"AvianClaw_{side}_{tname}", bm_cl), rg, mat_idx=1, subsurf=1))
-
-        bm_sp = bmesh.new()
-        sp_dir = Vector((-sgn * 0.65, 0.72, 0.22)).normalized()
-        s0 = Vector((sgn * 0.041, +0.011, 0.052))
-        s_pts = [s0, s0 + sp_dir * 0.011, s0 + sp_dir * 0.022]
-        s_rads = [0.0044, 0.0030, 0.0020]
-        s_rings = [(s_pts[i], sp_dir, Vector((0.0, 0.0, 1.0)), s_rads[i], s_rads[i], s_rads[i]) for i in range(3)]
-        add_loft_tube(bm_sp, s_rings, segs=6)
-        parts.append(PartSpec(f"AvianSpur_{side}", link_mesh(f"AvianSpur_{side}", bm_sp), rg, mat_idx=1, subsurf=1))
+            s_rads = [0.0054, 0.0042, 0.0032, 0.0022, 0.0012]
+            s_rings = [
+                (s_pts[i], (s_pts[1] - s_pts[0]) if i == 0 else ((s_pts[-1] - s_pts[-2]) if i == len(s_pts) - 1 else (s_pts[i + 1] - s_pts[i - 1])),
+                 Vector((0.0, 0.0, 1.0)), s_rads[i], s_rads[i], s_rads[i])
+                for i in range(len(s_pts))
+            ]
+            add_loft_tube(bm_sp, s_rings, segs=8)
+            parts.append(PartSpec(f"AvianSpur_{side}", link_mesh(f"AvianSpur_{side}", bm_sp), rg, mat_idx=1, subsurf=1))
     return parts

@@ -4,7 +4,7 @@
 Usage:
   /opt/homebrew/bin/blender --background --factory-startup \
     --python research/fauna-base/build_avian_base.py -- \
-    --out /tmp/bob-runs/avian/rooster_base.glb
+    --variant rooster --out /tmp/bob-runs/avian/rooster_base.glb
 """
 from __future__ import annotations
 
@@ -17,13 +17,12 @@ import zlib
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from avian_mesh import MAT_NAMES, UV_TILES, PartSpec, build_all_avian_parts
+from avian_mesh import UV_TILES, PartSpec, build_all_avian_parts
 from avian_rig import JOINT_LIMITS_DEG, add_morph_targets, assign_anatomical_weights, build_animations, build_armature
 
 # Map our 7 canonical material slot names to viewer3d-pr111 ZONE_DEFS + neutral Gate-1 clay/tint colors
@@ -109,26 +108,10 @@ def build_materials(tmp_dir: Path) -> list[bpy.types.Material]:
     return mats
 
 
-def _classify_body_face_material(center: Vector) -> int:
-    """Assign exact anatomical material zones on the continuous body+neck+head mesh."""
-    # Bare facial eye-ring ONLY around recessed eye sockets (never crown or nape!)
-    if center.y < -0.138 and center.y > -0.174 and 0.418 <= center.z <= 0.444 and abs(center.x) > 0.015:
-        return 0  # crista_barbela (bare facial eye-ring)
-    # Clean smooth U-collar for crown, nape, full neck hackles down to shoulders + rear saddle
-    collar_z = 0.302 - 0.012 * max(0.0, (-center.y - 0.10) / 0.06)
-    if center.z >= collar_z:
-        return 2  # pescoco_hackles
-    if center.y >= 0.048 and center.z >= 0.278:
-        return 2  # pescoco_hackles (saddle cape)
-    return 3  # corpo_peito
-
-
-def _assign_part_materials_and_uvs(parts: list[PartSpec], mats: list[bpy.types.Material]) -> None:
-    """Assign 7-zone materials and non-overlapping zonal UV0 in [0, 1] (cylindrical UV on legs)."""
+def _assign_part_uvs(parts: list[PartSpec]) -> None:
+    """Assign non-overlapping zonal UV0 in [0, 1] preserving pre-Subsurf smooth material boundaries."""
     for p in parts:
         mesh = p.obj.data
-        for m in mats:
-            mesh.materials.append(m)
         uv_layer = mesh.uv_layers.new(name="UVMap")
         xs = [v.co.x for v in mesh.vertices]
         ys = [v.co.y for v in mesh.vertices]
@@ -139,21 +122,20 @@ def _assign_part_materials_and_uvs(parts: list[PartSpec], mats: list[bpy.types.M
         dx = max(max_x - min_x, 1e-5)
         dy = max(max_y - min_y, 1e-5)
         dz = max(max_z - min_z, 1e-5)
-        cx, cy = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y)
+        cx, cy, cz = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y), 0.5 * (min_z + max_z)
 
         for poly in mesh.polygons:
-            m_idx = _classify_body_face_material(poly.center) if p.name == "AvianBody" else p.mat_idx
+            m_idx = poly.material_index if p.preserve_face_mats else p.mat_idx
             poly.material_index = m_idx
             u0, v0, u1, v1 = UV_TILES[m_idx]
             for li in poly.loop_indices:
                 co = mesh.vertices[mesh.loops[li].vertex_index].co
                 if p.uv_mode == "cyl_leg":
-                    # Cylindrical UV: U=0.5 at front (-Y), V=0.95 knee -> 0.05 toes
-                    ang = math.atan2(co.x - cx, -(co.y - cy))  # 0 at front (-Y)
+                    ang = math.atan2(co.x - cx, -(co.y - cy))
                     u_loc = 0.5 + ang / (2.0 * math.pi)
                     v_loc = (co.z - min_z) / dz
                 elif p.uv_mode == "tube":
-                    ang = math.atan2(co.x, co.z - 0.25)
+                    ang = math.atan2(co.x, co.z - cz)
                     u_loc = 0.5 + ang / (2.0 * math.pi)
                     v_loc = (co.y - min_y) / dy
                 elif p.uv_mode in ("wing", "feather"):
@@ -167,44 +149,41 @@ def _assign_part_materials_and_uvs(parts: list[PartSpec], mats: list[bpy.types.M
                 uv_layer.data[li].uv = (u0 + u_clamped * (u1 - u0), v0 + v_clamped * (v1 - v0))
 
 
-def _paint_color_0(mesh_obj: bpy.types.Object) -> None:
+def _paint_color_0(mesh_obj: bpy.types.Object, variant: str = "rooster") -> None:
     """Write COLOR_0 (R=muscle, G=jiggle, B=piloerection, A=1.0) in [0, 1]."""
     mesh = mesh_obj.data
     col_attr = mesh.color_attributes.new(name="COLOR_0", type="FLOAT_COLOR", domain="POINT")
     mesh.color_attributes.active_color_index = 0
-    # Determine primary material per vertex
     v_mat = [3] * len(mesh.vertices)
     for poly in mesh.polygons:
         for vi in poly.vertices:
             v_mat[vi] = poly.material_index
 
+    z_cmb, z_wat = (0.382, 0.352) if variant == "hen" else (0.450, 0.408)
+    z_bel, z_bak = (0.18, 0.23) if variant == "hen" else (0.21, 0.27)
     for i, v in enumerate(mesh.vertices):
         m = v_mat[i]
         co = v.co
-        r_mus = 0.0
-        g_jig = 0.0
-        b_pil = 0.0
-        if m == 0:  # crista_barbela: high soft-tissue jiggle
-            g_jig = 0.92 if (co.z > 0.455 or co.z < 0.402) else 0.35
-        elif m == 2:  # pescoco_hackles: strong piloerection
-            r_mus = 0.35
-            b_pil = 0.90
-        elif m == 3:  # corpo_peito: pectoral/thigh muscle + soft belly jiggle
-            r_mus = 0.85 if (co.y < -0.02 or co.z < 0.22) else 0.45
-            g_jig = 0.55 if co.z < 0.21 else 0.15
-            b_pil = 0.50 if co.z > 0.27 else 0.15
-        elif m == 4:  # asa_voo: wing shoulder muscle + covert piloerection
+        r_mus = g_jig = b_pil = 0.0
+        if m == 0:
+            g_jig = 0.92 if (co.z > z_cmb or co.z < z_wat) else 0.35
+        elif m == 2:
+            r_mus, b_pil = 0.35, 0.90
+        elif m == 3:
+            r_mus = 0.85 if (co.y < -0.02 or co.z < z_bel + 0.01) else 0.45
+            g_jig = 0.55 if co.z < z_bel else 0.15
+            b_pil = 0.50 if co.z > z_bak else 0.15
+        elif m == 4:
             r_mus = 0.70 if co.y < 0.02 else 0.25
             b_pil = 0.40
-        elif m == 5:  # cauda_foice: tail flare piloerection
-            b_pil = 0.85
-            g_jig = 0.30
-        elif m == 6:  # pata_podoteca: rigid scaled leg
+        elif m == 5:
+            b_pil, g_jig = 0.85, 0.30
+        elif m == 6:
             r_mus = 0.20
         col_attr.data[i].color = (r_mus, g_jig, b_pil, 1.0)
 
 
-def _join_parts(parts: list[PartSpec]) -> tuple[bpy.types.Object, list[str]]:
+def _join_parts(parts: list[PartSpec], variant: str = "rooster") -> tuple[bpy.types.Object, list[str]]:
     """Join all watertight shells into one SkinnedMesh while tracking per-vertex rig group."""
     vert_groups: list[str] = []
     for p in parts:
@@ -215,9 +194,9 @@ def _join_parts(parts: list[PartSpec]) -> tuple[bpy.types.Object, list[str]]:
     bpy.context.view_layer.objects.active = parts[0].obj
     bpy.ops.object.join()
     joined = bpy.context.view_layer.objects.active
-    joined.name = "AvianRooster"
-    joined.data.name = "AvianRoosterMesh"
-    # Ground exact min Z to 0.000m (feet resting on ground)
+    label = "AvianHen" if variant == "hen" else "AvianRooster"
+    joined.name = label
+    joined.data.name = f"{label}Mesh"
     min_z = min(v.co.z for v in joined.data.vertices)
     if abs(min_z) > 1e-6:
         for v in joined.data.vertices:
@@ -259,23 +238,24 @@ def _patch_glb_contract(glb_path: Path) -> None:
 def main() -> int:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     ap = argparse.ArgumentParser(description="Build canonical avian base GLB in Blender 5.3")
+    ap.add_argument("--variant", choices=("rooster", "hen"), default="rooster", help="Avian variant to generate")
     ap.add_argument("--out", type=Path, required=True, help="Output .glb path")
     ap.add_argument("--blend", type=Path, default=None, help="Optional .blend debug output")
     args = ap.parse_args(argv)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    tex_tmp = args.out.parent / "_gate1_tex_tmp"
+    tex_tmp = args.out.parent / f"_gate1_tex_tmp_{args.variant}"
     tex_tmp.mkdir(parents=True, exist_ok=True)
 
     mats = build_materials(tex_tmp)
-    parts = build_all_avian_parts()
-    _assign_part_materials_and_uvs(parts, mats)
-    mesh_obj, vert_groups = _join_parts(parts)
-    _paint_color_0(mesh_obj)
-    add_morph_targets(mesh_obj)
-    arm_obj = build_armature()
-    assign_anatomical_weights(mesh_obj, arm_obj, vert_groups)
+    parts = build_all_avian_parts(mats, variant=args.variant)
+    _assign_part_uvs(parts)
+    mesh_obj, vert_groups = _join_parts(parts, variant=args.variant)
+    _paint_color_0(mesh_obj, variant=args.variant)
+    add_morph_targets(mesh_obj, variant=args.variant)
+    arm_obj = build_armature(variant=args.variant)
+    assign_anatomical_weights(mesh_obj, arm_obj, vert_groups, variant=args.variant)
     build_animations(arm_obj)
 
     if args.blend is not None:
@@ -300,11 +280,10 @@ def main() -> int:
     )
     _patch_glb_contract(args.out)
 
-    # Cleanup temporary texture PNGs (already packed inside GLB)
     for f in tex_tmp.glob("*.png"):
         f.unlink(missing_ok=True)
     tex_tmp.rmdir()
-    print(f"[build_avian_base] exported {args.out} ({args.out.stat().st_size} bytes)")
+    print(f"[build_avian_base:{args.variant}] exported {args.out} ({args.out.stat().st_size} bytes)")
     return 0
 
 
