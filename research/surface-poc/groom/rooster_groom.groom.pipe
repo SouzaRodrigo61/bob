@@ -1,0 +1,26 @@
+# Plumb GPU Groom Declarative Recipe — Adult Heritage Rooster (plumb.groom.v1)
+# License: MIT / Apache-2.0. Zero feathers on comb, wattles, beak, eyes, tarsus, toes.
+
+groom("rooster_heritage_v1")
+  |> mesh(source="rooster_pr111.glb", undercoat_atlas="corpo_atlas_2k")
+  |> lod(tier0_max_m=3.0, tier0_count=12000, tier1_max_m=12.0, tier1_count=3000, tier2_count=0)
+  |> physics(gravity=0.38, wind_strength=0.14, wind_freq=1.85, piloerection=0.18, collision_push=0.0022)
+  |> shading(normal_transfer=0.56, root_ao=0.34, sss_strength=0.92, kajiya_kay=0.78, alpha_cutoff=0.22)
+
+# Zone 0: Crown & Cheek Micro-Feathers (short sleek warm copper-gold, excludes bare red eye/face)
+zone("crown_face", id=0, atlas_slot=0, weight=0.075, length_m=0.015, width_m=0.0075, pitch_deg=11.0, arch=0.22, splay_deg=8.0, tint="#b84a14")
+
+# Zone 1: Neck Hackles (long slender pointed golden-copper plumes cascading down over shoulders)
+zone("neck_hackles", id=1, atlas_slot=1, weight=0.245, length_m=0.056, width_m=0.0135, pitch_deg=14.0, arch=0.34, splay_deg=11.0, tint="#d87a1e")
+
+# Zone 2: Chest, Belly & Thigh Contour (velvety charcoal-black overlapping contour feathers)
+zone("chest_thigh", id=2, atlas_slot=2, weight=0.280, length_m=0.036, width_m=0.0195, pitch_deg=12.0, arch=0.28, splay_deg=9.0, tint="#241e1a")
+
+# Zone 3: Back & Saddle Cascade (rich burnished mahogany-copper saddle plumes draping flanks)
+zone("back_saddle", id=3, atlas_slot=3, weight=0.190, length_m=0.058, width_m=0.0155, pitch_deg=15.0, arch=0.38, splay_deg=12.0, tint="#b84412")
+
+# Zone 4: Wing Coverts & Remiges (structured chestnut-mahogany & dark blue-green wing bar)
+zone("wing_coverts", id=4, atlas_slot=4, weight=0.135, length_m=0.044, width_m=0.0175, pitch_deg=11.0, arch=0.26, splay_deg=7.0, tint="#6e2a14")
+
+# Zone 5: Tail Base Coverts & Sickles (iridescent emerald/petrol-black sweeping tail plumes)
+zone("tail_sickles", id=5, atlas_slot=5, weight=0.075, length_m=0.072, width_m=0.0190, pitch_deg=16.0, arch=0.44, splay_deg=10.0, tint="#102b24")
