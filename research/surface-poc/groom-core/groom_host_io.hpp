@@ -54,7 +54,7 @@ struct GroomCoreUniformsGPU {
 struct GroomSceneHeader {
     uint32_t magic, version, mode, shell_count;
     uint32_t num_verts, num_indices, num_tracts, num_strands;
-    uint32_t num_mlp_floats, num_shots, num_proxy_anchors, pad1;
+    uint32_t num_mlp_floats, num_shots, num_proxy_anchors, num_shell_indices;
     simd::float4 optics_marschner, optics_dual_sss, optics_micro_irid;
     simd::float4 shell_params, wind_params, dom_z_params;
     simd::float4 light_dir_sun, light_col_amb, bounds_center_rad;

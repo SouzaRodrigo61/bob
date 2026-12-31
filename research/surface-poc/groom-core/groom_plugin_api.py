@@ -223,13 +223,37 @@ def pack_scene_bin(
     n_mlp_floats = len(mlp_raw) // 4
     anchors = list(proxy_anchors) if proxy_anchors else []
 
+    # Pre-evaluate vertex attributes and partition shell-masked triangles first for zero-waste shell/fin draws
+    vert_rows: list[tuple[float, ...]] = []
+    shell_masks: list[float] = []
+    for i in range(n_verts):
+        p = mesh.positions[i]
+        n = _norm3(mesh.normals[i])
+        uv = mesh.uvs[i] if i < len(mesh.uvs) else (0.0, 0.0)
+        zid, sh_m, mf_m = provider.zone_mask(p, n, uv, parts[i])
+        t = _norm3(provider.tangent_flow(p, n, zid), (0.0, 0.0, -1.0))
+        rgb = provider.palette(zid, p, n, parts[i])
+        vert_rows.append((p[0], p[1], p[2], uv[0], n[0], n[1], n[2], uv[1], t[0], t[1], t[2], sh_m, rgb[0], rgb[1], rgb[2], mf_m))
+        shell_masks.append(sh_m)
+
+    shell_tris: list[int] = []
+    bare_tris: list[int] = []
+    for k in range(0, n_indices, 3):
+        i0, i1, i2 = mesh.indices[k], mesh.indices[k + 1], mesh.indices[k + 2]
+        if shell_masks[i0] > 0.01 or shell_masks[i1] > 0.01 or shell_masks[i2] > 0.01:
+            shell_tris.extend((i0, i1, i2))
+        else:
+            bare_tris.extend((i0, i1, i2))
+    ordered_indices = shell_tris + bare_tris
+    num_shell_indices = len(shell_tris)
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("wb") as f:
         f.write(struct.pack(
             "<12I36f",
             SCENE_MAGIC, 2, spec.mode, spec.shell_count,
             n_verts, n_indices, len(tracts), len(strands),
-            n_mlp_floats, len(shots), len(anchors), 0,
+            n_mlp_floats, len(shots), len(anchors), num_shell_indices,
             *spec.optics_marschner, *spec.optics_dual_sss, *spec.optics_micro_irid,
             *spec.shell_params, *spec.wind_params, *spec.dom_z_params,
             *spec.light_dir_sun, *spec.light_col_amb,
@@ -244,15 +268,9 @@ def pack_scene_bin(
                 *sh.wind_override, sh.time_s,
                 name_b,
             ))
-        for i in range(n_verts):
-            p = mesh.positions[i]
-            n = _norm3(mesh.normals[i])
-            uv = mesh.uvs[i] if i < len(mesh.uvs) else (0.0, 0.0)
-            zid, sh_m, mf_m = provider.zone_mask(p, n, uv, parts[i])
-            t = _norm3(provider.tangent_flow(p, n, zid), (0.0, 0.0, -1.0))
-            rgb = provider.palette(zid, p, n, parts[i])
-            f.write(struct.pack("<16f", p[0], p[1], p[2], uv[0], n[0], n[1], n[2], uv[1], t[0], t[1], t[2], sh_m, rgb[0], rgb[1], rgb[2], mf_m))
-        f.write(struct.pack(f"<{n_indices}I", *mesh.indices))
+        for row in vert_rows:
+            f.write(struct.pack("<16f", *row))
+        f.write(struct.pack(f"<{n_indices}I", *ordered_indices))
         for tr in tracts:
             d = _norm3(tr.direction, (0.0, -1.0, 0.0))
             bn = _norm3(tr.body_nrm, (0.0, 1.0, 0.0))

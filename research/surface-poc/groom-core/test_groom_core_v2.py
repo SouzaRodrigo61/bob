@@ -51,6 +51,14 @@ from groom_spatial_cover import (
     sample_poisson_disk_surface,
     transport_tangent_frames,
 )
+from groom_strand_interp import (
+    build_strand_codebook,
+    extract_darboux_features,
+    import_scalp_strands,
+    interpolate_strands_physically_guided,
+    reconstruct_from_darboux,
+    reconstruct_strands_from_codebook,
+)
 
 
 def _make_sphere_mesh(radius: float = 0.25, rings: int = 18, segs: int = 28) -> BaseMeshData:
@@ -237,10 +245,11 @@ class TestProxyCageSurfaceDeform(unittest.TestCase):
 
 
 class TestGroomPipeRecipes(unittest.TestCase):
-    def test_all_three_recipes_under_1kb_with_deformer_stack(self) -> None:
+    def test_all_recipes_under_1kb_with_deformer_stack(self) -> None:
         expected = {
             "chick_shells.groom.pipe": (MODE_VOLUMETRIC_SHELLS, 4),
             "rooster_tracts.groom.pipe": (MODE_ORDERED_TRACTS, 5),
+            "hen_tracts.groom.pipe": (MODE_ORDERED_TRACTS, 5),
             "bioform_hair.groom.pipe": (MODE_STRAND_CURVES, 8),
         }
         for fname, (exp_mode, min_ops) in expected.items():
@@ -255,6 +264,72 @@ class TestGroomPipeRecipes(unittest.TestCase):
             self.assertGreaterEqual(len(pipe.deformers), min_ops)
             self.assertTrue(pipe.visualizer.freeze)
             self.assertEqual(pipe.visualizer.mode, exp_mode)
+
+
+class TestPhysicallyGuidedStrandsAndCodebook(unittest.TestCase):
+    def test_darboux_roundtrip_and_physically_guided_interpolation(self) -> None:
+        guides = _make_test_strands(24)
+        # Exact Darboux roundtrip preserves arc-length and control points
+        for g in guides[:6]:
+            feats = extract_darboux_features(g)
+            rec = reconstruct_from_darboux(g.p0, g.root_nrm, feats)
+            orig_len = _vdist(g.p0, g.p1) + _vdist(g.p1, g.p2) + _vdist(g.p2, g.p3)
+            rec_len = _vdist(rec.p0, rec.p1) + _vdist(rec.p1, rec.p2) + _vdist(rec.p2, rec.p3)
+            self.assertAlmostEqual(orig_len, rec_len, places=5)
+            self.assertLess(_vdist(g.p3, rec.p3), 1e-4)
+
+        # Physically guided interpolation preserves arc-length across curved guides (no straight collapse)
+        child_roots = [(math.cos(i * 0.21) * 0.08, 0.38, math.sin(i * 0.21) * 0.08) for i in range(60)]
+        child_nrms = [(math.cos(i * 0.21), 0.35, math.sin(i * 0.21)) for i in range(60)]
+        interp = interpolate_strands_physically_guided(guides, child_roots, child_nrms, k=3, micro_var=0.0)
+        self.assertEqual(len(interp), 60)
+        ref_len = _vdist(guides[0].p0, guides[0].p1) + _vdist(guides[0].p1, guides[0].p2) + _vdist(guides[0].p2, guides[0].p3)
+        for s in interp:
+            s_len = _vdist(s.p0, s.p1) + _vdist(s.p1, s.p2) + _vdist(s.p2, s.p3)
+            self.assertGreater(s_len, ref_len * 0.90)
+            self.assertLess(s_len, ref_len * 1.10)
+            for v in (*s.p0, *s.p1, *s.p2, *s.p3, s.r0, s.r3):
+                self.assertTrue(math.isfinite(v))
+
+    def test_cghair_codebook_compression_and_reconstruction(self) -> None:
+        guides = _make_test_strands(32)
+        roots = [(math.cos(i * 0.05) * 0.08, 0.38, math.sin(i * 0.05) * 0.08) for i in range(320)]
+        nrms = [(math.cos(i * 0.05), 0.35, math.sin(i * 0.05)) for i in range(320)]
+        strands = interpolate_strands_physically_guided(guides, roots, nrms, k=3, micro_var=0.06)
+        cb = build_strand_codebook(strands, n_clusters=16, max_iters=8, seed=42)
+        self.assertGreater(cb.compression_ratio, 6.0)
+        self.assertLess(cb.compressed_bytes, cb.raw_bytes)
+        recon = reconstruct_strands_from_codebook(cb)
+        self.assertEqual(len(recon), len(strands))
+        mean_err = sum(_vdist(a.p3, b.p3) for a, b in zip(strands, recon)) / len(strands)
+        self.assertLess(mean_err, 0.035)
+
+    def test_import_scalp_strands_safe_hair_and_perm_formats(self) -> None:
+        # Synthetic SAFE-Hair (Apache-2.0) 8-point polylines + Perm (MIT) 5-point curves
+        safe_payload = {
+            "format": "safe_hair",
+            "strands": [
+                [(0.04, 0.40 - t * 0.03, 0.02 + math.sin(t * 0.4) * 0.015) for t in range(8)]
+                for _ in range(12)
+            ],
+            "scalp_normals": [(0.4, 0.85, 0.2) for _ in range(12)],
+        }
+        perm_payload = {
+            "format": "perm",
+            "curves": [
+                [(-0.04, 0.39 - t * 0.04, -0.02 + math.cos(t * 0.5) * 0.012) for t in range(5)]
+                for _ in range(10)
+            ],
+        }
+        s_safe = import_scalp_strands(safe_payload)
+        s_perm = import_scalp_strands(perm_payload)
+        self.assertEqual(len(s_safe), 12)
+        self.assertEqual(len(s_perm), 10)
+        for s in s_safe + s_perm:
+            self.assertGreater(s.r0, s.r3)
+            self.assertAlmostEqual(_vdot(s.root_nrm, s.root_nrm), 1.0, places=4)
+            for v in (*s.p0, *s.p1, *s.p2, *s.p3):
+                self.assertTrue(math.isfinite(v))
 
 
 if __name__ == "__main__":

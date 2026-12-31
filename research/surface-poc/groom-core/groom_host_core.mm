@@ -127,6 +127,7 @@ int main(int argc, const char** argv) {
     id<MTLRenderPipelineState>  psoGround   = mkR(@"vs_ground", @"fs_ground", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Opaque, true);
     id<MTLRenderPipelineState>  psoBase     = mkR(@"vs_base_surface", @"fs_base_surface", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Opaque, true);
     id<MTLRenderPipelineState>  psoShell    = mkR(@"vs_volumetric_shell", @"fs_volumetric_shell", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
+    id<MTLRenderPipelineState>  psoFin      = mkR(@"vs_volumetric_fin", @"fs_volumetric_fin", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
     id<MTLRenderPipelineState>  psoTract    = mkR(@"vs_ordered_tract", @"fs_ordered_tract", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
     id<MTLRenderPipelineState>  psoStrand   = mkR(@"vs_strand_curve", @"fs_strand_curve", MTLPixelFormatRGBA8Unorm, 4, BlendMode::Alpha, true);
 
@@ -210,8 +211,9 @@ int main(int argc, const char** argv) {
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
             bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, nil, linSamp);
             if (sc.hdr.mode == 0u && sc.hdr.shell_count > 0u) {
+                uint32_t shIdx = (sc.hdr.num_shell_indices > 0u && sc.hdr.num_shell_indices <= sc.hdr.num_indices) ? sc.hdr.num_shell_indices : sc.hdr.num_indices;
                 [re setRenderPipelineState:psoDomShell];
-                [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sc.hdr.num_indices instanceCount:std::min(sc.hdr.shell_count, 4u)];
+                [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:shIdx instanceCount:std::min(sc.hdr.shell_count, 4u)];
             } else if (sc.hdr.mode == 1u && sc.hdr.num_tracts > 0u) {
                 [re setRenderPipelineState:psoDomTract];
                 [re drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:12 instanceCount:sc.hdr.num_tracts];
@@ -247,11 +249,16 @@ int main(int argc, const char** argv) {
             [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sc.hdr.num_indices];
             // Active Groom Mode Pass
             if (sc.hdr.mode == 0u && sc.hdr.shell_count > 0u) {
+                uint32_t shIdx = (sc.hdr.num_shell_indices > 0u && sc.hdr.num_shell_indices <= sc.hdr.num_indices) ? sc.hdr.num_shell_indices : sc.hdr.num_indices;
                 [re setCullMode:MTLCullModeBack];
                 [re setDepthStencilState:dsTestOnly];
                 [re setRenderPipelineState:psoShell];
-                [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sc.hdr.num_indices instanceCount:sc.hdr.shell_count];
+                [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:shIdx instanceCount:sc.hdr.shell_count];
                 [re setCullMode:MTLCullModeNone];
+                if (shIdx >= 3u) {
+                    [re setRenderPipelineState:psoFin];
+                    [re drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:(shIdx / 3u)];
+                }
             } else if (sc.hdr.mode == 1u && sc.hdr.num_tracts > 0u) {
                 [re setDepthStencilState:dsTestOnly];
                 [re setRenderPipelineState:psoTract];

@@ -43,6 +43,8 @@ HLSL_ENTRIES = (
     ("fs_base_surface", "fragment"),
     ("vs_volumetric_shell", "vertex"),
     ("fs_volumetric_shell", "fragment"),
+    ("vs_volumetric_fin", "vertex"),
+    ("fs_volumetric_fin", "fragment"),
     ("vs_ordered_tract", "vertex"),
     ("fs_ordered_tract", "fragment"),
     ("vs_strand_curve", "vertex"),
