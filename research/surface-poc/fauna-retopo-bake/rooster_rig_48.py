@@ -74,8 +74,8 @@ def build_48_bone_defs(lm: dict[str, Vector]) -> tuple[BoneDef, ...]:
         ("neck_01",        "spine_03", (0.000, -0.265, 1.055), (0.000, -0.325, 1.175)),
         ("neck_02",        "neck_01",  (0.000, -0.325, 1.175), (0.000, -0.385, 1.290)),
         ("neck_03",        "neck_02",  (0.000, -0.385, 1.290), (0.000, -0.440, 1.385)),
-        ("head",           "neck_03",  (0.000, -0.440, 1.385), (0.000, -0.625, 1.365)),
-        ("jaw_beak_lower", "head",     (0.000, -0.530, 1.340), (0.000, -0.620, 1.318)),
+        ("head",           "neck_03",  (0.000, -0.440, 1.385), (0.000, -0.625, 1.402)),
+        ("jaw_beak_lower", "head",     (0.000, -0.548, 1.388), (0.000, -0.635, 1.376)),
         # Eyes / Secondary Jiggle (5)
         ("eye_l",          "head",     (el.x, el.y, el.z), (el.x + 0.014, el.y - 0.018, el.z)),
         ("eye_r",          "head",     (er.x, er.y, er.z), (er.x - 0.014, er.y - 0.018, er.z)),
@@ -93,12 +93,12 @@ def build_48_bone_defs(lm: dict[str, Vector]) -> tuple[BoneDef, ...]:
     # Wings L / R (12)
     for side, sgn in (("l", 1.0), ("r", -1.0)):
         bones.extend([
-            (f"wing_{side}_clavicle", "spine_02",              (sgn * 0.115, -0.210, 0.925), (sgn * 0.185, -0.180, 0.900)),
-            (f"wing_{side}_shoulder", f"wing_{side}_clavicle", (sgn * 0.185, -0.180, 0.900), (sgn * 0.242, +0.015, 0.815)),
-            (f"wing_{side}_elbow",    f"wing_{side}_shoulder", (sgn * 0.242, +0.015, 0.815), (sgn * 0.220, +0.195, 0.785)),
-            (f"wing_{side}_wrist",    f"wing_{side}_elbow",    (sgn * 0.220, +0.195, 0.785), (sgn * 0.182, +0.340, 0.792)),
-            (f"wing_{side}_fan_01",   f"wing_{side}_elbow",    (sgn * 0.232, +0.045, 0.780), (sgn * 0.210, +0.295, 0.745)),
-            (f"wing_{side}_fan_02",   f"wing_{side}_wrist",    (sgn * 0.212, +0.205, 0.782), (sgn * 0.165, +0.470, 0.815)),
+            (f"wing_{side}_clavicle", "spine_02",              (sgn * 0.115, -0.205, 0.925), (sgn * 0.180, -0.175, 0.900)),
+            (f"wing_{side}_shoulder", f"wing_{side}_clavicle", (sgn * 0.180, -0.175, 0.900), (sgn * 0.224, -0.005, 0.818)),
+            (f"wing_{side}_elbow",    f"wing_{side}_shoulder", (sgn * 0.224, -0.005, 0.818), (sgn * 0.204, +0.145, 0.768)),
+            (f"wing_{side}_wrist",    f"wing_{side}_elbow",    (sgn * 0.204, +0.145, 0.768), (sgn * 0.172, +0.250, 0.742)),
+            (f"wing_{side}_fan_01",   f"wing_{side}_elbow",    (sgn * 0.214, +0.015, 0.785), (sgn * 0.195, +0.175, 0.560)),
+            (f"wing_{side}_fan_02",   f"wing_{side}_wrist",    (sgn * 0.196, +0.130, 0.755), (sgn * 0.165, +0.340, 0.585)),
         ])
 
     # Legs / Feet L / R (16) — anchored to real measured per-side centroids!
@@ -178,14 +178,12 @@ def join_hero_meshes(
     wing_vert_zones: dict[str, list[str]],
 ) -> tuple[bpy.types.Object, list[str]]:
     """Join body + eyeballs + 3D wings into 1 unified mesh with Mat_Rooster_Plumage at slot 0."""
-    # Ensure body_obj has eye material appended at end so joining preserves slot 0 = Plumage
-    eye_mat = None
-    for eo in (eye_l_obj, eye_r_obj):
-        if eo is not None and len(eo.data.materials) > 0:
-            eye_mat = eo.data.materials[0]
-            break
-    if eye_mat is not None and eye_mat.name not in [m.name for m in body_obj.data.materials if m]:
-        body_obj.data.materials.append(eye_mat)
+    # Ensure body_obj has eye and wing materials appended after slot 0 (Plumage)
+    for eo in (*((eye_l_obj, eye_r_obj)), *wing_objs):
+        if eo is not None:
+            for m in eo.data.materials:
+                if m and m.name not in [bm.name for bm in body_obj.data.materials if bm]:
+                    body_obj.data.materials.append(m)
 
     parts: list[tuple[bpy.types.Object, list[str]]] = [(body_obj, ["body"] * len(body_obj.data.vertices))]
     if eye_l_obj is not None:
@@ -303,16 +301,15 @@ def assign_weights_48(
                 _set_weights(vi, raw)
             continue
 
-        # 3. Head, lower beak, comb, wattles (rigid skull/beak, smooth jiggle on comb/wattles)
+        # 3. Head, lower beak, comb, wattles (rigid skull/upper beak + articulated lower beak at Z=1.396)
         if pt.z > 1.32 and pt.y < -0.43:
             if pt.z > 1.47:
                 t = max(0.0, min(1.0, (pt.z - 1.47) / 0.08))
                 _set_weights(vi, [("comb_jiggle", t), ("head", 1.0 - t)])
-            elif pt.y < -0.535 and pt.z < 1.352:
-                # Rigid lower beak
+            elif pt.y < -0.552 and 1.345 < pt.z < 1.396 and abs(pt.x) < 0.038:
+                # Rigid lower mandible (leaves upper beak on head & wattles below 1.33 untouched!)
                 vg_map["jaw_beak_lower"].add([vi], 1.0, "REPLACE")
             else:
-                # Rigid skull + upper beak
                 vg_map["head"].add([vi], 1.0, "REPLACE")
             continue
         if pt.y < -0.465 and 1.18 < pt.z <= 1.32 and abs(pt.x) < 0.075:

@@ -106,9 +106,13 @@ def _patch_glb_contract(glb_path: Path, bone_count: int) -> list[str]:
             "sheen_color": "#b09c84", "sheen_roughness": 0.62,
         },
         "Tail_WingBar": {
-            "anisotropy": 0.75, "anisotropy_rotation_deg": 23.0,
-            "sheen_color": "#6e9e92", "sheen_roughness": 0.50,
-            "iridescence": 0.65, "iridescence_ior": 1.54, "iridescence_thickness_nm": 510.0,
+            "anisotropy": 0.68, "anisotropy_rotation_deg": 23.0,
+            "sheen_color": "#286e56", "sheen_roughness": 0.52,
+            "iridescence": 0.28, "iridescence_ior": 1.42, "iridescence_thickness_nm": 385.0,
+        },
+        "Wing_3D": {
+            "anisotropy": 0.72, "anisotropy_rotation_deg": 18.0,
+            "sheen_color": "#2e6858", "sheen_roughness": 0.54,
         },
         "Eye_3D": {"clearcoat": 1.0, "clearcoat_roughness": 0.02},
         "Skin_Beak_Legs": {"sheen_color": "#ac645e", "sheen_roughness": 0.64},
@@ -123,6 +127,8 @@ def _patch_glb_contract(glb_path: Path, bone_count: int) -> list[str]:
         mr_tex = pbr.get("metallicRoughnessTexture")
         if isinstance(mr_tex, dict) and "index" in mr_tex:
             mat["occlusionTexture"] = {"index": mr_tex["index"], "strength": 1.0}
+        if "Tail_WingBar" in mname:
+            pbr["baseColorFactor"] = [0.10, 0.22, 0.16, 1.0]
         for key, optics in optics_by_slot.items():
             if key in mname:
                 mat_ext, used = build_khr_material_extensions(optics)
@@ -207,7 +213,7 @@ def _render_6_qa_poses(
         ("pose_02_walk_side.png", "walk", 9,
          (3.15, -0.05, 0.92), (0.00, -0.02, 0.78), 44.0, 6.4),
         ("pose_03_crow_34.png", "crow", 17,
-         (2.10, -2.55, 1.12), (0.00, -0.08, 0.84), 42.0, 6.4),
+         (2.35, -2.15, 1.16), (0.00, -0.10, 0.86), 44.0, 6.4),
         ("pose_04_attack_ready_34.png", "attack_ready", 13,
          (2.25, -2.65, 1.02), (0.00, -0.04, 0.76), 42.0, 6.4),
         ("pose_05_attack_jump_flap_front34.png", "attack_jump_flap", 17,
@@ -249,8 +255,8 @@ def main() -> int:
 
     body_obj, eye_l_obj, eye_r_obj = _find_imported_objects()
     norm_stats = normalize_rooster_scene(body_obj, eye_l_obj, eye_r_obj)
-    recess_weights, bvh_snapshot = recess_and_seal_flanks(body_obj)
-    wing_objs, wing_vert_zones = build_articulated_wings_3d(body_obj, bvh_snapshot)
+    recess_weights = recess_and_seal_flanks(body_obj)
+    wing_objs, wing_vert_zones = build_articulated_wings_3d(body_obj)
 
     landmarks = measure_rooster_landmarks(body_obj, eye_l_obj, eye_r_obj)
     bones = build_48_bone_defs(landmarks)
