@@ -6,4 +6,5 @@ fauna("chick")
   tail_len=0.10, tail_arch=0.00, spur_size=0.00, leg_len=0.54
 )
 |> material_recipe("catalog/fauna/pintinho_penugem_natal.mat.pipe", style="chick_down")
+|> groom_recipe("chick_down_v3.groom.pipe")
 |> psd(axilla_bulge=0.40, muscle_gain=0.25, jiggle_gain=0.12, hackle_pilo=0.02)

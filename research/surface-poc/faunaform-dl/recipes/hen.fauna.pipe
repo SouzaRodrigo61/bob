@@ -6,4 +6,5 @@ fauna("hen")
   tail_len=0.32, tail_arch=0.10, spur_size=0.00, leg_len=0.88
 )
 |> material_recipe("catalog/fauna/galinha_asa_barrada.mat.pipe", style="hen_barred")
+|> groom_recipe("avian_tracts_v3.groom.pipe")
 |> psd(axilla_bulge=0.85, muscle_gain=0.72, jiggle_gain=0.35, hackle_pilo=0.25)
