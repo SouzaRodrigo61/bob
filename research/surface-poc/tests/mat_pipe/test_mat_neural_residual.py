@@ -170,12 +170,22 @@ class TestMatNeuralResidual(unittest.TestCase):
             self.assertGreater(diff_np, 1e-4, "MicroRelief-MLP must break unit-tile periodicity")
 
     def test_mat_pipe_neural_detail_and_backwards_compat(self) -> None:
-        # All existing catalog .mat.pipe recipes remain valid with neural_detail=None
+        # Catalog .mat.pipe recipes remain valid: non-neural stay None (>= 50), neural point to existing .mat.nn
         catalog_files = sorted(CATALOG_DIR.rglob("*.mat.pipe"))
         self.assertGreaterEqual(len(catalog_files), 60)
+        none_count = 0
         for f in catalog_files:
             c = mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(f.read_text(encoding="utf-8")))
-            self.assertIsNone(c["neural_detail"])
+            nd = c["neural_detail"]
+            if nd is None:
+                none_count += 1
+            else:
+                wpath = Path(nd["weights"])
+                if not wpath.is_absolute():
+                    wpath = (SURFACE_POC_DIR / wpath).resolve()
+                self.assertTrue(wpath.is_file(), f"Missing .mat.nn weight referenced by {f.name}: {wpath}")
+                self.assertLessEqual(wpath.stat().st_size, 65536)
+        self.assertGreaterEqual(none_count, 50)
 
         # New neural_detail directive parses, validates, and stays < 1 KB
         recipe_txt = (
