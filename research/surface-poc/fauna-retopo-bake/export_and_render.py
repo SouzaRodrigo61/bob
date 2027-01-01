@@ -50,7 +50,7 @@ def _configure_cycles_agx(samples: int = 64, res_x: int = 1280, res_y: int = 960
         scene.view_settings.look = "AgX - Medium High Contrast"
     except Exception:
         scene.view_settings.look = "None"
-    scene.view_settings.exposure = 0.15
+    scene.view_settings.exposure = 0.05
 
     prefs = bpy.context.preferences.addons.get("cycles")
     dev = "CPU"
@@ -88,7 +88,7 @@ def _setup_outdoor_world_and_ground() -> None:
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputWorld")
     bg = nt.nodes.new("ShaderNodeBackground")
-    bg.inputs["Strength"].default_value = 1.15
+    bg.inputs["Strength"].default_value = 0.98
 
     hdri_path = _find_blender_hdri()
     if hdri_path is not None:
@@ -109,12 +109,12 @@ def _setup_outdoor_world_and_ground() -> None:
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
 
     sun_data = bpy.data.lights.new("GoldenHourSun", type="SUN")
-    sun_data.energy = 3.2
-    sun_data.angle = math.radians(2.8)
-    sun_data.color = (1.0, 0.90, 0.74)
+    sun_data.energy = 3.6
+    sun_data.angle = math.radians(2.2)
+    sun_data.color = (1.0, 0.92, 0.78)
     sun_obj = bpy.data.objects.new("GoldenHourSun", sun_data)
     bpy.context.collection.objects.link(sun_obj)
-    sun_obj.rotation_euler = (math.radians(56.0), math.radians(12.0), math.radians(-38.0))
+    sun_obj.rotation_euler = (math.radians(54.0), math.radians(12.0), math.radians(-38.0))
 
     bpy.ops.mesh.primitive_plane_add(size=60.0, location=(0.0, 0.0, 0.0))
     gnd = bpy.context.active_object
@@ -124,36 +124,61 @@ def _setup_outdoor_world_and_ground() -> None:
     gnt.nodes.clear()
     gout = gnt.nodes.new("ShaderNodeOutputMaterial")
     gbsdf = gnt.nodes.new("ShaderNodeBsdfPrincipled")
-    gbsdf.inputs["Roughness"].default_value = 0.92
-    gbsdf.inputs["Specular IOR Level"].default_value = 0.16
+    gbsdf.inputs["Roughness"].default_value = 0.94
+    gbsdf.inputs["Specular IOR Level"].default_value = 0.12
 
     tc = gnt.nodes.new("ShaderNodeTexCoord")
-    n1 = gnt.nodes.new("ShaderNodeTexNoise")
-    n1.inputs["Scale"].default_value = 2.8
-    n1.inputs["Detail"].default_value = 14.0
-    n1.inputs["Roughness"].default_value = 0.80
-    n2 = gnt.nodes.new("ShaderNodeTexNoise")
-    n2.inputs["Scale"].default_value = 26.0
-    n2.inputs["Detail"].default_value = 15.0
-    n2.inputs["Roughness"].default_value = 0.88
+    # Multi-scale real dry farmyard dirt: soil patches + coarse clods + fine sand micro-grain + pebbles
+    n_macro = gnt.nodes.new("ShaderNodeTexNoise")
+    n_macro.inputs["Scale"].default_value = 4.5
+    n_macro.inputs["Detail"].default_value = 12.0
+    n_macro.inputs["Roughness"].default_value = 0.78
+    n_clod = gnt.nodes.new("ShaderNodeTexNoise")
+    n_clod.inputs["Scale"].default_value = 38.0
+    n_clod.inputs["Detail"].default_value = 15.0
+    n_clod.inputs["Roughness"].default_value = 0.85
+    n_grain = gnt.nodes.new("ShaderNodeTexNoise")
+    n_grain.inputs["Scale"].default_value = 210.0
+    n_grain.inputs["Detail"].default_value = 14.0
+    n_grain.inputs["Roughness"].default_value = 0.90
+    vor = gnt.nodes.new("ShaderNodeTexVoronoi")
+    vor.inputs["Scale"].default_value = 72.0
+    vor.inputs["Randomness"].default_value = 0.95
 
+    mix_col = gnt.nodes.new("ShaderNodeMix")
+    mix_col.data_type = "FLOAT"
+    mix_col.inputs["Factor"].default_value = 0.42
     ramp = gnt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.36
-    ramp.color_ramp.elements[0].color = (0.09, 0.06, 0.035, 1.0)
-    e_mid = ramp.color_ramp.elements.new(0.50)
-    e_mid.color = (0.31, 0.23, 0.145, 1.0)
-    ramp.color_ramp.elements[1].position = 0.63
-    ramp.color_ramp.elements[1].color = (0.12, 0.18, 0.045, 1.0)
+    ramp.color_ramp.elements[0].position = 0.26
+    ramp.color_ramp.elements[0].color = (0.048, 0.034, 0.020, 1.0)
+    e_mid = ramp.color_ramp.elements.new(0.52)
+    e_mid.color = (0.128, 0.094, 0.056, 1.0)
+    ramp.color_ramp.elements[1].position = 0.78
+    ramp.color_ramp.elements[1].color = (0.215, 0.162, 0.102, 1.0)
+
+    mix_b1 = gnt.nodes.new("ShaderNodeMix")
+    mix_b1.data_type = "FLOAT"
+    mix_b1.inputs["Factor"].default_value = 0.45
+    mix_b2 = gnt.nodes.new("ShaderNodeMix")
+    mix_b2.data_type = "FLOAT"
+    mix_b2.inputs["Factor"].default_value = 0.35
 
     bump = gnt.nodes.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 0.95
-    bump.inputs["Distance"].default_value = 0.040
+    bump.inputs["Distance"].default_value = 0.026
 
-    gnt.links.new(tc.outputs["Object"], n1.inputs["Vector"])
-    gnt.links.new(tc.outputs["Object"], n2.inputs["Vector"])
-    gnt.links.new(n1.outputs["Fac"], ramp.inputs["Fac"])
+    for tex_n in (n_macro, n_clod, n_grain, vor):
+        gnt.links.new(tc.outputs["Object"], tex_n.inputs["Vector"])
+    gnt.links.new(n_macro.outputs["Fac"], mix_col.inputs["A"])
+    gnt.links.new(n_clod.outputs["Fac"], mix_col.inputs["B"])
+    gnt.links.new(mix_col.outputs["Result"], ramp.inputs["Fac"])
     gnt.links.new(ramp.outputs["Color"], gbsdf.inputs["Base Color"])
-    gnt.links.new(n2.outputs["Fac"], bump.inputs["Height"])
+
+    gnt.links.new(n_clod.outputs["Fac"], mix_b1.inputs["A"])
+    gnt.links.new(n_grain.outputs["Fac"], mix_b1.inputs["B"])
+    gnt.links.new(mix_b1.outputs["Result"], mix_b2.inputs["A"])
+    gnt.links.new(vor.outputs["Distance"], mix_b2.inputs["B"])
+    gnt.links.new(mix_b2.outputs["Result"], bump.inputs["Height"])
     gnt.links.new(bump.outputs["Normal"], gbsdf.inputs["Normal"])
     gnt.links.new(gbsdf.outputs["BSDF"], gout.inputs["Surface"])
     gnd.data.materials.append(gmat)

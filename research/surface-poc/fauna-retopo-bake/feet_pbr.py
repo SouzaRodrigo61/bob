@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""4K Podotheca Scutes, Reticulate Polygonal Scales & Keratin PBR Evaluator (Vectorized NumPy).
+"""4K Podotheca Imbricated Scutes, Fine Reticulate Scales & Natural Keratin PBR (NumPy).
 
-Computes anatomically faithful avian foot surface micro-geometry and PBR channels:
-  - Wide horizontal overlapping scutellar plates on anterior tarsometatarsus & dorsal toes
-    (evaluated in separate shank vs toe UV frames so ZERO blurry UV-blend band at toe bases!)
-  - Fine polygonal Voronoi-reticulate scales on lateral/posterior shank, joints & plantar pads
-  - Dry dusty straw-beige/natural ochre palette with warm crevice dust & subtle pinkish inter-plate fold
-  - Satin keratin claws & spur tips (dark horn-brown base -> warm amber-ivory tip, Roughness 0.30-0.40)
-  - Clearcoat = 0.0 on all scales, Roughness 0.44-0.60 on scute crests & 0.75-0.88 in sulci
+Computes photorealistic avian foot surface micro-geometry and PBR channels:
+  - True imbricated (overlapping) scutellar plates with curved lower overlap edge, strong
+    3D micro-bevel normal & hairline shadow lip (ZERO bamboo rings, ZERO olive rectangles!)
+  - Fine organic Voronoi polygonal reticulate scales on lateral/posterior shank & joints
+  - Warm natural heritage-rooster straw-beige/ochre palette (subtle pinkish inter-plate fold,
+    soft warm dust in crevices, Clearcoat = 0.0 on all scales)
+  - Natural keratin claws & spurs: warm horn-beige base -> satin ivory-amber tip (NO dark
+    painted ring at claw base, Roughness 0.30-0.40)
 """
 from __future__ import annotations
 
@@ -37,12 +38,14 @@ def eval_foot_anatomy_uv_and_masks(pos: np.ndarray, wnrm: np.ndarray) -> dict[st
 
     w_claw = np.zeros(n, dtype=np.float32)
     w_spur = np.zeros(n, dtype=np.float32)
-    w_sulcus = np.zeros(n, dtype=np.float32)
     t_keratin = np.zeros(n, dtype=np.float32)
     w_scute_sh = np.zeros(n, dtype=np.float32)
     w_scute_toe = np.zeros(n, dtype=np.float32)
     w_in_toe = np.zeros(n, dtype=np.float32)
-    w_plantar = np.clip((0.015 - z) / 0.011, 0.0, 1.0).astype(np.float32) * np.clip((-nz + 0.35) / 0.65, 0.0, 1.0).astype(np.float32)
+    w_plantar = (
+        np.clip((0.014 - z) / 0.010, 0.0, 1.0).astype(np.float32)
+        * np.clip((-nz + 0.35) / 0.65, 0.0, 1.0).astype(np.float32)
+    )
     u_sh_out = np.zeros(n, dtype=np.float32)
     v_sh_out = np.zeros(n, dtype=np.float32)
     u_toe_out = np.zeros(n, dtype=np.float32)
@@ -56,7 +59,7 @@ def eval_foot_anatomy_uv_and_masks(pos: np.ndarray, wnrm: np.ndarray) -> dict[st
         yaw = math.radians(yaw_deg)
         cy, sy = math.cos(yaw), math.sin(yaw)
 
-        t_sh = np.clip((z[sel] - 0.026) / (0.270 - 0.026), 0.0, 1.0)
+        t_sh = np.clip((z[sel] - 0.024) / (0.270 - 0.024), 0.0, 1.0)
         u_sh = 1.0 - t_sh
         sh_x = u_sh * u_sh * ank_xy[0] + 2.0 * u_sh * t_sh * mid_xy[0] + t_sh * t_sh * top_xy[0]
         sh_y = u_sh * u_sh * ank_xy[1] + 2.0 * u_sh * t_sh * mid_xy[1] + t_sh * t_sh * top_xy[1]
@@ -66,26 +69,27 @@ def eval_foot_anatomy_uv_and_masks(pos: np.ndarray, wnrm: np.ndarray) -> dict[st
         nlx = cy * nx[sel] + sy * ny[sel]
         ang_sh = np.arctan2(ly, lx)
 
-        # Wide horizontal anterior shank scutellar plates (~12 rows from ankle to hock, 2 interlocking columns)
-        u_sh_out[sel] = ((ang_sh / math.pi) * 2.1).astype(np.float32)
-        v_sh_out[sel] = (z[sel] * 34.0).astype(np.float32)
-        w_scute_sh[sel] = (np.clip((nlx - 0.28) / 0.32, 0.0, 1.0) * np.clip((z[sel] - 0.024) / 0.022, 0.0, 1.0)).astype(np.float32)
+        # 2 interlocking anterior scutellar columns, ~14 wide overlapping rows from ankle to hock
+        u_sh_out[sel] = ((ang_sh / math.pi) * 2.3).astype(np.float32)
+        v_sh_out[sel] = (z[sel] * 42.0).astype(np.float32)
+        w_scute_sh[sel] = (
+            np.clip((nlx - 0.30) / 0.32, 0.0, 1.0)
+            * np.clip((z[sel] - 0.022) / 0.020, 0.0, 1.0)
+        ).astype(np.float32)
 
-        # Medial-posterior metatarsal spur mask
-        sp_c0 = shank_center(spec, (0.136 - 0.026) / (0.270 - 0.026))
-        sp_dir = rot_z(np.array([-0.74, -side * 0.65, 0.14]), yaw)
+        # Medial-posterior metatarsal spur (keratin starts smoothly past the scaly base boss)
+        sp_c0 = shank_center(spec, (0.124 - 0.024) / (0.270 - 0.024))
+        sp_dir = rot_z(np.array([-0.72, -side * 0.68, 0.12]), yaw)
         sp_dir /= np.linalg.norm(sp_dir)
         sp_c0 = sp_c0 + sp_dir * 0.021
         rel_sp = pos[sel] - sp_c0[None, :]
         proj_sp = rel_sp @ sp_dir
         perp_sp = np.linalg.norm(rel_sp - proj_sp[:, None] * sp_dir[None, :], axis=1)
-        in_sp = np.clip((0.022 - perp_sp) / 0.006, 0.0, 1.0) * np.clip((proj_sp - 0.011) / 0.007, 0.0, 1.0)
-        t_sp = np.clip((proj_sp - 0.011) / 0.050, 0.0, 1.0)
-        sul_sp = np.clip((0.022 - perp_sp) / 0.006, 0.0, 1.0) * np.exp(-(((proj_sp - 0.012) / 0.0035) ** 2))
+        in_sp = np.clip((0.023 - perp_sp) / 0.006, 0.0, 1.0) * np.clip((proj_sp - 0.011) / 0.009, 0.0, 1.0)
+        t_sp = np.clip((proj_sp - 0.011) / 0.042, 0.0, 1.0)
 
         ns = int(sel.sum())
         cl_loc = np.zeros(ns, dtype=np.float32)
-        sul_loc = sul_sp.astype(np.float32)
         tk_loc = (t_sp * in_sp).astype(np.float32)
         toe_w = np.zeros(ns, dtype=np.float32)
         toe_sc = np.zeros(ns, dtype=np.float32)
@@ -96,33 +100,29 @@ def eval_foot_anatomy_uv_and_masks(pos: np.ndarray, wnrm: np.ndarray) -> dict[st
             fwd = rot_z(np.array([math.cos(ts.yaw_local), math.sin(ts.yaw_local), 0.0]), yaw)
             lat = np.array([-fwd[1], fwd[0], 0.0], dtype=np.float64)
             r_off = 0.024 if not ts.is_hallux else 0.022
-            t_orig = np.array([ank_xy[0] + fwd[0] * r_off, ank_xy[1] + fwd[1] * r_off, 0.014 if not ts.is_hallux else 0.044])
+            t_orig = np.array([ank_xy[0] + fwd[0] * r_off, ank_xy[1] + fwd[1] * r_off, 0.014 if not ts.is_hallux else 0.032])
             rel = pos[sel] - t_orig[None, :]
             along = rel @ fwd
             across = rel @ lat
             in_toe = (
                 np.clip((along - 0.002) / 0.014, 0.0, 1.0)
-                * np.clip((0.026 - np.abs(across)) / 0.007, 0.0, 1.0)
-                * np.clip((0.062 - z[sel]) / 0.018, 0.0, 1.0)
+                * np.clip((0.027 - np.abs(across)) / 0.007, 0.0, 1.0)
+                * np.clip((0.058 - z[sel]) / 0.018, 0.0, 1.0)
             ).astype(np.float32)
-            # Pick the closest/strongest toe cleanly (no UV cross-blending!)
             stronger = in_toe > toe_w
-            ut_best = np.where(stronger, (across / max(ts.base_r, 1e-4)) * 0.52, ut_best)
-            vt_best = np.where(stronger, along * 52.0, vt_best)
+            ut_best = np.where(stronger, (across / max(ts.base_r, 1e-4)) * 0.48, ut_best)
+            vt_best = np.where(stronger, along * 62.0, vt_best)
             toe_w = np.maximum(toe_w, in_toe)
-            toe_dors = np.clip((nz[sel] - 0.20) / 0.35, 0.0, 1.0) * in_toe
+            toe_dors = np.clip((nz[sel] - 0.22) / 0.35, 0.0, 1.0) * in_toe
             toe_sc = np.maximum(toe_sc, toe_dors.astype(np.float32))
 
-            in_cl = in_toe * np.clip((along - (ts.length - 0.001)) / 0.005, 0.0, 1.0)
-            sul_cl = in_toe * np.exp(-(((along - (ts.length + 0.001)) / 0.0032) ** 2))
+            in_cl = in_toe * np.clip((along - (ts.length - 0.001)) / 0.006, 0.0, 1.0)
             t_cl = np.clip((along - ts.length) / max(ts.claw_len, 1e-4), 0.0, 1.0)
             cl_loc = np.maximum(cl_loc, in_cl.astype(np.float32))
-            sul_loc = np.maximum(sul_loc, sul_cl.astype(np.float32))
             tk_loc = np.maximum(tk_loc, (in_cl * t_cl).astype(np.float32))
 
         w_claw[sel] = cl_loc
         w_spur[sel] = in_sp.astype(np.float32)
-        w_sulcus[sel] = np.clip(sul_loc, 0.0, 1.0)
         t_keratin[sel] = np.clip(tk_loc, 0.0, 1.0)
         w_in_toe[sel] = toe_w
         w_scute_toe[sel] = toe_sc * (1.0 - cl_loc)
@@ -134,7 +134,6 @@ def eval_foot_anatomy_uv_and_masks(pos: np.ndarray, wnrm: np.ndarray) -> dict[st
         "w_claw": w_claw,
         "w_spur": w_spur,
         "w_horn": np.clip(w_claw + w_spur, 0.0, 1.0),
-        "w_sulcus": w_sulcus,
         "t_keratin": t_keratin,
         "w_scute_sh": w_scute_sh,
         "w_scute_toe": w_scute_toe,
@@ -148,7 +147,7 @@ def eval_foot_anatomy_uv_and_masks(pos: np.ndarray, wnrm: np.ndarray) -> dict[st
 
 
 def _eval_voronoi_reticulate(u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """True 2D cellular polygonal reticulate scales (3x3 Voronoi F2-F1 edge groove + dome normal)."""
+    """Fine organic polygonal reticulate scales (hairline Voronoi grooves + pebble dome normals)."""
     iu = np.floor(u)
     iv = np.floor(v)
     fu = u - iu
@@ -163,8 +162,8 @@ def _eval_voronoi_reticulate(u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, 
     for ox in (-1.0, 0.0, 1.0):
         for oy in (-1.0, 0.0, 1.0):
             cx, cy = iu + ox, iv + oy
-            jx = 0.16 + 0.68 * _hash2(cx, cy, 1)
-            jy = 0.16 + 0.68 * _hash2(cx, cy, 2)
+            jx = 0.18 + 0.64 * _hash2(cx, cy, 1)
+            jy = 0.18 + 0.64 * _hash2(cx, cy, 2)
             dx, dy = (ox + jx) - fu, (oy + jy) - fv
             dist = np.hypot(dx, dy)
             closer1 = dist < d1
@@ -175,46 +174,60 @@ def _eval_voronoi_reticulate(u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, 
             d1 = np.where(closer1, dist, d1)
 
     edge_dist = np.clip(d2 - d1, 0.0, 1.0)
-    pebble = np.clip(edge_dist / 0.15, 0.0, 1.0)
+    # Thin hairline seam (0.09) so reticulate pebbles read via 3D micro-relief, not dark outlines
+    pebble = np.clip(edge_dist / 0.09, 0.0, 1.0)
     dome = np.sqrt(np.clip(1.0 - (d1 / 0.62) ** 2, 0.0, 1.0))
-    luma = 0.56 + 0.34 * pebble + 0.12 * dome + 0.09 * (best_h - 0.5)
-    nx = np.clip(best_dx * 1.40 * pebble, -1.0, 1.0)
-    ny = np.clip(best_dy * 1.40 * pebble, -1.0, 1.0)
-    ao = np.clip(0.45 + 0.55 * pebble, 0.36, 1.0)
+    luma = 0.78 + 0.18 * pebble + 0.08 * dome + 0.07 * (best_h - 0.5)
+    nx = np.clip(best_dx * 1.55 * pebble, -1.0, 1.0)
+    ny = np.clip(best_dy * 1.55 * pebble, -1.0, 1.0)
+    ao = np.clip(0.68 + 0.32 * pebble, 0.62, 1.0)
     return luma.astype(np.float32), nx.astype(np.float32), ny.astype(np.float32), ao.astype(np.float32)
 
 
-def _eval_scutellar_plates(
-    u: np.ndarray, v: np.ndarray, stagger: float = 0.45
+def _eval_imbricated_scutes(
+    u: np.ndarray, v: np.ndarray, stagger: float = 0.48
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Wide horizontal overlapping avian shield plates (roof-tile overlap + inter-plate fold)."""
-    su = u + 0.05 * np.sin(v * 1.1)
-    sv = v + 0.07 * np.cos(u * 2.2)
-    row = np.floor(sv)
+    """True imbricated (shingle-overlapping) avian scutes with arched lower edge & hairline crease.
+
+    No thick painted dark borders or bamboo stripes: relief comes from curved overlap step normals
+    and subtle AO strictly inside the hairline crease beneath each overlapping scale edge.
+    """
+    su = u + 0.04 * np.sin(v * 0.9)
+    # Arched downward shingle curve across each plate width
+    row = np.floor(v)
     su_s = su + np.mod(row, 2.0) * stagger
     col = np.floor(su_s)
-    fu = su_s - col - 0.5
-    fv = sv - row
-    h = _hash2(col, row, 7)
+    fu = su_s - col - 0.5  # [-0.5, 0.5]
+    # Curve the lower overlap edge gracefully (bowing downward in the center of each plate)
+    arch = 0.14 * (1.0 - 4.0 * fu * fu)
+    sv_arch = v + arch
+    row_a = np.floor(sv_arch)
+    su_a = su + np.mod(row_a, 2.0) * stagger
+    col_a = np.floor(su_a)
+    fu_a = su_a - col_a - 0.5
+    fv_a = sv_arch - row_a  # 0=overlapping lower lip, 1=tucked upper root
+    h = _hash2(col_a, row_a, 11)
 
-    # Broad horizontal shield plate (squircle) with crisp overlapping distal lip at fv -> 0
-    rx = np.abs(fu) / 0.47
-    ry = np.abs(fv - 0.50) / 0.46
-    r_super = (rx ** 3.4 + ry ** 3.4) ** (1.0 / 3.4)
-    plate = np.clip((1.03 - r_super) / 0.15, 0.0, 1.0)
-    overlap_lip = np.exp(-(((fv - 0.11) / 0.085) ** 2)) * np.clip((0.46 - np.abs(fu)) / 0.08, 0.0, 1.0)
-    fold_mask = np.clip((1.0 - plate) * 0.85 + np.exp(-(((fv - 0.04) / 0.055) ** 2)) * 0.55, 0.0, 1.0)
+    # Hairline crease right beneath the overlapping lower lip (fv_a in [0, 0.06]) + thin side seam
+    lip_crease = np.exp(-(((fv_a - 0.025) / 0.032) ** 2))
+    side_crease = np.exp(-(((0.5 - np.abs(fu_a)) / 0.035) ** 2)) * (1.0 if stagger > 0.0 else 0.0)
+    crease = np.clip(np.maximum(lip_crease, side_crease * 0.75), 0.0, 1.0)
 
-    luma = 0.60 + 0.34 * plate + 0.15 * overlap_lip + 0.08 * (h - 0.5)
-    nx = np.clip(-fu * 0.72 * plate, -1.0, 1.0)
-    ny = np.clip((0.52 - fv) * 0.52 * plate - 0.92 * overlap_lip, -1.0, 1.0)
-    ao = np.clip(0.42 + 0.58 * plate, 0.34, 1.0)
+    # Raised beveled edge right above the overlap lip (fv_a ~ 0.08..0.18)
+    lip_bevel = np.exp(-(((fv_a - 0.11) / 0.07) ** 2))
+    plate_ramp = 0.84 + 0.14 * (1.0 - fv_a) + 0.07 * lip_bevel - 0.14 * crease + 0.06 * (h - 0.5)
+
+    # Strong 3D shingle normal: gentle cross-dome + crisp downward overhang step at lip
+    nx = np.clip(-fu_a * 0.52 * (1.0 - crease) - np.sign(fu_a) * side_crease * 0.35, -1.0, 1.0)
+    ny = np.clip((0.45 - fv_a) * 0.38 - 0.95 * lip_bevel + 0.35 * lip_crease, -1.0, 1.0)
+    # Subtle AO strictly in the hairline overlap slit (0.72 min, NEVER thick dark stripes!)
+    ao = np.clip(1.0 - 0.28 * crease, 0.68, 1.0)
     return (
-        luma.astype(np.float32),
+        plate_ramp.astype(np.float32),
         nx.astype(np.float32),
         ny.astype(np.float32),
         ao.astype(np.float32),
-        fold_mask.astype(np.float32),
+        crease.astype(np.float32),
     )
 
 
@@ -229,15 +242,13 @@ def eval_feet_pbr_channels(
     z = pos[:, 2]
     m = eval_foot_anatomy_uv_and_masks(pos, wnrm)
 
-    # Evaluate shank scutes & dorsal toe scutes in their OWN clean UVs (ZERO blurry transition!)
-    sh_l, sh_nx, sh_ny, sh_ao, sh_fold = _eval_scutellar_plates(m["u_sh"], m["v_sh"], stagger=0.46)
-    # Dorsal toe plates are single-column wide transverse bands wrapping across each toe
-    to_l, to_nx, to_ny, to_ao, to_fold = _eval_scutellar_plates(m["u_toe"], m["v_toe"], stagger=0.0)
+    sh_l, sh_nx, sh_ny, sh_ao, sh_fold = _eval_imbricated_scutes(m["u_sh"], m["v_sh"], stagger=0.48)
+    to_l, to_nx, to_ny, to_ao, to_fold = _eval_imbricated_scutes(m["u_toe"], m["v_toe"], stagger=0.0)
 
-    # Polygonal reticulate scales (lateral/posterior shank + toe sides + finer plantar pebbles)
-    ret_scale = np.where(m["w_plantar"] > 0.3, 5.4, 3.8)
-    rt_sh_l, rt_sh_nx, rt_sh_ny, rt_sh_ao = _eval_voronoi_reticulate(m["u_sh"] * ret_scale, m["v_sh"] * (ret_scale * 0.36))
-    rt_to_l, rt_to_nx, rt_to_ny, rt_to_ao = _eval_voronoi_reticulate(m["u_toe"] * (ret_scale * 1.4), m["v_toe"] * (ret_scale * 0.30))
+    # Fine organic polygonal reticulate scales on lateral/posterior shank & toe sides
+    ret_scale = np.where(m["w_plantar"] > 0.3, 6.0, 4.4)
+    rt_sh_l, rt_sh_nx, rt_sh_ny, rt_sh_ao = _eval_voronoi_reticulate(m["u_sh"] * ret_scale, m["v_sh"] * (ret_scale * 0.34))
+    rt_to_l, rt_to_nx, rt_to_ny, rt_to_ao = _eval_voronoi_reticulate(m["u_toe"] * (ret_scale * 1.5), m["v_toe"] * (ret_scale * 0.28))
 
     wt = m["w_in_toe"]
     rt_l = (1.0 - wt) * rt_sh_l + wt * rt_to_l
@@ -258,52 +269,51 @@ def eval_feet_pbr_channels(
     pod_ny = ws * sc_ny + (1.0 - ws) * rt_ny
     pod_ao = ws * sc_ao + (1.0 - ws) * rt_ao
 
-    # Dry, dusty straw-beige / natural ochre palette (ZERO plastic yellow!)
-    c_scute_crest = _srgb_hex("#bfa373")
-    c_retic_base = _srgb_hex("#a88b5e")
-    c_pink_fold = _srgb_hex("#a67361")
-    c_dust = _srgb_hex("#52402d")
+    # Warm natural heritage-rooster straw-beige/ochre (counteracts green HDRI bounce, 0 olive cast!)
+    c_scute_crest = _srgb_hex("#d2ab74")
+    c_retic_base = _srgb_hex("#be9662")
+    c_pink_fold = _srgb_hex("#b67c64")
+    c_dust = _srgb_hex("#765a3e")
 
     c_pod = ws[:, None] * c_scute_crest + (1.0 - ws[:, None]) * c_retic_base
-    c_pod *= (0.74 + 0.36 * pod_l[:, None]) * (0.88 + 0.18 * luma_cooked_leg)
-    pink_w = np.clip(ws * sc_fold * 0.32, 0.0, 0.32)[:, None]
+    c_pod *= (0.78 + 0.28 * pod_l[:, None]) * (0.90 + 0.14 * luma_cooked_leg)
+    pink_w = np.clip(ws * sc_fold * 0.28, 0.0, 0.28)[:, None]
     c_pod = c_pod * (1.0 - pink_w) + c_pink_fold * pink_w
 
-    ground_dust = np.clip((0.052 - z) / 0.052, 0.0, 1.0)
-    dust_w = np.clip((1.0 - pod_ao) * 0.56 + (1.0 - ao) * 0.45 + ground_dust * 0.25 + m["w_sulcus"] * 0.48, 0.0, 0.76)[:, None]
+    ground_dust = np.clip((0.042 - z) / 0.042, 0.0, 1.0)
+    dust_w = np.clip((1.0 - pod_ao) * 0.32 + (1.0 - ao) * 0.35 + ground_dust * 0.22, 0.0, 0.52)[:, None]
     c_pod = c_pod * (1.0 - dust_w) + c_dust * dust_w
 
-    # Keratin Claws & Spur Tips: dark horn-brown base -> satin amber-ivory tip
+    # Natural Keratin Claws & Spurs: warm horn-beige root -> satin ivory-amber tip (NO black painted ring!)
     tk = m["t_keratin"][:, None]
     u_k = m["u_toe"] * wt + m["u_sh"] * (1.0 - wt)
     v_k = m["v_toe"] * wt + m["v_sh"] * (1.0 - wt)
-    striae = (0.91 + 0.14 * np.sin(u_k * 42.0 + v_k * 2.5))[:, None]
-    c_horn_base = _srgb_hex("#35261a")
-    c_horn_tip = _srgb_hex("#ccb484")
-    c_horn = (c_horn_base * (1.0 - tk ** 0.85) + c_horn_tip * (tk ** 0.85)) * striae * (0.88 + 0.18 * luma_cooked_horn)
-    c_horn *= (1.0 - 0.48 * m["w_sulcus"][:, None])
+    striae = (0.93 + 0.10 * np.sin(u_k * 36.0 + v_k * 2.0))[:, None]
+    c_horn_base = _srgb_hex("#9a805c")
+    c_horn_tip = _srgb_hex("#d4be92")
+    c_horn = (c_horn_base * (1.0 - tk ** 0.80) + c_horn_tip * (tk ** 0.80)) * striae * (0.90 + 0.14 * luma_cooked_horn)
 
     wh = m["w_horn"][:, None]
     albedo = c_pod * (1.0 - wh) + c_horn * wh
 
-    horn_nx = np.clip(0.18 * np.cos(u_k * 42.0 + v_k * 2.5), -1.0, 1.0)
+    horn_nx = np.clip(0.14 * np.cos(u_k * 36.0 + v_k * 2.0), -1.0, 1.0)
     horn_ny = np.zeros_like(horn_nx)
     nx_out = pod_nx * (1.0 - m["w_horn"]) + horn_nx * m["w_horn"]
     ny_out = pod_ny * (1.0 - m["w_horn"]) + horn_ny * m["w_horn"]
-    ao_out = pod_ao * (1.0 - m["w_horn"]) + (1.0 - 0.38 * m["w_sulcus"]) * m["w_horn"]
+    ao_out = pod_ao * (1.0 - m["w_horn"]) + 0.96 * m["w_horn"]
 
     # Calibrated Roughness:
-    #   Scute crests: 0.46-0.58 | Sulci/reticulate/dust: 0.76-0.88 | Keratin claws/spurs: 0.30-0.40
-    r_scute = 0.47 + 0.11 * (1.0 - ws) + 0.34 * np.clip(1.0 - pod_ao, 0.0, 1.0) + 0.08 * ground_dust
-    r_scute = np.clip(r_scute, 0.44, 0.88)
-    r_horn = np.clip(0.39 - 0.08 * m["t_keratin"] + 0.05 * m["w_sulcus"], 0.30, 0.41)
+    #   Scute crests: 0.46-0.58 | Sulci/reticulate/dust: 0.75-0.86 | Keratin claws/spurs: 0.30-0.40
+    r_scute = 0.47 + 0.10 * (1.0 - ws) + 0.32 * np.clip(1.0 - pod_ao, 0.0, 1.0) + 0.07 * ground_dust
+    r_scute = np.clip(r_scute, 0.44, 0.86)
+    r_horn = np.clip(0.39 - 0.08 * m["t_keratin"], 0.30, 0.40)
     rough = r_scute * (1.0 - m["w_horn"]) + r_horn * m["w_horn"]
 
     return {
         "albedo": albedo.astype(np.float32),
         "nx": nx_out.astype(np.float32),
         "ny": ny_out.astype(np.float32),
-        "ao": np.clip(ao_out, 0.30, 1.0).astype(np.float32),
+        "ao": np.clip(ao_out, 0.45, 1.0).astype(np.float32),
         "rough": rough.astype(np.float32),
         "w_horn": m["w_horn"].astype(np.float32),
     }
