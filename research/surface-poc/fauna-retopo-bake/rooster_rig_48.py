@@ -257,12 +257,12 @@ def assign_weights_48(
         "r": ("pelvis", "leg_r_thigh", "leg_r_tibia", "leg_r_tarsus", "leg_r_foot", "leg_r_toe_ii", "leg_r_toe_iii", "leg_r_toe_iv", "leg_r_hallux"),
     }
 
-    def _set_weights(vi: int, pairs: list[tuple[str, float]]) -> None:
+    def _set_weights(vi: int, pairs: list[tuple[str, float]], fallback: str = "pelvis") -> None:
         pairs.sort(key=lambda kv: kv[1], reverse=True)
         top = [(b, w) for b, w in pairs[:4] if w > 1e-6]
         tot = sum(w for _, w in top)
         if tot < 1e-12:
-            vg_map["pelvis"].add([vi], 1.0, "REPLACE")
+            vg_map[fallback].add([vi], 1.0, "REPLACE")
             return
         for b, w in top:
             vg_map[b].add([vi], w / tot, "REPLACE")
@@ -282,23 +282,21 @@ def assign_weights_48(
         # 2. Isolated 3D wings (ZERO bleed to pelvis/legs/torso!)
         if zone.startswith("wing_"):
             side = "l" if zone.startswith("wing_l") else "r"
+            w_fb = f"wing_{side}_shoulder"
             if zone.endswith("_propatagium"):
-                # Smooth 50/50 elastic bridge between shoulder & elbow
                 t = max(0.0, min(1.0, (pt.y - (-0.19)) / 0.21))
-                _set_weights(vi, [(f"wing_{side}_shoulder", 1.0 - t), (f"wing_{side}_elbow", t)])
+                _set_weights(vi, [(f"wing_{side}_shoulder", 1.0 - t), (f"wing_{side}_elbow", t)], fallback=w_fb)
             elif zone.endswith("_fan_01"):
-                # Secondary flight feathers: anchored on fan_01 with slight elbow base blend
                 t = max(0.0, min(1.0, (pt.y - (-0.03)) / 0.08))
-                _set_weights(vi, [(f"wing_{side}_fan_01", 0.35 + 0.65 * t), (f"wing_{side}_elbow", 0.65 * (1.0 - t))])
+                _set_weights(vi, [(f"wing_{side}_fan_01", 0.35 + 0.65 * t), (f"wing_{side}_elbow", 0.65 * (1.0 - t))], fallback=w_fb)
             elif zone.endswith("_fan_02"):
-                # Primary flight feathers: anchored on fan_02 with slight wrist base blend
                 t = max(0.0, min(1.0, (pt.y - 0.11) / 0.09))
-                _set_weights(vi, [(f"wing_{side}_fan_02", 0.35 + 0.65 * t), (f"wing_{side}_wrist", 0.65 * (1.0 - t))])
+                _set_weights(vi, [(f"wing_{side}_fan_02", 0.35 + 0.65 * t), (f"wing_{side}_wrist", 0.65 * (1.0 - t))], fallback=w_fb)
             else:
                 w_chain = (f"wing_{side}_clavicle", f"wing_{side}_shoulder", f"wing_{side}_elbow", f"wing_{side}_wrist")
                 sigma = 0.085
                 raw = [(bn, math.exp(-((_point_seg_dist(pt, *bone_segs[bn]) / sigma) ** 2))) for bn in w_chain]
-                _set_weights(vi, raw)
+                _set_weights(vi, raw, fallback=w_fb)
             continue
 
         # 3. Head, lower beak, comb, wattles (rigid skull/upper beak + articulated lower beak at Z=1.396)

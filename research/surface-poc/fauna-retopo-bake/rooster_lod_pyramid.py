@@ -38,7 +38,11 @@ from export_and_render import (  # noqa: E402
     _setup_outdoor_world_and_ground,
 )
 from rooster_rig_48 import add_morph_targets_4, paint_color_0_channels  # noqa: E402
-from rooster_wings_3d import promote_plumage_material_slot0, refine_tail_obsidian_emerald  # noqa: E402
+from rooster_wings_3d import (  # noqa: E402
+    promote_plumage_material_slot0,
+    refine_tail_obsidian_emerald,
+    separate_quantized_collisions,
+)
 from run_rig_pipeline import _activate_clip_at_frame, _patch_glb_contract  # noqa: E402
 
 # Minimal 5x7 pixel bitmap font for clean 2x2 quadrant badges (zero external font deps)
@@ -144,20 +148,7 @@ def _ensure_watertight_post_decimate(obj: bpy.types.Object) -> None:
     loose_v = [v for v in bm.verts if not v.link_faces]
     if loose_v:
         bmesh.ops.delete(bm, geom=loose_v, context="VERTS")
-    bm.normal_update()
-    for _ in range(5):
-        buckets: dict[tuple[int, int, int], list[bmesh.types.BMVert]] = {}
-        for v in bm.verts:
-            buckets.setdefault((round(v.co.x * 10000), round(v.co.y * 10000), round(v.co.z * 10000)), []).append(v)
-        moved = 0
-        for vs in buckets.values():
-            if len(vs) > 1:
-                for idx, v in enumerate(vs):
-                    n = v.normal if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0))
-                    v.co += n * ((1.0 if (idx % 2 == 0) else -1.0) * 3.0e-4)
-                    moved += 1
-        if moved == 0:
-            break
+    separate_quantized_collisions(bm, max_iters=5, offset=3.0e-4)
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     bm.to_mesh(obj.data)
     bm.free()
@@ -195,7 +186,10 @@ def _renormalize_weights_top4(lod_obj: bpy.types.Object, arm_obj: bpy.types.Obje
             if g.group in vg_by_idx:
                 vg_by_idx[g.group].remove([v.index])
         for bname, w in pairs:
-            vg = vg_by_name.setdefault(bname, lod_obj.vertex_groups.new(name=bname) if bname not in vg_by_name else vg_by_name[bname])
+            vg = vg_by_name.get(bname)
+            if vg is None:
+                vg = lod_obj.vertex_groups.new(name=bname)
+                vg_by_name[bname] = vg
             vg.add([v.index], w / tot, "REPLACE")
 
 
@@ -256,6 +250,8 @@ def _build_lod_object(
     bpy.ops.object.modifier_apply(modifier=dec.name)
     _ensure_watertight_post_decimate(lod_obj)
     promote_plumage_material_slot0(lod_obj)
+    if not lod_obj.data.vertices:
+        raise ValueError(f"Decimated mesh {lod_name} has no vertices")
     min_z = min(v.co.z for v in lod_obj.data.vertices)
     if abs(min_z) > 1e-5:
         for v in lod_obj.data.vertices:
@@ -348,9 +344,10 @@ def main() -> int:
     bpy.ops.import_scene.gltf(filepath=str(args.source_glb))
 
     arm_obj = next((o for o in bpy.context.scene.objects if o.type == "ARMATURE"), None)
-    src_obj = max((o for o in bpy.context.scene.objects if o.type == "MESH"), key=lambda o: len(o.data.vertices))
-    if arm_obj is None:
-        raise RuntimeError("No armature found in Source GLB")
+    mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    if arm_obj is None or not mesh_objs:
+        raise RuntimeError("Source GLB must contain an Armature and at least one Mesh")
+    src_obj = max(mesh_objs, key=lambda o: len(o.data.vertices))
     # Clear active actions imported from glTF so NLA tracks drive poses cleanly
     if arm_obj.animation_data is not None:
         arm_obj.animation_data.action = None
@@ -379,55 +376,55 @@ def main() -> int:
     tmp_dir.mkdir(parents=True, exist_ok=True)
     idle_quads: list[tuple[Path, str]] = []
     flap_quads: list[tuple[Path, str]] = []
-
-    def _render_pair(obj: bpy.types.Object, tag: str, label: str) -> None:
-        if arm_obj.animation_data:
-            arm_obj.animation_data.action = None
-        if obj.data.shape_keys and obj.data.shape_keys.animation_data:
-            obj.data.shape_keys.animation_data.action = None
-        _activate_clip_at_frame(arm_obj, obj, "idle", 1)
-        p_idle = tmp_dir / f"{tag}_idle.png"
-        _render_view(cam_obj, (2.15, -2.55, 1.05), (0.00, -0.02, 0.78), 42.0, p_idle, 640, 480, 6.4)
-        idle_quads.append((p_idle, label))
-        _activate_clip_at_frame(arm_obj, obj, "attack_jump_flap", 17)
-        p_flap = tmp_dir / f"{tag}_flap.png"
-        _render_view(cam_obj, (1.75, -3.15, 1.42), (0.00, -0.02, 1.10), 40.0, p_flap, 640, 480, 6.4)
-        flap_quads.append((p_flap, label))
-
-    # 1. Render Source (4K) before downscaling textures for LODs
-    _render_pair(src_obj, "source", f"SOURCE {src_tris / 1000.0:.1f}K")
-    src_obj.hide_render = True
-    src_obj.hide_viewport = True
-
-    lod_specs = (
-        ("LOD0", "rooster_lod0_hero.glb", 22000, 2048, set(), 0.0),
-        ("LOD1", "rooster_lod1_gameplay.glb", 10000, 2048, set(), 0.0),
-        ("LOD2", "rooster_lod2_crowd.glb", 4200, 1024, set(), 0.0),
-    )
-
     report: dict[str, Any] = {"source_tris": src_tris, "source_mb": round(args.source_glb.stat().st_size / 1e6, 2), "lods": []}
-    for tag, fname, target_tris, tex_res, delim, pfac in lod_specs:
-        _downscale_packed_images(tex_res)
-        lod_obj = _build_lod_object(src_obj, arm_obj, src_bvh_data, src_morph_tracks, f"Rooster_{tag}", target_tris, delim, pfac)
-        out_glb = args.out_dir / fname
-        _export_single_lod_glb(arm_obj, lod_obj, out_glb)
-        if tag == "LOD0" and args.viewer_glb is not None:
-            args.viewer_glb.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(out_glb, args.viewer_glb)
-        tris = _count_tris(lod_obj)
-        _render_pair(lod_obj, tag.lower(), f"{tag} {tris / 1000.0:.1f}K")
-        report["lods"].append({
-            "lod": tag, "glb": str(out_glb), "tris": tris,
-            "reduction_pct": round((1.0 - tris / float(src_tris)) * 100.0, 1),
-            "size_mb": round(out_glb.stat().st_size / 1e6, 2), "tex_res": tex_res,
-        })
-        bpy.data.objects.remove(lod_obj, do_unlink=True)
-
     p_cmp_idle = args.out_dir / "lod_compare_idle_34.png"
     p_cmp_flap = args.out_dir / "lod_compare_attack_flap.png"
-    _compose_2x2(idle_quads, p_cmp_idle)
-    _compose_2x2(flap_quads, p_cmp_flap)
-    shutil.rmtree(tmp_dir, ignore_errors=True)
+    try:
+        def _render_pair(obj: bpy.types.Object, tag: str, label: str) -> None:
+            if arm_obj.animation_data:
+                arm_obj.animation_data.action = None
+            if obj.data.shape_keys and obj.data.shape_keys.animation_data:
+                obj.data.shape_keys.animation_data.action = None
+            _activate_clip_at_frame(arm_obj, obj, "idle", 1)
+            p_idle = tmp_dir / f"{tag}_idle.png"
+            _render_view(cam_obj, (2.15, -2.55, 1.05), (0.00, -0.02, 0.78), 42.0, p_idle, 640, 480, 6.4)
+            idle_quads.append((p_idle, label))
+            _activate_clip_at_frame(arm_obj, obj, "attack_jump_flap", 17)
+            p_flap = tmp_dir / f"{tag}_flap.png"
+            _render_view(cam_obj, (1.75, -3.15, 1.42), (0.00, -0.02, 1.10), 40.0, p_flap, 640, 480, 6.4)
+            flap_quads.append((p_flap, label))
+
+        # 1. Render Source (4K) before downscaling textures for LODs
+        _render_pair(src_obj, "source", f"SOURCE {src_tris / 1000.0:.1f}K")
+        src_obj.hide_render = True
+        src_obj.hide_viewport = True
+
+        lod_specs = (
+            ("LOD0", "rooster_lod0_hero.glb", 22000, 2048, set(), 0.0),
+            ("LOD1", "rooster_lod1_gameplay.glb", 10000, 2048, set(), 0.0),
+            ("LOD2", "rooster_lod2_crowd.glb", 4200, 1024, set(), 0.0),
+        )
+        for tag, fname, target_tris, tex_res, delim, pfac in lod_specs:
+            _downscale_packed_images(tex_res)
+            lod_obj = _build_lod_object(src_obj, arm_obj, src_bvh_data, src_morph_tracks, f"Rooster_{tag}", target_tris, delim, pfac)
+            out_glb = args.out_dir / fname
+            _export_single_lod_glb(arm_obj, lod_obj, out_glb)
+            if tag == "LOD0" and args.viewer_glb is not None:
+                args.viewer_glb.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(out_glb, args.viewer_glb)
+            tris = _count_tris(lod_obj)
+            _render_pair(lod_obj, tag.lower(), f"{tag} {tris / 1000.0:.1f}K")
+            report["lods"].append({
+                "lod": tag, "glb": str(out_glb), "tris": tris,
+                "reduction_pct": round((1.0 - tris / float(src_tris)) * 100.0, 1),
+                "size_mb": round(out_glb.stat().st_size / 1e6, 2), "tex_res": tex_res,
+            })
+            bpy.data.objects.remove(lod_obj, do_unlink=True)
+
+        _compose_2x2(idle_quads, p_cmp_idle)
+        _compose_2x2(flap_quads, p_cmp_flap)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
     report["compare_pngs"] = [str(p_cmp_idle), str(p_cmp_flap)]
     report["elapsed_s"] = round(time.time() - t0, 2)

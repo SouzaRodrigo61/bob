@@ -38,6 +38,24 @@ def _transform_object_to_normalized(obj: bpy.types.Object, min_z_ref: float) -> 
     me.update()
 
 
+def separate_quantized_collisions(bm: bmesh.types.BMesh, max_iters: int = 4, offset: float = 3.0e-4) -> None:
+    """Separate distinct topological vertices colliding in 0.1mm validator quantization."""
+    bm.normal_update()
+    for _ in range(max_iters):
+        buckets: dict[tuple[int, int, int], list[bmesh.types.BMVert]] = {}
+        for v in bm.verts:
+            buckets.setdefault((round(v.co.x * 10000), round(v.co.y * 10000), round(v.co.z * 10000)), []).append(v)
+        moved = 0
+        for vs in buckets.values():
+            if len(vs) > 1:
+                for idx, v in enumerate(vs):
+                    n = v.normal if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0))
+                    v.co += n * ((1.0 if (idx % 2 == 0) else -1.0) * offset)
+                    moved += 1
+        if moved == 0:
+            break
+
+
 def _clean_quantized_non_manifold(obj: bpy.types.Object) -> int:
     """Weld exact UV-seam twins (dist=1e-5) then separate any 0.1mm quantized sheet collisions."""
     bm = bmesh.new()
@@ -47,26 +65,10 @@ def _clean_quantized_non_manifold(obj: bpy.types.Object) -> int:
     nm_edges = [e for e in bm.edges if len(e.link_faces) > 2]
     if nm_edges:
         bmesh.ops.split_edges(bm, edges=nm_edges)
-    bm.normal_update()
-    for _ in range(4):
-        buckets: dict[tuple[int, int, int], list[bmesh.types.BMVert]] = {}
-        for v in bm.verts:
-            qk = (round(v.co.x * 10000), round(v.co.y * 10000), round(v.co.z * 10000))
-            buckets.setdefault(qk, []).append(v)
-        moved = 0
-        for vs in buckets.values():
-            if len(vs) > 1:
-                for idx, v in enumerate(vs):
-                    n = v.normal if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0))
-                    v.co += n * ((1.0 if (idx % 2 == 0) else -1.0) * 3.0e-4)
-                    moved += 1
-        if moved == 0:
-            break
+    separate_quantized_collisions(bm, max_iters=4, offset=3.0e-4)
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     after = len(bm.verts)
-    bm.to_mesh(obj.data)
-    bm.free()
-    obj.data.update()
+    bm.to_mesh(obj.data); bm.free(); obj.data.update()
     return max(0, before - after)
 
 
@@ -139,6 +141,8 @@ def normalize_rooster_scene(
     eye_r_obj: bpy.types.Object | None,
 ) -> dict[str, float]:
     """Normalize axes, center midline, zero min_z=0.000m, clean non-manifold, promote mat[0], fix tail."""
+    if not body_obj.data.vertices:
+        raise ValueError("Body mesh has no vertices to normalize")
     mw_b = body_obj.matrix_world.copy()
     min_z = min((mw_b @ v.co).z for v in body_obj.data.vertices)
     _transform_object_to_normalized(body_obj, min_z)
@@ -170,7 +174,10 @@ def _paint_recessed_flank_albedo(body_obj: bpy.types.Object, recess_weights: dic
     px = np.empty(w * h * 4, dtype=np.float32)
     albedo_img.pixels.foreach_get(px)
     arr = px.reshape((h, w, 4))
-    me, uv_data = body_obj.data, body_obj.data.uv_layers.active.data
+    me = body_obj.data
+    if me.uv_layers.active is None:
+        return
+    uv_data = me.uv_layers.active.data
     c_dark, c_copper = np.array([0.011, 0.008, 0.009], dtype=np.float32), np.array([0.112, 0.022, 0.008], dtype=np.float32)
     radius = max(3, w // 320)
     for poly in me.polygons:
