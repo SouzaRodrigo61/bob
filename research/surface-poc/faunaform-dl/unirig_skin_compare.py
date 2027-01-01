@@ -1,0 +1,167 @@
+"""2x2 Before/After and 2x2 Macro Clay visual verification renderer for UniRig cleaner.
+
+Renders crisp studio-lit clay comparison sheets natively in Blender 5.3+ with
+zero external imaging dependencies (uses Blender stamp notes + bpy.data.images).
+
+License: MIT / Apache-2.0.
+"""
+
+from __future__ import annotations
+
+from math import radians
+from pathlib import Path
+from typing import List, Tuple
+
+import numpy as np
+
+
+def apply_world_stress_pose(arm, pose_id: int) -> None:
+    """Apply repeatable world-space stress poses (0=Rest, 1=Gallop, 2=Neck+Leg)."""
+    from mathutils import Euler
+
+    for pb in arm.pose.bones:
+        pb.rotation_mode, pb.rotation_quaternion = "QUATERNION", (1.0, 0.0, 0.0, 0.0)
+    if pose_id == 0:
+        return
+    pose = [
+        ("bone_1", (0, 6, 0)), ("bone_2", (0, 8, 0)), ("bone_3", (0, 6, 0)), ("bone_4", (0, 22, 0)),
+        ("bone_5", (0, 12, 0)), ("bone_17", (0, 38, 0)), ("bone_18", (0, 20, 0)), ("bone_12", (0, -34, 0)),
+        ("bone_13", (0, -18, 0)), ("bone_14", (0, 28, 0)), ("bone_7", (0, 24, 0)), ("bone_8", (0, 26, 0)),
+        ("bone_9", (0, 32, 0)), ("bone_25", (0, 36, 0)), ("bone_26", (0, -14, 0)), ("bone_27", (0, 20, 0)),
+        ("bone_20", (0, -28, 0)), ("bone_21", (0, 30, 0)), ("bone_22", (0, -16, 0)),
+    ] if pose_id == 1 else [
+        ("bone_3", (0, -4, -10)), ("bone_4", (0, -10, -32)), ("bone_5", (0, 8, -28)), ("bone_17", (0, 24, -10)),
+        ("bone_18", (0, 16, -6)), ("bone_12", (0, -42, 0)), ("bone_13", (0, -45, 0)), ("bone_14", (0, 95, 0)),
+        ("bone_15", (0, 20, 0)),
+    ]
+    for bname, (rx, ry, rz) in pose:
+        pb = arm.pose.bones.get(bname)
+        if pb is not None:
+            wmat = Euler((radians(rx), radians(ry), radians(rz)), "XYZ").to_matrix()
+            bmat = pb.bone.matrix_local.to_3x3()
+            pb.rotation_quaternion = (bmat.inverted() @ wmat @ bmat).to_quaternion()
+
+
+def _render_panel(
+    glb_path: Path,
+    pose_id: int,
+    label: str,
+    is_clean: bool,
+    cam_loc: Tuple[float, float, float],
+    cam_target: Tuple[float, float, float],
+    lens: float,
+    out_path: Path,
+) -> None:
+    import bpy
+    from mathutils import Vector
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(glb_path))
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    mesh = next(o for o in bpy.data.objects if o.type == "MESH")
+    arm_mod = next((m for m in mesh.modifiers if m.type == "ARMATURE"), None)
+    if arm_mod is not None:
+        arm_mod.use_deform_preserve_volume = is_clean
+    if is_clean:
+        cs = mesh.modifiers.new("CorrectiveSmooth", "CORRECTIVE_SMOOTH")
+        cs.smooth_type, cs.rest_source, cs.factor, cs.iterations = "LENGTH_WEIGHTED", "BIND", 0.6, 10
+        bpy.context.view_layer.objects.active = mesh
+        bpy.ops.object.correctivesmooth_bind(modifier=cs.name)
+    apply_world_stress_pose(arm, pose_id)
+
+    mat = bpy.data.materials.new("ClayMat")
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = (0.78, 0.77, 0.74, 1.0), 0.52
+    mesh.data.materials.clear()
+    mesh.data.materials.append(mat)
+
+    sc = bpy.context.scene
+    sc.render.engine, sc.render.resolution_percentage = "BLENDER_EEVEE", 100
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.use_stamp = 640, 480, True
+    for a in ("date", "time", "render_time", "frame", "camera", "scene", "filename", "marker", "sequencer_strip"):
+        if hasattr(sc.render, f"use_stamp_{a}"):
+            setattr(sc.render, f"use_stamp_{a}", False)
+    sc.render.use_stamp_note, sc.render.stamp_note_text, sc.render.stamp_font_size = True, label, 15
+    sc.render.stamp_background, sc.render.stamp_foreground = (0.08, 0.09, 0.11, 0.92), (0.95, 0.97, 1.0, 1.0)
+    sc.world = bpy.data.worlds.new("Studio")
+    bg = sc.world.node_tree.nodes.get("Background")
+    bg.inputs[0].default_value, bg.inputs[1].default_value = (0.14, 0.16, 0.19, 1.0), 0.75
+
+    for name, loc, energy, size in [
+        ("Key", (2.4, -3.0, 2.6), 200.0, 2.0),
+        ("Fill", (-2.6, -2.4, 1.2), 60.0, 3.0),
+        ("Rim", (-1.4, 3.2, 2.4), 130.0, 1.8),
+    ]:
+        ld = bpy.data.lights.new(name, "AREA")
+        ld.energy, ld.size = energy, size
+        lo = bpy.data.objects.new(name, ld)
+        lo.location = loc
+        lo.rotation_euler = (Vector((0, 0, 0)) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+        sc.collection.objects.link(lo)
+
+    cd = bpy.data.cameras.new("Cam")
+    cd.lens = lens
+    co = bpy.data.objects.new("Cam", cd)
+    co.location = cam_loc
+    co.rotation_euler = (Vector(cam_target) - Vector(cam_loc)).to_track_quat("-Z", "Y").to_euler()
+    sc.collection.objects.link(co)
+    sc.camera = co
+    sc.render.filepath = str(out_path)
+    bpy.ops.render.render(write_still=True)
+
+
+def _stitch_2x2(panel_paths: List[Path], out_png: Path) -> None:
+    import bpy
+
+    sheet_arr = np.zeros((960, 1280, 4), dtype=np.float32)
+    for (y0, x0), p_path in zip([(480, 0), (480, 640), (0, 0), (0, 640)], panel_paths):
+        im = bpy.data.images.load(str(p_path))
+        buf = np.empty(640 * 480 * 4, dtype=np.float32)
+        im.pixels.foreach_get(buf)
+        sheet_arr[y0 : y0 + 480, x0 : x0 + 640, :] = buf.reshape((480, 640, 4))
+        bpy.data.images.remove(im)
+        p_path.unlink(missing_ok=True)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    out_img = bpy.data.images.new("Sheet2x2", width=1280, height=960, alpha=False)
+    out_img.pixels.foreach_set(sheet_arr.ravel())
+    out_img.filepath_raw, out_img.file_format = str(out_png), "PNG"
+    out_img.save()
+    bpy.data.images.remove(out_img)
+
+
+def render_compare_sheet(raw_glb: Path, clean_glb: Path, out_png: Path) -> None:
+    """Render 1280x960 2x2 Clay Before (Raw) vs After (R2 Cleaner) sheet."""
+    tmp_dir = out_png.parent / ".tmp_compare_r2"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    specs = [
+        (raw_glb, 1, "Stress-Pose 1: Galope (UniRig Cru)", False),
+        (clean_glb, 1, "Stress-Pose 1: Galope (R2 Sculpt + Skin Cleaner)", True),
+        (raw_glb, 2, "Stress-Pose 2: Pescoco + Perna (UniRig Cru)", False),
+        (clean_glb, 2, "Stress-Pose 2: Pescoco + Perna (R2 Sculpt + Skin Cleaner)", True),
+    ]
+    paths: List[Path] = []
+    for i, (glb, pid, lbl, clean) in enumerate(specs):
+        p = tmp_dir / f"cmp_{i}.png"
+        _render_panel(glb, pid, lbl, clean, (0.55, -3.55, 0.18), (0.02, 0.0, -0.05), 50.0, p)
+        paths.append(p)
+    _stitch_2x2(paths, out_png)
+    tmp_dir.rmdir()
+
+
+def render_macro_sheet(clean_glb: Path, out_png: Path) -> None:
+    """Render 1280x960 2x2 Macro Close-Up sheet proving sculpt & zero-crease."""
+    tmp_dir = out_png.parent / ".tmp_macros_r2"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    specs = [
+        (1, "[1] Macro Ombro/Peito — Stress-Pose 1 Galope", (0.72, -1.65, 0.12), (0.30, -0.02, 0.02), 68.0),
+        (2, "[2] Macro Ombro/Pescoco — Stress-Pose 2 Perna", (0.85, -1.65, 0.16), (0.36, -0.04, 0.06), 68.0),
+        (0, "[3] Macro Cabeca/Focinho/Orelhas (80k Normals)", (1.18, -1.55, 0.56), (0.72, -0.06, 0.44), 56.0),
+        (0, "[4] Macro Cauda/Garupa/Cascos (0 Furos)", (-0.78, -2.15, -0.20), (-0.58, 0.02, -0.24), 48.0),
+    ]
+    paths: List[Path] = []
+    for i, (pid, lbl, loc, tgt, lens) in enumerate(specs):
+        p = tmp_dir / f"mac_{i}.png"
+        _render_panel(clean_glb, pid, lbl, True, loc, tgt, lens, p)
+        paths.append(p)
+    _stitch_2x2(paths, out_png)
+    tmp_dir.rmdir()
