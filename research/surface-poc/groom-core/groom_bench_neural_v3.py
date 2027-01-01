@@ -173,53 +173,52 @@ class RealMeshConformalTractsProvider(DomainRuleProvider):
         return (0.14 + 0.38 * t, 0.06 + 0.14 * t, 0.025 + 0.018 * t)
 
     def tract_rows(self, mesh: BaseMeshData, spec: GroomPipeSpec) -> list[TractPrimitive]:
-        """Conformal 3-Layer Clump Tracts on neck hackles & dorsal saddle (0 chest/tail spikes!)."""
-        # Filter to body plumage only (neck hackle cape + upper saddle; tail & wing already sculpted 3D!)
-        plumage_mesh = BaseMeshData(positions=mesh.positions, normals=mesh.normals, uvs=mesh.uvs, part_tags=mesh.part_tags)
+        """Dense, imbricated conformal hackle cape with 1:1 surface color inheritance (0 loose confetti!)."""
+        # Strict anatomical mask: ONLY neck hackle cape & upper saddle mantle on Mat_Rooster_Plumage.
+        # Density = 0.0 on wingbar, dark breast, 3D tail, face, comb, wattles, and legs!
+        cape_mesh = BaseMeshData(positions=mesh.positions, normals=mesh.normals, uvs=mesh.uvs, part_tags=mesh.part_tags)
         for i in range(0, len(mesh.indices), 3):
             i0, i1, i2 = mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]
             if mesh.part_tags[i0] != "Mat_Rooster_Plumage":
                 continue
             p = mesh.positions[i0]
             n = mesh.normals[i0]
-            # Keep chest front smooth surface BSDF (ZERO spiked cards on chest!)
-            if p[2] > 0.04 and p[1] < 0.36 and n[2] > 0.22:
+            # Strict neck-cape / upper-mantle mask: excludes wingbar (y < 0.335), dark breast, face (y > 0.435), and tail (z < -0.025)
+            if p[1] < 0.338 or p[1] > 0.432 or p[2] < -0.020 or p[2] > 0.135:
                 continue
-            if p[1] < 0.24 or p[1] > 0.44 or p[2] < -0.10:
+            if p[1] < 0.375 and n[2] > 0.28:
                 continue
-            plumage_mesh.indices.extend((i0, i1, i2))
+            cape_mesh.indices.extend((i0, i1, i2))
 
-        samples = sample_poisson_disk_surface(plumage_mesh, r_min=0.015, max_samples=220, seed=29)
-        compute_knn_adaptive_scale(samples, k=4, overlap_factor=1.18, length_ratio=2.1, max_scale_ratio=1.5)
+        # High-density Poisson-Disk sampling -> continuous overlapping shingle cape (zero gaps / zero isolated tufts)
+        samples = sample_poisson_disk_surface(cape_mesh, r_min=0.0085, max_samples=420, seed=29)
+        compute_knn_adaptive_scale(samples, k=4, overlap_factor=1.55, length_ratio=2.35, max_scale_ratio=1.55)
 
         tracts: list[TractPrimitive] = []
-        for s in samples:
-            # Conformal laydown strictly hugging neck downward & saddle caudally (2-5 deg lift)
-            is_neck = (s.pos[1] > 0.33 and s.pos[2] > 0.01)
-            raw_d = (s.pos[0] * 0.20, -0.82, -0.55) if is_neck else (s.pos[0] * 0.22, -0.42, -0.88)
+        for idx, s in enumerate(samples):
+            raw_d = (s.pos[0] * 0.18, -0.84, -0.52)
             dn = raw_d[0] * s.normal[0] + raw_d[1] * s.normal[1] + raw_d[2] * s.normal[2]
             tx, ty, tz = raw_d[0] - s.normal[0] * dn, raw_d[1] - s.normal[1] * dn, raw_d[2] - s.normal[2] * dn
             tl = math.sqrt(tx * tx + ty * ty + tz * tz) + 1e-6
             caudal_t = (tx / tl, ty / tl, tz / tl)
 
-            if is_neck:
-                layer, tint, irid, arch = 0, (0.64, 0.26, 0.042), 0.02, 0.022
-            elif abs(s.pos[0]) > 0.045:
-                layer, tint, irid, arch = 1, (0.42, 0.13, 0.028), 0.04, 0.025
-            else:
-                layer, tint, irid, arch = 2, (0.52, 0.19, 0.034), 0.03, 0.028
+            # 1:1 color inheritance from underlying surface palette at root position (+/-4% natural variation)
+            base_rgb = self.palette(0, s.pos, s.normal, "Mat_Rooster_Plumage")
+            jitter = 0.96 + 0.08 * (((idx * 2654435761) & 0xFF) / 255.0)
+            tint = (base_rgb[0] * jitter, base_rgb[1] * jitter, base_rgb[2] * jitter)
+            layer = 0 if s.pos[1] > 0.39 else (1 if s.pos[1] > 0.36 else 2)
 
             tracts.append(TractPrimitive(
-                layer_id=layer * 10 + int((0.5 - s.pos[2]) * 20.0),
+                layer_id=layer * 10 + int((0.5 - s.pos[1]) * 40.0),
                 root=s.pos,
-                length=max(0.022, min(0.038, s.adaptive_length * 0.78)),
+                length=max(0.020, min(0.032, s.adaptive_length * 0.92)),
                 direction=caudal_t,
-                width=max(0.008, min(0.014, s.adaptive_width * 0.62)),
+                width=max(0.0085, min(0.0145, s.adaptive_width * 0.95)),
                 body_nrm=s.normal,
-                arch=arch,
+                arch=0.020,
                 tint=tint,
-                irid_strength=irid,
-                flex=0.30 + 0.08 * layer,
+                irid_strength=0.02,
+                flex=0.28 + 0.06 * layer,
             ))
         return tracts
 
@@ -296,7 +295,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         tr_shots = [
             ShotSpec("mode1_hero.png", (-1.18, 0.34, 0.30), (0.0, 0.28, 0.00), fov_deg=36.0, exposure=0.92),
             ShotSpec("mode1_trio.png", (-1.38, 0.35, 0.34), (0.0, 0.28, 0.01), fov_deg=38.0, exposure=0.92),
-            ShotSpec("mode1_closeup.png", (-0.48, 0.35, 0.22), (0.0, 0.32, 0.04), fov_deg=26.0, exposure=0.96),
+            ShotSpec("mode1_closeup.png", (-0.46, 0.37, 0.18), (0.0, 0.34, 0.03), fov_deg=26.0, exposure=0.96),
         ]
         tr_bin = work_dir / "mode1_tracts.bin"
         pack_scene_bin(tr_prov, tr_spec, tr_shots, tr_bin)

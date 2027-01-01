@@ -298,15 +298,17 @@ public float4 fs_ordered_tract(TractVSOut inp) : SV_Target {
     bool nv3 = (g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u;
     float micro_fiber = 0.5f + 0.5f * sin((uv.y * (nv3 ? 92.0f : 42.0f) - cx * (nv3 ? 42.0f : 18.0f)) * GROOM_PI);
     float tip_fade = nv3 ? smoothstep(1.0f, 0.64f, uv.y) : smoothstep(1.0f, 0.84f, uv.y);
-    float root_fade = nv3 ? smoothstep(0.04f, 0.30f, uv.y) : smoothstep(0.0f, 0.10f, uv.y);
+    float root_fade = nv3 ? smoothstep(0.0f, 0.22f, uv.y) : smoothstep(0.0f, 0.10f, uv.y);
     float alpha = saturate(smoothstep(1.0f, 0.60f + 0.06f * sin(uv.y * 44.0f + cx * 11.0f), cx) * tip_fade * root_fade);
     if (alpha < 0.01f) return float4(0.0f);
-    float3 N = gr_safe_norm(lerp(inp.geom_nrm, inp.body_nrm, 0.88f), inp.body_nrm), T = gr_safe_norm(inp.tang_spine, float3(0, -1, 0));
+    float nb_w = nv3 ? lerp(0.90f, 0.70f, uv.y) : 0.88f;
+    float3 N = gr_safe_norm(lerp(inp.geom_nrm, inp.body_nrm, nb_w), inp.body_nrm), T = gr_safe_norm(inp.tang_spine, float3(0, -1, 0));
     float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0, 0, 1)), L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
-    float3 albedo = inp.tint_meta.rgb * lerp(0.84f, 1.14f, uv.y) * lerp(0.92f, 1.08f, micro_fiber);
-    albedo = lerp(albedo, albedo * 1.16f + float3(0.015f), smoothstep(0.07f, 0.0f, cx) * 0.42f);
+    float3 albedo = inp.tint_meta.rgb * (nv3 ? (lerp(0.96f, 1.08f, uv.y) * lerp(0.95f, 1.05f, micro_fiber)) : (lerp(0.84f, 1.14f, uv.y) * lerp(0.92f, 1.08f, micro_fiber)));
+    albedo = lerp(albedo, albedo * 1.10f + float3(0.01f), smoothstep(0.07f, 0.0f, cx) * 0.35f);
     float dom_tr = gr_sample_dom_transmittance(g_dom_depth, g_dom_opacity, g_lin_samp, inp.light_clip, g_u.dom_z_params, g_u.optics_dual_sss.w);
-    float3 rad = gr_eval_dual_scattering(albedo, N, T, V, L, g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w, dom_tr, lerp(0.62f, 1.02f, smoothstep(0.0f, 0.45f, uv.y)), g_u.optics_marschner, g_u.optics_dual_sss, max(0.0f, inp.tint_meta.w), g_u.optics_micro_irid.w + uv.y * 0.35f);
+    float root_ao = nv3 ? lerp(0.22f, 1.00f, smoothstep(0.0f, 0.42f, uv.y)) : lerp(0.62f, 1.02f, smoothstep(0.0f, 0.45f, uv.y));
+    float3 rad = gr_eval_dual_scattering(albedo, N, T, V, L, g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w, dom_tr, root_ao, g_u.optics_marschner, g_u.optics_dual_sss, max(0.0f, inp.tint_meta.w), g_u.optics_micro_irid.w + uv.y * 0.35f);
     if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) rad += inp.light_res * (0.65f + 0.45f * (1.0f - dom_tr));
     return float4(gr_agx_tonemap(rad, g_u.camera_pos_exp.w), alpha);
 }
