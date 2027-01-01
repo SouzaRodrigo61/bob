@@ -326,7 +326,8 @@ def fit_material_autodiff(
         return loss_sum * inv_n, [x * inv_n for x in g]
 
     best_scale, best_sc_err = 1.0, 1e9
-    for cand_scale in (1.0, 2.0):
+    scale_cands = (1.0,) if mat_pipe.ARCHETYPES[archetype]["kind"] == "mod" else (1.0, 2.0)
+    for cand_scale in scale_cands:
         sample_base(cand_scale)
         mean_g = sum(base_arr[i].h_ao_cav_grad.w for i in range(total)) / total
         err = abs(math.log(max(mean_g, 1e-4)) - math.log(max(stats["grad_mean"] * 6.0, 1e-4))) + 0.35 * (cand_scale - 1.0)
