@@ -245,11 +245,15 @@ static void gr_eval_tract_vertex(
     float3 lift_n = gr_safe_norm(cross(spine, side_v), bn);
     if (dot(lift_n, bn) < 0.0f) { lift_n = -lift_n; side_v = -side_v; }
 
+    bool nv3 = (g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u;
     float3 sway_world = spine * dyn.disp_tbn.x + side_v * dyn.disp_tbn.y + bn * max(dyn.disp_tbn.z, 0.0f);
     float root_bury = ((g_u.counts.w & GROOM_FLAG_BURIED_ROOT) != 0u) ? 0.004f : 0.0f;
+    float conf_arch = nv3 ? clamp(arch, 0.01f, 0.07f) : arch;
     float3 p0 = -bn * root_bury;
-    float3 p1 = spine * (len_m * 0.50f) + lift_n * (len_m * arch * 0.16f + root_bury * 0.5f);
-    float3 p2 = spine * len_m + lift_n * (len_m * arch * 0.02f) + float3(0.0f, -len_m * abs(arch) * 0.22f, 0.0f);
+    float3 p1 = spine * (len_m * 0.50f) + lift_n * (len_m * conf_arch * 0.14f + root_bury * 0.85f);
+    float3 p2 = nv3
+              ? (spine * len_m + lift_n * (len_m * conf_arch * 0.04f))
+              : (spine * len_m + lift_n * (len_m * arch * 0.02f) + float3(0.0f, -len_m * abs(arch) * 0.22f, 0.0f));
     float omv = 1.0f - v;
     float3 center = (omv * omv) * p0 + (2.0f * omv * v) * p1 + (v * v) * p2 + sway_world * (v * v);
 
@@ -291,18 +295,19 @@ public TractVSOut vs_ordered_tract(uint vid : SV_VertexID, uint iid : SV_Instanc
 [shader("fragment")]
 public float4 fs_ordered_tract(TractVSOut inp) : SV_Target {
     float2 uv = inp.uv; float cx = abs(uv.x - 0.5f) * 2.0f;
-    float micro_fiber = 0.5f + 0.5f * sin((uv.y * 42.0f - cx * 18.0f) * GROOM_PI);
-    float tip_fade = ((g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u) ? smoothstep(1.0f, 0.68f, uv.y) : smoothstep(1.0f, 0.84f, uv.y);
-    float root_fade = ((g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u) ? smoothstep(0.04f, 0.30f, uv.y) : smoothstep(0.0f, 0.10f, uv.y);
-    float alpha = saturate(smoothstep(1.0f, 0.62f + 0.08f * sin(uv.y * 26.0f + cx * 7.0f), cx) * tip_fade * root_fade);
+    bool nv3 = (g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u;
+    float micro_fiber = 0.5f + 0.5f * sin((uv.y * (nv3 ? 92.0f : 42.0f) - cx * (nv3 ? 42.0f : 18.0f)) * GROOM_PI);
+    float tip_fade = nv3 ? smoothstep(1.0f, 0.64f, uv.y) : smoothstep(1.0f, 0.84f, uv.y);
+    float root_fade = nv3 ? smoothstep(0.04f, 0.30f, uv.y) : smoothstep(0.0f, 0.10f, uv.y);
+    float alpha = saturate(smoothstep(1.0f, 0.60f + 0.06f * sin(uv.y * 44.0f + cx * 11.0f), cx) * tip_fade * root_fade);
     if (alpha < 0.01f) return float4(0.0f);
     float3 N = gr_safe_norm(lerp(inp.geom_nrm, inp.body_nrm, 0.88f), inp.body_nrm), T = gr_safe_norm(inp.tang_spine, float3(0, -1, 0));
     float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0, 0, 1)), L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
-    float3 albedo = inp.tint_meta.rgb * lerp(0.84f, 1.14f, uv.y) * lerp(0.90f, 1.08f, micro_fiber);
-    albedo = lerp(albedo, albedo * 1.18f + float3(0.02f), smoothstep(0.09f, 0.0f, cx) * 0.45f);
+    float3 albedo = inp.tint_meta.rgb * lerp(0.84f, 1.14f, uv.y) * lerp(0.92f, 1.08f, micro_fiber);
+    albedo = lerp(albedo, albedo * 1.16f + float3(0.015f), smoothstep(0.07f, 0.0f, cx) * 0.42f);
     float dom_tr = gr_sample_dom_transmittance(g_dom_depth, g_dom_opacity, g_lin_samp, inp.light_clip, g_u.dom_z_params, g_u.optics_dual_sss.w);
     float3 rad = gr_eval_dual_scattering(albedo, N, T, V, L, g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w, dom_tr, lerp(0.62f, 1.02f, smoothstep(0.0f, 0.45f, uv.y)), g_u.optics_marschner, g_u.optics_dual_sss, max(0.0f, inp.tint_meta.w), g_u.optics_micro_irid.w + uv.y * 0.35f);
-    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) rad += inp.light_res * (0.55f + 0.45f * (1.0f - dom_tr));
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) rad += inp.light_res * (0.65f + 0.45f * (1.0f - dom_tr));
     return float4(gr_agx_tonemap(rad, g_u.camera_pos_exp.w), alpha);
 }
 
@@ -358,7 +363,8 @@ public StrandVSOut vs_strand_curve(uint vid : SV_VertexID, uint iid : SV_Instanc
 public float4 fs_strand_curve(StrandVSOut inp) : SV_Target {
     float cx = abs(inp.uv.x - 0.5f) * 2.0f;
     float sub_fiber = 0.55f + 0.45f * cos((inp.uv.x * 3.0f + inp.tint_clump.w) * 2.0f * GROOM_PI);
-    float alpha = saturate(smoothstep(1.0f, 0.55f, cx) * smoothstep(1.0f, 0.88f, inp.uv.y) * (0.72f + 0.28f * sub_fiber));
+    float root_soft = ((g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u) ? smoothstep(0.0f, 0.16f, inp.uv.y) : 1.0f;
+    float alpha = saturate(smoothstep(1.0f, 0.55f, cx) * smoothstep(1.0f, 0.88f, inp.uv.y) * root_soft * (0.72f + 0.28f * sub_fiber));
     if (alpha < 0.02f) return float4(0.0f);
     float3 N = gr_safe_norm(inp.nrm, float3(0, 1, 0)), T = gr_safe_norm(inp.tang, float3(0, -1, 0));
     float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0, 0, 1)), L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
