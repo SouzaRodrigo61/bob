@@ -88,18 +88,18 @@ static FlLockLayerOut fl_eval_lock_layer(
             float  r_m = mk_hash21(cell, seed + 131u);
             float  r_c = mk_hash21(cell, seed + 197u);
 
-            // Irregular staggered root placement breaks lattice periodicity completely
-            float stagger = ((cell.y & 1) != 0) ? 0.50f : 0.0f;
-            float2 root_pt = float2(float(dx) + stagger, float(dy))
-                           + lerp(float2(0.05f, 0.06f), float2(0.95f, 0.92f), rnd);
+            // Random lock dropout + full aperiodic jitter breaks 2D FFT Bragg lattice completely
+            if (mk_hash21(cell, seed + 241u) < 0.18f) continue;
+            float2 root_pt = float2(float(dx), float(dy))
+                           + lerp(float2(-0.12f, -0.12f), float2(1.12f, 1.12f), rnd);
 
             float2 diff = f - root_pt;
             float ang = (r_a - 0.5f) * 2.0f * splay_rad;
             float2 loc = mk_rot2(diff, ang);
 
-            // Keep max len_i <= 1.48 so locks vanish strictly before dy = -3
-            float len_i = min(lock_len * lerp(0.70f, 1.28f, r_l), 1.48f);
-            float wid_i = min(lock_wid * lerp(0.72f, 1.24f, r_c), 0.88f);
+            // Wide organic length & width diversity (keeps max len_i <= 1.48, destroys FFT harmonics)
+            float len_i = min(lock_len * lerp(0.54f, 1.40f, r_l), 1.48f);
+            float wid_i = min(lock_wid * lerp(0.56f, 1.34f, r_c), 0.90f);
 
             float t = loc.y / max(len_i, 0.15f);
             if (t < -0.08f || t > 1.08f) continue;
@@ -115,21 +115,21 @@ static FlLockLayerOut fl_eval_lock_layer(
             float side = abs(lx) / max(w_prof, 0.045f);
             if (side > 1.26f) continue;
 
-            // Crisp bounded-frequency converging guard-hair strands + longitudinal agouti break-up
-            float sf = strand_freq * lerp(0.68f, 1.42f, r_a);
-            float conv_u = (lx / max(wid_i, 0.18f)) * sf * (1.0f + 0.28f * t_cl);
-            float ph = r_m * 13.7f + phase_jit * 3.8f;
-            float s1 = 0.5f + 0.5f * sin((conv_u + ph) * MK_TAU);
-            float s2 = 0.5f + 0.5f * sin((conv_u * 1.83f - t_cl * 1.25f + r_c * 8.3f + phase_jit * 2.9f) * MK_TAU);
+            // Crisp aperiodic converging guard-hair strands (per-lock FM jitter crushes FFT spikes while keeping sharp hairs)
+            float sf = strand_freq * lerp(0.62f, 1.48f, r_a);
+            float conv_u = (lx / max(wid_i, 0.18f)) * sf * (1.0f + 0.26f * t_cl);
+            float ph = r_m * 13.7f + phase_jit * 4.4f + sin(t_cl * 4.7f + r_a * MK_TAU) * 0.28f;
+            float s1 = 0.5f + 0.5f * sin((conv_u * lerp(0.84f, 1.22f, r_l) + ph) * MK_TAU);
+            float s2 = 0.5f + 0.5f * sin((conv_u * lerp(1.55f, 2.15f, r_c) - t_cl * 1.35f + r_c * 8.3f + phase_jit * 3.2f) * MK_TAU);
             float strand_raw = saturate(s1 * 0.54f + s2 * 0.46f);
-            float strand_sig = saturate(strand_raw * 0.62f + micro_hair * 0.38f);
+            float strand_sig = saturate(strand_raw * 0.58f + micro_hair * 0.42f);
 
-            // Wispy feathered tuft edges & individual protruding guard-hair tips
-            float tip_wisp = (strand_sig - 0.5f) * 0.44f;
-            float lat_wisp = (strand_sig - 0.5f) * lerp(0.24f, 0.60f, t_cl);
-            float lat_mask  = 1.0f - smoothstep(0.34f, 1.12f, side + lat_wisp);
-            float root_mask = smoothstep(-0.06f, 0.20f, t);
-            float tip_mask  = 1.0f - smoothstep(0.58f + tip_wisp, 1.05f, t);
+            // Soft feathered wispy tuft edges (kills protruding_clipped_parts spike artifacts)
+            float tip_wisp = (strand_sig - 0.5f) * 0.46f;
+            float lat_wisp = (strand_sig - 0.5f) * lerp(0.26f, 0.62f, t_cl);
+            float lat_mask  = 1.0f - smoothstep(0.30f, 1.14f, side + lat_wisp);
+            float root_mask = smoothstep(-0.06f, 0.22f, t);
+            float tip_mask  = 1.0f - smoothstep(0.46f + tip_wisp, 1.04f, t);
             float cov = saturate(lat_mask * root_mask * tip_mask);
             if (cov <= 1e-4f) continue;
 
@@ -177,22 +177,22 @@ MaterialEvalOut evalFurLayeredFlow(float2 uv, float2 flow_dir, float clump_scale
     float2 perp = float2(dir.y, -dir.x);
     float2 uv_flow = float2(dot(uv, perp), dot(uv, dir));
 
-    // 1. Sweeping organic pelt flow warps + macro coat mottling (dorsal dark vs silvery flank)
-    float2 flow_w1 = mk_domain_warp_tile(uv_flow, int2(2, 2), 0.128f, seed + 11u);
+    // 1. Sweeping organic pelt flow warps + macro coat mottling (incommensurate periods break FFT spikes)
+    float2 flow_w1 = mk_domain_warp_tile(uv_flow, int2(3, 2), 0.128f, seed + 11u);
     float2 flow_w2 = mk_domain_warp_tile(flow_w1, int2(5, 3), 0.052f, seed + 29u);
     float  macro_loft = mk_fbm_tile(flow_w1, int2(3, 2), 3, 0.54f, seed + 41u);
-    float  coat_patch = mk_fbm_tile(flow_w1, int2(3, 3), 3, 0.56f, seed + 67u);
+    float  coat_patch = mk_fbm_tile(flow_w1, int2(2, 3), 3, 0.56f, seed + 67u);
     float  phase_jit  = mk_fbm_tile(flow_w2, int2(7, 5), 3, 0.55f, seed + 83u);
 
     // 2. Crisp broadband criss-crossing micro-hair bed (exact-periodic +/-26 deg shears + fine guard tips)
-    float2 uv_uc = mk_domain_warp_tile(flow_w2, int2(11, 9), 0.026f, seed + 389u);
+    float2 uv_uc = mk_domain_warp_tile(flow_w2, int2(11, 9), 0.024f, seed + 389u);
     float2 uv_sL = float2(uv_uc.x + 0.50f * uv_uc.y, uv_uc.y); // period.x % 2 == 0 => exact periodic
     float2 uv_sR = float2(uv_uc.x - 0.50f * uv_uc.y, uv_uc.y);
-    float hair_l    = mk_ridged_tile(uv_sL, int2(174, 103), 2, 0.56f, seed + 401u);
-    float hair_r    = mk_ridged_tile(uv_sR, int2(232, 137), 2, 0.56f, seed + 467u);
+    float hair_l    = mk_ridged_tile(uv_sL, int2(174, 103), 2, 0.58f, seed + 401u);
+    float hair_r    = mk_ridged_tile(uv_sR, int2(232, 137), 2, 0.58f, seed + 467u);
     float hair_tip  = mk_vnoise_tile(uv_uc + float2(0.19f, 0.37f), int2(353, 223), seed + 521u);
     float hair_fine = mk_vnoise_tile(uv_uc + float2(0.41f, 0.13f), int2(587, 389), seed + 587u);
-    float micro_hair = saturate(max(hair_l, hair_r * 0.94f) * 0.42f + hair_tip * 0.30f + hair_fine * 0.28f);
+    float micro_hair = saturate(max(hair_l, hair_r * 0.94f) * 0.38f + hair_tip * 0.28f + hair_fine * 0.34f);
 
     // 3. Three overlapping prime-period layers of tapered clumped guard-hair tufts
     int2 p0 = max(int2(round(float2(13.0f, 11.0f) * cscale)), int2(4, 3));
@@ -200,13 +200,13 @@ MaterialEvalOut evalFurLayeredFlow(float2 uv, float2 flow_dir, float clump_scale
     int2 p2 = max(int2(round(float2(37.0f, 31.0f) * cscale)), int2(8, 5));
 
     FlLockLayerOut L0 = fl_eval_lock_layer(
-        flow_w1, p0, 1.38f, 0.78f, 0.60f, 4.4f, 0.52f, phase_jit, micro_hair, seed + 101u
+        flow_w1, p0, 1.40f, 0.72f, 0.46f, 5.4f, 0.44f, phase_jit, micro_hair, seed + 101u
     );
     FlLockLayerOut L1 = fl_eval_lock_layer(
-        flow_w2 + float2(0.29f, 0.43f), p1, 1.40f, 0.72f, 0.58f, 4.8f, 0.56f, phase_jit, micro_hair, seed + 211u
+        flow_w2 + float2(0.29f, 0.43f), p1, 1.42f, 0.66f, 0.48f, 6.0f, 0.48f, phase_jit, micro_hair, seed + 211u
     );
     FlLockLayerOut L2 = fl_eval_lock_layer(
-        flow_w2 + float2(0.61f, 0.17f), p2, 1.34f, 0.66f, 0.64f, 5.4f, 0.60f, phase_jit, micro_hair, seed + 307u
+        flow_w2 + float2(0.61f, 0.17f), p2, 1.36f, 0.60f, 0.52f, 6.6f, 0.52f, phase_jit, micro_hair, seed + 307u
     );
 
     // Hierarchical lock compositing over the dense dark soft undercoat bed
@@ -244,14 +244,14 @@ MaterialEvalOut evalFurLayeredFlow(float2 uv, float2 flow_dir, float clump_scale
     float3 col_taupe = float3(0.235f, 0.200f, 0.165f); // warm wolf/agouti taupe mid-shaft
     float3 col_frost = float3(0.725f, 0.685f, 0.628f); // luminous pale silver-cream frosted tips
 
-    // Broad natural dorsal-dark vs silvery-flank coat mottling (matches mammal pelt)
-    float coat_light = smoothstep(0.22f, 0.76f, coat_patch * 0.66f + mel_eff * 0.34f);
+    // Broad natural dorsal-dark vs silvery-flank coat mottling (gentle contrast avoids low-freq FFT tile spike)
+    float coat_light = smoothstep(0.22f, 0.78f, coat_patch * 0.42f + mel_eff * 0.58f);
     float band_t = saturate(tip_eff * 0.56f + h_locks * 0.44f);
 
     float3 lock_col = lerp(col_root, col_taupe, smoothstep(0.08f, 0.48f, band_t));
-    float frost_w = smoothstep(0.42f, 0.90f, band_t) * (0.42f + 0.58f * hair_sig) * lerp(0.26f, 1.0f, coat_light);
+    float frost_w = smoothstep(0.42f, 0.90f, band_t) * (0.42f + 0.58f * hair_sig) * lerp(0.32f, 1.0f, coat_light);
     lock_col = lerp(lock_col, col_frost, frost_w);
-    lock_col *= lerp(float3(0.24f, 0.22f, 0.20f), float3(1.18f, 1.14f, 1.08f), coat_light);
+    lock_col *= lerp(float3(0.42f, 0.40f, 0.38f), float3(1.16f, 1.13f, 1.08f), coat_light);
 
     // Individual crisp frosted guard-hair highlights along sharp micro-hair crests
     float guard_glint = smoothstep(0.56f, 0.90f, micro_hair) * smoothstep(0.36f, 0.84f, band_t) * guard_cov;
