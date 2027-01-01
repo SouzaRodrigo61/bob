@@ -27,6 +27,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 GROOM_CORE_DIR = HERE.parent / "groom-core"
 MAT_CATALOG_ROOT = HERE.parent / "mat_pipe"
+MAT_NEURAL_DIR = HERE.parent / "mat-neural"
 for _p in (str(HERE), str(GROOM_CORE_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -208,39 +209,46 @@ def write_groom_unified_bin(
 
 
 def compile_unified_shaders_and_host(build_dir: Path) -> Dict[str, Path]:
-    """Compile all 3 Slang shaders (Metal + SPIR-V + HLSL SM 6.0) & unified host (-Wall -Wextra)."""
+    """Compile all 3 Slang shaders (Metal 3.2 + SPIR-V 1.5 + HLSL SM 6.6) & host (-Wall -Wextra)."""
     build_dir.mkdir(parents=True, exist_ok=True)
     n_sl = HERE / "faunaform_neural_eval.slang"
     r_sl = HERE / "faunaform_slang_render.slang"
     u_sl = HERE / "faunaform_unified_groom.slang"
-    inc = ["-I", str(GROOM_CORE_DIR)]
+    inc_nn = ["-I", str(MAT_NEURAL_DIR)]
+    inc_all = ["-I", str(GROOM_CORE_DIR), "-I", str(MAT_NEURAL_DIR)]
 
     n_mt, r_mt, u_mt = build_dir / "neural.metal", build_dir / "render.metal", build_dir / "unified.metal"
     n_ar, r_ar, u_ar = build_dir / "neural.air", build_dir / "render.air", build_dir / "unified.air"
     n_lb, r_lb, u_lb = build_dir / "neural.metallib", build_dir / "render.metallib", build_dir / "unified.metallib"
 
-    # Cross-API Slang compilation: Metal + SPIR-V + HLSL SM 6.0 (0 errors)
-    _run(["slangc", str(n_sl), "-target", "metal", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(n_mt)])
-    _run(["slangc", str(n_sl), "-target", "spirv", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(build_dir / "neural.spv")])
-    _run(["slangc", str(n_sl), "-target", "hlsl", "-profile", "sm_6_0", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(build_dir / "neural.hlsl")])
+    # Cross-API Slang compilation: Metal 3.2 (metallib_3_2) + SPIR-V 1.5 + HLSL SM 6.6 (0 errors, 0 #if)
+    n_entries = ["-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-entry", "cs_nnet_bake_3zone", "-stage", "compute"]
+    _run(["slangc", str(n_sl), *inc_nn, "-target", "metal", "-capability", "metallib_3_2", *n_entries, "-o", str(n_mt)])
+    _run(["slangc", str(n_sl), *inc_nn, "-target", "spirv", "-profile", "spirv_1_5", *n_entries, "-o", str(build_dir / "neural.spv")])
+    for entry in ("cs_faunaform_neural_eval", "cs_nnet_bake_3zone"):
+        _run(["slangc", str(n_sl), *inc_nn, "-target", "hlsl", "-profile", "sm_6_6", "-entry", entry, "-stage", "compute", "-o", str(build_dir / f"n_{entry}.hlsl")])
 
-    _run(["slangc", str(r_sl), "-target", "metal", "-o", str(r_mt)])
-    _run(["slangc", str(r_sl), "-target", "spirv", "-entry", "vs_fauna_mesh", "-stage", "vertex", "-entry", "fs_fauna_slang", "-stage", "fragment", "-o", str(build_dir / "render.spv")])
-    _run(["slangc", str(r_sl), "-target", "hlsl", "-profile", "sm_6_0", "-entry", "fs_fauna_slang", "-stage", "fragment", "-o", str(build_dir / "render.hlsl")])
+    r_entries = [
+        "-entry", "vs_studio_bg", "-stage", "vertex", "-entry", "fs_studio_bg", "-stage", "fragment",
+        "-entry", "vs_fauna_mesh", "-stage", "vertex", "-entry", "fs_fauna_slang", "-stage", "fragment",
+        "-entry", "vs_down_shell", "-stage", "vertex", "-entry", "fs_down_shell", "-stage", "fragment",
+    ]
+    _run(["slangc", str(r_sl), *inc_nn, "-target", "metal", "-capability", "metallib_3_2", *r_entries, "-o", str(r_mt)])
+    _run(["slangc", str(r_sl), *inc_nn, "-target", "spirv", "-profile", "spirv_1_5", "-entry", "vs_fauna_mesh", "-stage", "vertex", "-entry", "fs_fauna_slang", "-stage", "fragment", "-o", str(build_dir / "render.spv")])
+    _run(["slangc", str(r_sl), *inc_nn, "-target", "hlsl", "-profile", "sm_6_6", "-entry", "fs_fauna_slang", "-stage", "fragment", "-o", str(build_dir / "render.hlsl")])
 
-    _run(["slangc", str(u_sl), *inc, "-target", "metal", "-o", str(u_mt)])
-    _run(["slangc", str(u_sl), *inc, "-target", "spirv",
-          "-entry", "cs_unified_tract_groom", "-stage", "compute",
-          "-entry", "vs_unified_down_shell", "-stage", "vertex",
-          "-entry", "fs_unified_down_shell", "-stage", "fragment",
-          "-entry", "vs_unified_tract", "-stage", "vertex",
-          "-entry", "fs_unified_tract", "-stage", "fragment",
-          "-o", str(build_dir / "unified.spv")])
+    u_entries = [
+        "-entry", "cs_unified_tract_groom", "-stage", "compute",
+        "-entry", "vs_unified_down_shell", "-stage", "vertex", "-entry", "fs_unified_down_shell", "-stage", "fragment",
+        "-entry", "vs_unified_tract", "-stage", "vertex", "-entry", "fs_unified_tract", "-stage", "fragment",
+    ]
+    _run(["slangc", str(u_sl), *inc_all, "-target", "metal", "-capability", "metallib_3_2", *u_entries, "-o", str(u_mt)])
+    _run(["slangc", str(u_sl), *inc_all, "-target", "spirv", "-profile", "spirv_1_5", *u_entries, "-o", str(build_dir / "unified.spv")])
     for entry, stage in (("cs_unified_tract_groom", "compute"), ("fs_unified_down_shell", "fragment"), ("fs_unified_tract", "fragment")):
-        _run(["slangc", str(u_sl), *inc, "-target", "hlsl", "-profile", "sm_6_0", "-entry", entry, "-stage", stage, "-o", str(build_dir / f"u_{entry}.hlsl")])
+        _run(["slangc", str(u_sl), *inc_all, "-target", "hlsl", "-profile", "sm_6_6", "-entry", entry, "-stage", stage, "-o", str(build_dir / f"u_{entry}.hlsl")])
 
     for mt, ar, lb in ((n_mt, n_ar, n_lb), (r_mt, r_ar, r_lb), (u_mt, u_ar, u_lb)):
-        _run(["xcrun", "-sdk", "macosx", "metal", "-O2", "-c", str(mt), "-o", str(ar)])
+        _run(["xcrun", "-sdk", "macosx", "metal", "-std=metal3.2", "-O2", "-c", str(mt), "-o", str(ar)])
         _run(["xcrun", "-sdk", "macosx", "metallib", str(ar), "-o", str(lb)])
 
     host_bin = build_dir / "faunaform_unified_host"
@@ -314,6 +322,9 @@ def main() -> int:
     groom_bin = args.out_dir / "groom_unified.bin"
     write_groom_unified_bin(groom_w_bytes, anchors, eye_l, eye_r, by_sp["chick"], by_sp["rooster"], groom_bin)
 
+    rooster_nn = by_sp["rooster"].mat_nnet
+    if rooster_nn is None:
+        raise RuntimeError("Rooster .mat.pipe failed to resolve PR #137 .nnet weights")
     built = compile_unified_shaders_and_host(args.out_dir / "build")
     gpu_metrics_path = args.out_dir / "unified_gpu_metrics.json"
     _run([
@@ -323,16 +334,30 @@ def main() -> int:
         "--unified-lib", str(built["unified_lib"]),
         "--scene", str(scene_bin),
         "--groom", str(groom_bin),
+        "--nnet-skin", rooster_nn.skin_pores_path,
+        "--nnet-feather", rooster_nn.feather_layered_path,
+        "--nnet-podotheca", rooster_nn.avian_podotheca_path,
+        "--nnet-strength", str(rooster_nn.strength),
+        "--nnet-mip-fade", str(rooster_nn.mip_fade),
         "--out", str(args.showcase_dir),
         "--metrics", str(gpu_metrics_path),
     ])
     gpu_metrics = json.loads(gpu_metrics_path.read_text(encoding="utf-8"))
+    nnet_kb = round(rooster_nn.total_bytes / 1024.0, 2)
 
     summary = {
         "weights_kb": {
             "faunaform_shapedna_psd_kb": round(fauna_w_bytes / 1024.0, 2),
             "groom_neural_v3_kb": groom_manifest["total_kb"],
-            "total_unified_cc0_kb": round(fauna_w_bytes / 1024.0 + float(groom_manifest["total_kb"]), 2),
+            "pr137_nnet_surface_detail_kb": nnet_kb,
+            "total_unified_cc0_kb": round(fauna_w_bytes / 1024.0 + float(groom_manifest["total_kb"]) + nnet_kb, 2),
+        },
+        "pr137_nnet_zones": {
+            "strength": rooster_nn.strength,
+            "mip_fade": rooster_nn.mip_fade,
+            "unique_weights": list(rooster_nn.unique_weights),
+            "zone_weights": rooster_nn.zone_weights,
+            "total_bytes": rooster_nn.total_bytes,
         },
         "recipes_bytes": {
             r.species: {"fauna_pipe": r.recipe_bytes, "groom_pipe": r.groom_recipe_bytes}
@@ -344,7 +369,7 @@ def main() -> int:
         "training_faunaform": fauna_train,
         "training_groom_v3": groom_manifest["networks"],
         "gpu_1080p_4xmsaa": gpu_metrics,
-        "cross_api_slangc": "Metal + SPIR-V + HLSL SM 6.0 (0 errors)",
+        "cross_api_slangc": "Metal 3.2 (metallib_3_2) + SPIR-V 1.5 + HLSL SM 6.6 (0 errors, 0 #if)",
     }
     (args.out_dir / "unified_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))

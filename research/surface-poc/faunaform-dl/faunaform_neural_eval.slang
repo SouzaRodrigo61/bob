@@ -3,9 +3,11 @@
 // Evaluates BOTH Fauna-ShapeDNA-MLP 3x48 (6,198 params, 24.21 KB fp32) AND
 // Fauna-PSD-Correctives-MLP 3x32 (2,854 params, 11.15 KB fp32) + 4-Bone LBS
 // in < 0.30 ms @ 21,528 verts on Apple M4 Pro.
-// Targets: Metal MSL/AIR, Vulkan SPIR-V 1.5, D3D12 HLSL SM 6.0 (0 errors).
+// Targets: Metal 3.2 (metallib_3_2), Vulkan SPIR-V 1.5, D3D12 HLSL SM 6.6 (0 errors, 0 #if).
 // License: MIT / Apache-2.0 (100% clean-room, zero PNGs).
 // =============================================================================
+
+#include "../mat-neural/nnet_int8_decoder.slang"
 
 static const uint kShapeIn  = 24u;
 static const uint kShapeH   = 48u;
@@ -281,4 +283,35 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
     o.color0_prim  = float4(col0, v.zone_prim.w);
     o.canon_psdmag = float4(canon_out, psd_mag);
     g_out_verts[vid] = o;
+}
+
+// =============================================================================
+// PR #137 Live GPU 3-Zone .nnet Micro-Relief Evaluator (groupshared + dp4a)
+// Evaluates organic_skin_pores (0), feather_layered (1), avian_podotheca (2)
+// into VRAM-only Texture2DArray (ZERO PNGs, ZERO fragment register spill).
+// =============================================================================
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_nnet_bake_3zone(
+    uint3 tid : SV_DispatchThreadID,
+    uint3 gtid : SV_GroupThreadID,
+    StructuredBuffer<uint> g_nnet_bank,
+    RWTexture2DArray<float4> out_alb_rough,
+    RWTexture2DArray<float4> out_nrm_ao
+) {
+    uint slice = min(tid.z, 2u);
+    uint base_w = slice * NNET_TOTAL_WORDS;
+    uint local_tid = gtid.y * 8u + gtid.x;
+    for (uint i = local_tid; i < NNET_TOTAL_WORDS; i += 64u) {
+        gs_nnet_words[i] = g_nnet_bank[base_w + i];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint ow, oh, ol;
+    out_alb_rough.GetDimensions(ow, oh, ol);
+    if (tid.x >= ow || tid.y >= oh || slice >= ol) return;
+    float2 uv = (float2(tid.xy) + 0.5f) / float2(float(ow), float(oh));
+    NnetGsStore gs;
+    NnetMicroReliefOut mr = nnet_eval_micro_relief(gs, uv, 0.0f, 0.0f, float(slice) * 0.35f, 0.45f, 1.0f, 0.0f);
+    out_alb_rough[uint3(tid.xy, slice)] = float4(mr.delta_albedo, mr.delta_roughness);
+    out_nrm_ao[uint3(tid.xy, slice)]    = float4(mr.delta_normal_xy, mr.delta_ao, 0.0f);
 }

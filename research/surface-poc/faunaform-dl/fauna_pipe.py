@@ -12,9 +12,16 @@ import sys
 from typing import Dict, List, Tuple
 
 _GROOM_CORE_DIR = Path(__file__).resolve().parent.parent / "groom-core"
-if str(_GROOM_CORE_DIR) not in sys.path:
-    sys.path.insert(0, str(_GROOM_CORE_DIR))
+_MAT_PIPE_DIR = Path(__file__).resolve().parent.parent / "mat_pipe"
+for _d in (_GROOM_CORE_DIR, _MAT_PIPE_DIR):
+    if str(_d) not in sys.path:
+        sys.path.insert(0, str(_d))
 from groom_plugin_api import GroomPipeSpec, parse_groom_pipe  # noqa: E402
+from mat_pipe import (  # noqa: E402
+    SURFACE_POC_DIR as _SURFACE_POC_DIR,
+    parse_mat_pipe as _parse_mat_recipe_full,
+    validate_recipe as _validate_mat_recipe_full,
+)
 
 DNA_KEYS: Tuple[str, ...] = (
     "scale",
@@ -55,6 +62,18 @@ class MatZoneSpec:
 
 
 @dataclass(frozen=True)
+class MatNnetSpec:
+    strength: float
+    mip_fade: float
+    skin_pores_path: str
+    feather_layered_path: str
+    avian_podotheca_path: str
+    zone_weights: Dict[str, str | None] = field(default_factory=dict)
+    unique_weights: Tuple[str, ...] = ()
+    total_bytes: int = 0
+
+
+@dataclass(frozen=True)
 class FaunaRecipe:
     species: str
     template: str
@@ -71,6 +90,7 @@ class FaunaRecipe:
     mat_rough_bias: float = 0.0
     mat_iridescence: float = 0.0
     mat_zones: Dict[str, MatZoneSpec] = field(default_factory=dict)
+    mat_nnet: MatNnetSpec | None = None
     groom_recipe: str = ""
     groom_recipe_bytes: int = 0
     groom_spec: GroomPipeSpec | None = None
@@ -165,6 +185,39 @@ def parse_mat_pipe(mat_path: Path) -> Dict[str, object]:
     return res
 
 
+def resolve_mat_pipe_nnet(mat_path: Path) -> MatNnetSpec | None:
+    """Resolve PR #137 per-zone .nnet weights directly via mat_pipe.py (zero duplication)."""
+    contract = _validate_mat_recipe_full(_parse_mat_recipe_full(mat_path.read_text(encoding="utf-8")))
+    nd = contract.get("neural_detail")
+    if not nd:
+        return None
+    bindings = nd.get("zone_bindings") or []
+    zone_w: Dict[str, str | None] = {str(b["zone"]): b.get("weights") for b in bindings}
+    uniq = tuple(str(w) for w in (nd.get("unique_weights") or ()))
+    if not uniq and isinstance(nd.get("weights"), str) and nd["weights"].endswith(".nnet"):
+        uniq = (str(nd["weights"]),)
+
+    def _pick(token: str) -> str:
+        for rel in uniq:
+            if token in rel:
+                p = Path(rel) if Path(rel).is_absolute() else (_SURFACE_POC_DIR / rel)
+                if not p.is_file():
+                    raise FileNotFoundError(f"Resolved .nnet weight missing: {p}")
+                return str(p)
+        return ""
+
+    return MatNnetSpec(
+        strength=float(nd.get("strength", 0.35)),
+        mip_fade=float(nd.get("mip_fade", 1.0)),
+        skin_pores_path=_pick("organic_skin_pores_detail.nnet"),
+        feather_layered_path=_pick("feather_layered_detail.nnet"),
+        avian_podotheca_path=_pick("avian_podotheca_detail.nnet"),
+        zone_weights=zone_w,
+        unique_weights=uniq,
+        total_bytes=int(nd.get("total_nnet_bytes", 0)),
+    )
+
+
 def parse_fauna_pipe(path: Path, mat_catalog_root: Path | None = None) -> FaunaRecipe:
     """Parse a .fauna.pipe file (< 1 KB) and optionally resolve its .mat.pipe."""
     raw_bytes = path.read_bytes()
@@ -199,10 +252,13 @@ def parse_fauna_pipe(path: Path, mat_catalog_root: Path | None = None) -> FaunaR
     )
 
     mat_info: Dict[str, object] = {}
+    mat_nnet: MatNnetSpec | None = None
     if mat_catalog_root is not None:
         mp = mat_catalog_root / mat_rel
         if mp.exists():
             mat_info = parse_mat_pipe(mp)
+            if "neural_detail(" in mp.read_text(encoding="utf-8"):
+                mat_nnet = resolve_mat_pipe_nnet(mp)
 
     groom_rel = ""
     groom_bytes = 0
@@ -233,6 +289,7 @@ def parse_fauna_pipe(path: Path, mat_catalog_root: Path | None = None) -> FaunaR
         mat_rough_bias=float(mat_info.get("rough_bias", 0.0)),
         mat_iridescence=float(mat_info.get("iridescence", 0.0)),
         mat_zones=mat_info.get("zones", {}),  # type: ignore[arg-type]
+        mat_nnet=mat_nnet,
         groom_recipe=groom_rel,
         groom_recipe_bytes=groom_bytes,
         groom_spec=groom_spec,

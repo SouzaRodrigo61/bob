@@ -15,6 +15,7 @@ import struct
 import tempfile
 from types import SimpleNamespace
 import unittest
+import zlib
 
 import numpy as np
 
@@ -134,6 +135,37 @@ class TestUnifiedPipeline(unittest.TestCase):
             self.assertEqual(nw, TOTAL_BYTES // 4)
             self.assertEqual(nt, len(anchors))
             self.assertEqual(sc, 20)
+
+    def test_pr137_nnet_zone_resolution_and_crc32_validation(self) -> None:
+        recipes = load_all_recipes(HERE / "recipes", MAT_CATALOG)
+        rooster = {r.species: r for r in recipes}["rooster"]
+        nn = rooster.mat_nnet
+        self.assertIsNotNone(nn)
+        assert nn is not None
+        self.assertAlmostEqual(nn.strength, 0.35, places=4)
+        self.assertAlmostEqual(nn.mip_fade, 1.0, places=4)
+        self.assertEqual(nn.total_bytes, 3 * 2848)
+        self.assertEqual(len(nn.unique_weights), 3)
+        self.assertEqual(nn.zone_weights["crista_barbela"], "mat-neural/weights/organic_skin_pores_detail.nnet")
+        self.assertEqual(nn.zone_weights["pescoco_hackles"], "mat-neural/weights/feather_layered_detail.nnet")
+        self.assertEqual(nn.zone_weights["corpo_asa_cauda"], "mat-neural/weights/feather_layered_detail.nnet")
+        self.assertEqual(nn.zone_weights["pata_podoteca"], "mat-neural/weights/avian_podotheca_detail.nnet")
+        self.assertIsNone(nn.zone_weights["bico_corneo"])
+
+        for p_str in (nn.skin_pores_path, nn.feather_layered_path, nn.avian_podotheca_path):
+            raw = Path(p_str).read_bytes()
+            self.assertEqual(len(raw), 2848)
+            magic, ver, _flags, crc = struct.unpack_from("<4I", raw, 0)
+            self.assertEqual(magic, 0x54454E4E)
+            self.assertEqual(ver, 1)
+            self.assertEqual(crc, zlib.crc32(raw[16:]) & 0xFFFFFFFF)
+            d_in, d_h, d_out, loop_k, nblk, opt_o, aux_o, tot_w = struct.unpack_from("<8I", raw, 16)
+            self.assertEqual((d_in, d_h, d_out, nblk, opt_o, aux_o, tot_w), (16, 32, 8, 112, 684, 520, 712))
+            self.assertIn(loop_k, (2, 3))
+
+        for sl in ("faunaform_slang_render.slang", "faunaform_unified_groom.slang"):
+            txt = (HERE / sl).read_text(encoding="utf-8")
+            self.assertNotIn("#if", txt, f"Forbidden #if directive found in {sl}")
 
 
 if __name__ == "__main__":
