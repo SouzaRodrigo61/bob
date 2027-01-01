@@ -65,9 +65,9 @@ class MatZoneSpec:
 class MatNnetSpec:
     strength: float
     mip_fade: float
-    skin_pores_path: str
-    feather_layered_path: str
-    avian_podotheca_path: str
+    skin_pores_path: str | None
+    feather_layered_path: str | None
+    avian_podotheca_path: str | None
     zone_weights: Dict[str, str | None] = field(default_factory=dict)
     unique_weights: Tuple[str, ...] = ()
     total_bytes: int = 0
@@ -144,9 +144,10 @@ def _parse_first_string(body: str) -> str:
     return m.group(1)
 
 
-def parse_mat_pipe(mat_path: Path) -> Dict[str, object]:
+def parse_mat_pipe(mat_path: Path, text: str | None = None) -> Dict[str, object]:
     """Extract base tint, scale, iridescence, and optional zones from .mat.pipe."""
-    text = mat_path.read_text(encoding="utf-8")
+    if text is None:
+        text = mat_path.read_text(encoding="utf-8")
     res: Dict[str, object] = {
         "tint": (0.78, 0.45, 0.18),
         "scale": 1.2,
@@ -185,9 +186,10 @@ def parse_mat_pipe(mat_path: Path) -> Dict[str, object]:
     return res
 
 
-def resolve_mat_pipe_nnet(mat_path: Path) -> MatNnetSpec | None:
+def resolve_mat_pipe_nnet(mat_path: Path, text: str | None = None) -> MatNnetSpec | None:
     """Resolve PR #137 per-zone .nnet weights directly via mat_pipe.py (zero duplication)."""
-    contract = _validate_mat_recipe_full(_parse_mat_recipe_full(mat_path.read_text(encoding="utf-8")))
+    src = mat_path.read_text(encoding="utf-8") if text is None else text
+    contract = _validate_mat_recipe_full(_parse_mat_recipe_full(src))
     nd = contract.get("neural_detail")
     if not nd:
         return None
@@ -196,15 +198,18 @@ def resolve_mat_pipe_nnet(mat_path: Path) -> MatNnetSpec | None:
     uniq = tuple(str(w) for w in (nd.get("unique_weights") or ()))
     if not uniq and isinstance(nd.get("weights"), str) and nd["weights"].endswith(".nnet"):
         uniq = (str(nd["weights"]),)
+    require_all = bool(bindings)
 
-    def _pick(token: str) -> str:
+    def _pick(token: str) -> str | None:
         for rel in uniq:
             if token in rel:
                 p = Path(rel) if Path(rel).is_absolute() else (_SURFACE_POC_DIR / rel)
                 if not p.is_file():
                     raise FileNotFoundError(f"Resolved .nnet weight missing: {p}")
                 return str(p)
-        return ""
+        if require_all:
+            raise ValueError(f"Missing required .nnet weight matching '{token}' in {mat_path.name}")
+        return None
 
     return MatNnetSpec(
         strength=float(nd.get("strength", 0.35)),
@@ -256,9 +261,10 @@ def parse_fauna_pipe(path: Path, mat_catalog_root: Path | None = None) -> FaunaR
     if mat_catalog_root is not None:
         mp = mat_catalog_root / mat_rel
         if mp.exists():
-            mat_info = parse_mat_pipe(mp)
-            if "neural_detail(" in mp.read_text(encoding="utf-8"):
-                mat_nnet = resolve_mat_pipe_nnet(mp)
+            mat_text = mp.read_text(encoding="utf-8")
+            mat_info = parse_mat_pipe(mp, text=mat_text)
+            if "neural_detail(" in mat_text:
+                mat_nnet = resolve_mat_pipe_nnet(mp, text=mat_text)
 
     groom_rel = ""
     groom_bytes = 0

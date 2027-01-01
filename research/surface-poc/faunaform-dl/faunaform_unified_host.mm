@@ -13,15 +13,15 @@
 #include "../arena/arena_image.hpp"
 #include "faunaform_unified_io.hpp"
 #include <algorithm>
+#include <cerrno>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <string>
 #include <vector>
-
 namespace fs = std::filesystem;
-
 struct UnifiedCtx {
     id<MTLDevice> dev;
     id<MTLCommandQueue> q;
@@ -241,6 +241,13 @@ int main(int argc, const char** argv) {
     std::string nLibP, rLibP, uLibP, scP, grP, outDir, metP;
     std::string nnSkinP, nnFeathP, nnPodoP;
     float nnStrength = 0.35f, nnMipFade = 1.0f;
+    auto pf = [](const std::string& s, float& out) {
+        if (s.empty()) return false;
+        errno = 0; char* end = nullptr;
+        float v = std::strtof(s.c_str(), &end);
+        if (errno != 0 || end == s.c_str() || *end != '\0' || !std::isfinite(v) || v < 0.0f) return false;
+        out = v; return true;
+    };
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto nv = [&](std::string& d) { if (i + 1 >= argc) return false; d = argv[++i]; return true; };
@@ -252,8 +259,8 @@ int main(int argc, const char** argv) {
         else if (a == "--nnet-skin") { if (!nv(nnSkinP)) return 2; }
         else if (a == "--nnet-feather") { if (!nv(nnFeathP)) return 2; }
         else if (a == "--nnet-podotheca") { if (!nv(nnPodoP)) return 2; }
-        else if (a == "--nnet-strength") { std::string s; if (!nv(s)) return 2; nnStrength = std::stof(s); }
-        else if (a == "--nnet-mip-fade") { std::string s; if (!nv(s)) return 2; nnMipFade = std::stof(s); }
+        else if (a == "--nnet-strength") { std::string s; if (!nv(s) || !pf(s, nnStrength)) { std::cerr << "Invalid --nnet-strength\n"; return 2; } }
+        else if (a == "--nnet-mip-fade") { std::string s; if (!nv(s) || !pf(s, nnMipFade)) { std::cerr << "Invalid --nnet-mip-fade\n"; return 2; } }
         else if (a == "--out") { if (!nv(outDir)) return 2; }
         else if (a == "--metrics") { if (!nv(metP)) return 2; }
         else { std::cerr << "Unknown arg: " << a << "\n"; return 2; }
@@ -262,19 +269,15 @@ int main(int argc, const char** argv) {
         nnSkinP.empty() || nnFeathP.empty() || nnPodoP.empty()) return 2;
     fs::create_directories(outDir);
 
-    LoadedFaunaScene sc;
-    LoadedGroomUnified gr;
-    LoadedNnetBank nnBank;
+    LoadedFaunaScene sc; LoadedGroomUnified gr; LoadedNnetBank nnBank;
     if (!load_fauna_scene_bin(scP, sc) || !load_groom_unified_bin(grP, sc.hdr.num_verts, gr) ||
         !load_nnet_bank_bin(nnSkinP, nnFeathP, nnPodoP, nnBank)) return 3;
-
     id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
     if (!dev) return 1;
     NSError* err = nil;
     auto ldL = [&](const std::string& p) { return [dev newLibraryWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:p.c_str()]] error:&err]; };
     id<MTLLibrary> nLib = ldL(nLibP), rLib = ldL(rLibP), uLib = ldL(uLibP);
     if (!nLib || !rLib || !uLib) return 4;
-
     id<MTLComputePipelineState> cps_f = [dev newComputePipelineStateWithFunction:[nLib newFunctionWithName:@"cs_faunaform_neural_eval"] error:&err];
     id<MTLComputePipelineState> cps_n = [dev newComputePipelineStateWithFunction:[nLib newFunctionWithName:@"cs_nnet_bake_3zone"] error:&err];
     id<MTLComputePipelineState> cps_g = [dev newComputePipelineStateWithFunction:[uLib newFunctionWithName:@"cs_unified_tract_groom"] error:&err];
@@ -316,7 +319,6 @@ int main(int argc, const char** argv) {
     id<MTLBuffer> an_b = mkB(gr.anchors.data(), gr.anchors.size() * sizeof(UnifiedTractAnchorGPU));
     id<MTLBuffer> nn_b = mkB(nnBank.words.data(), nnBank.words.size() * sizeof(uint32_t));
     id<MTLCommandQueue> q = [dev newCommandQueue];
-
     MTLTextureDescriptor* ntd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:256 height:256 mipmapped:NO];
     ntd.textureType = MTLTextureType2DArray; ntd.arrayLength = 3;
     ntd.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead; ntd.storageMode = MTLStorageModePrivate;
@@ -325,6 +327,7 @@ int main(int argc, const char** argv) {
     sd.minFilter = MTLSamplerMinMagFilterLinear; sd.magFilter = MTLSamplerMinMagFilterLinear;
     sd.sAddressMode = MTLSamplerAddressModeRepeat; sd.tAddressMode = MTLSamplerAddressModeRepeat;
     id<MTLSamplerState> nn_samp = [dev newSamplerStateWithDescriptor:sd];
+    if (!nn_b || !nn_ar || !nn_na || !nn_samp) { std::cerr << "Failed to allocate Metal .nnet resources\n"; return 6; }
 
     // Live GPU groupshared+dp4a bake of all 3 PR #137 .nnet weights into VRAM-only Texture2DArray (0 PNG!)
     double nnet_bake_3zone_ms = 0.0;

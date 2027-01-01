@@ -270,6 +270,9 @@ static MaterialEvalOut eval_avian_mat_pipe(
     return o;
 }
 
+static float3 safe_normalize3(float3 v, float3 fallback) {
+    float l2 = dot(v, v); return (l2 > 1e-10f) ? (v * rsqrt(l2)) : fallback;
+}
 [shader("fragment")]
 float4 fs_fauna_slang(VSOut i) : SV_Target0 {
     float3 N = normalize(i.world_n);
@@ -328,10 +331,11 @@ float4 fs_fauna_slang(VSOut i) : SV_Target0 {
         albedo = saturate(albedo + ar.rgb * (albedo + float3(0.09f)));
         rough = clamp(rough + ar.a, 0.07f, 0.94f);
         ao = clamp(ao * (1.0f + na.z * ao_gain), 0.18f, 1.0f);
-        Np = normalize(Np + (T_barb * na.x + B_barb * na.y) * n_gain);
+        Np = safe_normalize3(Np + (T_barb * na.x + B_barb * na.y) * n_gain, Np);
         NnetSliceStore ns = { g_nnet_bank, nnet_slot * NNET_TOTAL_WORDS };
-        float3 L_k0 = normalize(u_ren.light_dir_sun.xyz);
-        NnetOpticsOut nop = nnet_eval_optics(ns, saturate(dot(Np, V)), saturate(dot(Np, L_k0)), dot(T_barb, normalize(L_k0 + V)), rough, (nnet_slot == 1u) ? 0.65f : 0.20f, nn_str);
+        float3 L_k0 = safe_normalize3(u_ren.light_dir_sun.xyz, float3(0.0f, 1.0f, 0.0f));
+        float3 H_k0 = safe_normalize3(L_k0 + V, Np);
+        NnetOpticsOut nop = nnet_eval_optics(ns, saturate(dot(Np, V)), saturate(dot(Np, L_k0)), dot(T_barb, H_k0), rough, (nnet_slot == 1u) ? 0.65f : 0.20f, nn_str);
         nn_spec = nop.delta_spec; nn_sheen = nop.delta_sheen;
     }
 

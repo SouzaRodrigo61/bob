@@ -323,8 +323,8 @@ def main() -> int:
     write_groom_unified_bin(groom_w_bytes, anchors, eye_l, eye_r, by_sp["chick"], by_sp["rooster"], groom_bin)
 
     rooster_nn = by_sp["rooster"].mat_nnet
-    if rooster_nn is None:
-        raise RuntimeError("Rooster .mat.pipe failed to resolve PR #137 .nnet weights")
+    if rooster_nn is None or not (rooster_nn.skin_pores_path and rooster_nn.feather_layered_path and rooster_nn.avian_podotheca_path):
+        raise RuntimeError("Rooster .mat.pipe failed to resolve all 3 PR #137 .nnet weights")
     built = compile_unified_shaders_and_host(args.out_dir / "build")
     gpu_metrics_path = args.out_dir / "unified_gpu_metrics.json"
     _run([
