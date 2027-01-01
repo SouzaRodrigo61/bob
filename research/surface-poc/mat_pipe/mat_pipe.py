@@ -294,7 +294,7 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
             _check_unit(z["piloerection"], "zone.piloerection"); _check_unit(z["style"], "zone.style")
     if recipe.neural_detail:
         nd = recipe.neural_detail
-        if not nd["weights"].endswith(".mat.nn"): raise ValueError(f"neural_detail.weights must end with .mat.nn: {nd['weights']!r}")
+        if not nd["weights"].endswith((".mat.nn", ".nnet")): raise ValueError(f"neural_detail.weights must end with .mat.nn or .nnet: {nd['weights']!r}")
         if not (0.0 <= nd["strength"] <= 2.0) or not (0.0 <= nd["mip_fade"] <= 4.0): raise ValueError(f"neural_detail strength/mip_fade out of range: {nd}")
         _check_unit(nd["mat_id"], "neural_detail.mat_id"); _check_unit(nd["sheen_id"], "neural_detail.sheen_id")
     effective_loose = round(pt["loose_grain"] * (1.0 - 0.85 * w["wetness"]), 6)
