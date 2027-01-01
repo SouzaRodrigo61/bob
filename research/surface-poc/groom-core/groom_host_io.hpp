@@ -38,6 +38,9 @@ struct GroomStrandGPU {
 struct GroomLocalDynGPU {
     simd::float4 disp_tbn;
 };
+struct GroomNeuralFieldGPU {
+    simd::float4 flow_len, clump_lift_pilo, light_res;
+};
 struct GroomProxyAnchorGPU {
     simd::uint4 tri_verts_en;
     simd::float4 bary_off, local_dir;
@@ -90,7 +93,7 @@ static inline bool load_groom_scene_bin(const std::string& path, LoadedGroomScen
         out.hdr.num_verts > kMaxVerts || out.hdr.num_indices > kMaxIndices ||
         out.hdr.num_tracts > kMaxPrims || out.hdr.num_strands > kMaxPrims ||
         out.hdr.num_shots > kMaxShots || out.hdr.num_proxy_anchors > kMaxProxyAnchors ||
-        out.hdr.num_mlp_floats > 65536u) {
+        out.hdr.num_mlp_floats > 98304u) {
         std::cerr << "Invalid or out-of-bounds scene counts\n";
         return false;
     }
@@ -177,7 +180,8 @@ static inline simd::float4x4 gr_ortho(float l, float r, float b, float t, float 
 }
 
 static inline GroomCoreUniformsGPU build_frame_uniforms(
-    const GroomSceneHeader& hdr, const GroomShotDesc& shot, uint32_t width, uint32_t height
+    const GroomSceneHeader& hdr, const GroomShotDesc& shot, uint32_t width, uint32_t height,
+    const std::vector<float>* mlp_weights = nullptr, uint32_t flags_mask = 0xFFFFFFFFu
 ) {
     GroomCoreUniformsGPU u{};
     simd::float3 eye = shot.cam_pos_exp.xyz;
@@ -216,7 +220,11 @@ static inline GroomCoreUniformsGPU build_frame_uniforms(
                         : hdr.wind_params;
     u.dom_z_params = hdr.dom_z_params;
     uint32_t prim_cnt = (hdr.mode == 1u) ? hdr.num_tracts : ((hdr.mode == 2u) ? hdr.num_strands : 0u);
-    uint32_t flags = ((hdr.num_mlp_floats >= 64u) ? 1u : 0u) | ((hdr.num_proxy_anchors > 0u) ? 2u : 0u);
+    bool is_neural_v3 = (mlp_weights != nullptr && mlp_weights->size() >= 16u && std::fabs((*mlp_weights)[0] - 3003.0f) < 0.5f);
+    uint32_t flags = ((hdr.num_mlp_floats >= 64u && !is_neural_v3) ? 1u : 0u)
+                   | ((hdr.num_proxy_anchors > 0u) ? 2u : 0u)
+                   | (is_neural_v3 ? (4u | 8u | 16u | 32u | 64u) : 0u);
+    flags &= flags_mask;
     u.counts = simd::make_uint4(hdr.mode, hdr.shell_count, prim_cnt, flags);
     u.proxy_counts = simd::make_uint4(hdr.num_proxy_anchors, hdr.num_verts, hdr.num_indices, 0u);
     return u;

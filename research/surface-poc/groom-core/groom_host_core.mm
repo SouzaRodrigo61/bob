@@ -15,7 +15,7 @@ namespace fs = std::filesystem;
 static void bind_common_buffers(
     id<MTLRenderCommandEncoder> re, const GroomCoreUniformsGPU& u,
     id<MTLBuffer> vBuf, id<MTLBuffer> iBuf, id<MTLBuffer> tBuf,
-    id<MTLBuffer> sBuf, id<MTLBuffer> mBuf, id<MTLBuffer> dBuf, id<MTLBuffer> pBuf,
+    id<MTLBuffer> sBuf, id<MTLBuffer> mBuf, id<MTLBuffer> dBuf, id<MTLBuffer> pBuf, id<MTLBuffer> fBuf,
     id<MTLTexture> domDep, id<MTLTexture> domOp, id<MTLSamplerState> samp
 ) {
     [re setVertexBytes:&u length:sizeof(u) atIndex:0];
@@ -26,6 +26,7 @@ static void bind_common_buffers(
     [re setVertexBuffer:mBuf offset:0 atIndex:5];
     [re setVertexBuffer:dBuf offset:0 atIndex:6];
     [re setVertexBuffer:pBuf offset:0 atIndex:7];
+    [re setVertexBuffer:fBuf offset:0 atIndex:8];
 
     [re setFragmentBytes:&u length:sizeof(u) atIndex:0];
     [re setFragmentBuffer:vBuf offset:0 atIndex:1];
@@ -35,6 +36,7 @@ static void bind_common_buffers(
     [re setFragmentBuffer:mBuf offset:0 atIndex:5];
     [re setFragmentBuffer:dBuf offset:0 atIndex:6];
     [re setFragmentBuffer:pBuf offset:0 atIndex:7];
+    [re setFragmentBuffer:fBuf offset:0 atIndex:8];
     if (domDep) [re setFragmentTexture:domDep atIndex:0];
     if (domOp)  [re setFragmentTexture:domOp  atIndex:1];
     [re setFragmentSamplerState:samp atIndex:0];
@@ -43,6 +45,7 @@ static void bind_common_buffers(
 int main(int argc, const char** argv) {
 @autoreleasepool {
     std::string libPath, scenePath, outDir, metricsPath;
+    uint32_t flagsMask = 0xFFFFFFFFu;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--compose-strip" && i + 3 < argc) {
@@ -67,6 +70,7 @@ int main(int argc, const char** argv) {
         else if (a == "--scene") scenePath = argv[++i];
         else if (a == "--out") outDir = argv[++i];
         else if (a == "--metrics") metricsPath = argv[++i];
+        else if (a == "--flags-mask") flagsMask = (uint32_t)std::strtoul(argv[++i], nullptr, 0);
     }
     if (libPath.empty() || scenePath.empty() || outDir.empty()) {
         std::cerr << "Usage: groom_host_core --lib <metallib> --scene <scene.bin> --out <dir> [--metrics <json>]\n";
@@ -118,6 +122,7 @@ int main(int argc, const char** argv) {
         return p;
     };
 
+    id<MTLComputePipelineState> psoField    = mkC(@"cs_groom_neural_field");
     id<MTLComputePipelineState> psoDyn      = mkC(@"cs_groom_local_dynamics");
     id<MTLRenderPipelineState>  psoDomDep   = mkR(@"vs_dom_depth_base", nil, MTLPixelFormatInvalid, 1, BlendMode::Opaque, true);
     id<MTLRenderPipelineState>  psoDomShell = mkR(@"vs_dom_accum_shell", @"fs_dom_accum", MTLPixelFormatRGBA16Float, 1, BlendMode::Additive, false);
@@ -157,6 +162,7 @@ int main(int argc, const char** argv) {
     id<MTLBuffer> pBuf = mkBuf(sc.proxy_anchors.data(), sc.proxy_anchors.size() * sizeof(GroomProxyAnchorGPU));
     uint32_t dynCount = std::max(1u, std::max(sc.hdr.num_tracts, sc.hdr.num_strands));
     id<MTLBuffer> dBuf = [dev newBufferWithLength:(size_t)dynCount * sizeof(GroomLocalDynGPU) options:MTLResourceStorageModePrivate];
+    id<MTLBuffer> fBuf = [dev newBufferWithLength:(size_t)std::max(1u, sc.hdr.num_verts) * sizeof(GroomNeuralFieldGPU) options:MTLResourceStorageModePrivate];
 
     auto mkTex = [&](MTLPixelFormat fmt, uint32_t w, uint32_t h, NSUInteger scnt, MTLTextureUsage u, MTLStorageMode sm) {
         MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
@@ -168,24 +174,45 @@ int main(int argc, const char** argv) {
     id<MTLTexture> domOp  = mkTex(MTLPixelFormatRGBA16Float,  kDomSize, kDomSize, 1, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
     id<MTLCommandQueue> q = [dev newCommandQueue];
 
+    auto encode_field = [&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU& u) {
+        if ((u.counts.w & 8u) == 0u || sc.hdr.num_verts == 0u) return;
+        id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+        [ce setComputePipelineState:psoField];
+        [ce setBytes:&u length:sizeof(u) atIndex:0];
+        [ce setBuffer:vBuf offset:0 atIndex:1];
+        [ce setBuffer:iBuf offset:0 atIndex:2];
+        [ce setBuffer:tBuf offset:0 atIndex:3];
+        [ce setBuffer:sBuf offset:0 atIndex:4];
+        [ce setBuffer:mBuf offset:0 atIndex:5];
+        [ce setBuffer:dBuf offset:0 atIndex:6];
+        [ce setBuffer:pBuf offset:0 atIndex:7];
+        [ce setBuffer:fBuf offset:0 atIndex:8];
+        [ce setBuffer:fBuf offset:0 atIndex:9];
+        [ce dispatchThreads:MTLSizeMake(sc.hdr.num_verts, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        [ce endEncoding];
+    };
+    auto encode_dyn = [&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU& u) {
+        if (u.counts.z == 0u) return;
+        id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+        [ce setComputePipelineState:psoDyn];
+        [ce setBytes:&u length:sizeof(u) atIndex:0];
+        [ce setBuffer:vBuf offset:0 atIndex:1];
+        [ce setBuffer:iBuf offset:0 atIndex:2];
+        [ce setBuffer:tBuf offset:0 atIndex:3];
+        [ce setBuffer:sBuf offset:0 atIndex:4];
+        [ce setBuffer:mBuf offset:0 atIndex:5];
+        [ce setBuffer:dBuf offset:0 atIndex:6];
+        [ce setBuffer:pBuf offset:0 atIndex:7];
+        [ce setBuffer:fBuf offset:0 atIndex:8];
+        [ce setBuffer:dBuf offset:0 atIndex:10];
+        [ce dispatchThreads:MTLSizeMake(u.counts.z, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        [ce endEncoding];
+    };
+
     auto encode_frame = [&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU& u,
                             id<MTLTexture> msaaCol, id<MTLTexture> msaaDep, id<MTLTexture> resCol) {
-        // 1. Local-frame (T, B, N) dynamics compute pass
-        if (u.counts.z > 0u) {
-            id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
-            [ce setComputePipelineState:psoDyn];
-            [ce setBytes:&u length:sizeof(u) atIndex:0];
-            [ce setBuffer:vBuf offset:0 atIndex:1];
-            [ce setBuffer:iBuf offset:0 atIndex:2];
-            [ce setBuffer:tBuf offset:0 atIndex:3];
-            [ce setBuffer:sBuf offset:0 atIndex:4];
-            [ce setBuffer:mBuf offset:0 atIndex:5];
-            [ce setBuffer:dBuf offset:0 atIndex:6];
-            [ce setBuffer:pBuf offset:0 atIndex:7];
-            [ce setBuffer:dBuf offset:0 atIndex:8];
-            [ce dispatchThreads:MTLSizeMake(u.counts.z, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
-            [ce endEncoding];
-        }
+        encode_field(cb, u);
+        encode_dyn(cb, u);
         // 2. DOM Pass A: Light-space front depth
         {
             MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -196,7 +223,7 @@ int main(int argc, const char** argv) {
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
             [re setDepthStencilState:dsWrite];
             [re setRenderPipelineState:psoDomDep];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, nil, nil, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, fBuf, nil, nil, linSamp);
             [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sc.hdr.num_indices];
             [re endEncoding];
         }
@@ -208,7 +235,7 @@ int main(int argc, const char** argv) {
             rp.colorAttachments[0].storeAction = MTLStoreActionStore;
             rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, nil, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, fBuf, domDep, nil, linSamp);
             if (sc.hdr.mode == 0u && sc.hdr.shell_count > 0u) {
                 [re setRenderPipelineState:psoDomShell];
                 [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sc.hdr.num_indices instanceCount:std::min(sc.hdr.shell_count, 4u)];
@@ -234,7 +261,7 @@ int main(int argc, const char** argv) {
             rp.depthAttachment.clearDepth = 1.0;
 
             id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
-            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, domDep, domOp, linSamp);
+            bind_common_buffers(re, u, vBuf, iBuf, tBuf, sBuf, mBuf, dBuf, pBuf, fBuf, domDep, domOp, linSamp);
             // Sky + Ground
             [re setDepthStencilState:dsOff];
             [re setRenderPipelineState:psoSky];
@@ -272,7 +299,7 @@ int main(int argc, const char** argv) {
     std::vector<uint8_t> rgba((size_t)kShotW * kShotH * 4);
 
     for (const auto& shot : sc.shots) {
-        GroomCoreUniformsGPU u = build_frame_uniforms(sc.hdr, shot, kShotW, kShotH);
+        GroomCoreUniformsGPU u = build_frame_uniforms(sc.hdr, shot, kShotW, kShotH, &sc.mlp_weights, flagsMask);
         id<MTLCommandBuffer> cb = [q commandBuffer];
         encode_frame(cb, u, sCol, sDep, sRes);
         [cb commit]; [cb waitUntilCompleted];
@@ -280,39 +307,53 @@ int main(int argc, const char** argv) {
         save_rgba_png((fs::path(outDir) / shot.name).string(), rgba.data(), kShotW, kShotH);
     }
 
-    // 1080p 4x MSAA steady-state GPU benchmark (12 warmup + 40 timed frames)
+    // 1080p 4x MSAA steady-state GPU benchmark + per-MLP breakdown (12 warmup + 40 timed frames)
     if (!metricsPath.empty() && !sc.shots.empty()) {
         id<MTLTexture> bCol = mkTex(MTLPixelFormatRGBA8Unorm, kBenchW, kBenchH, 4, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
         id<MTLTexture> bDep = mkTex(MTLPixelFormatDepth32Float, kBenchW, kBenchH, 4, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
         id<MTLTexture> bRes = mkTex(MTLPixelFormatRGBA8Unorm, kBenchW, kBenchH, 1, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
-        GroomCoreUniformsGPU bu = build_frame_uniforms(sc.hdr, sc.shots[0], kBenchW, kBenchH);
-        std::vector<double> times;
-        times.reserve(40);
-        for (int f = 0; f < 52; ++f) {
-            bu.camera_fwd_time.w = (float)f * 0.01667f;
-            id<MTLCommandBuffer> cb = [q commandBuffer];
-            encode_frame(cb, bu, bCol, bDep, bRes);
-            [cb commit];
-            [cb waitUntilCompleted];
-            if (f >= 12) times.push_back((cb.GPUEndTime - cb.GPUStartTime) * 1000.0);
+        GroomCoreUniformsGPU bu = build_frame_uniforms(sc.hdr, sc.shots[0], kBenchW, kBenchH, &sc.mlp_weights, flagsMask);
+        auto bench_med = [&](auto fn) -> std::pair<double, double> {
+            std::vector<double> ts; ts.reserve(40);
+            for (int f = 0; f < 52; ++f) {
+                bu.camera_fwd_time.w = (float)f * 0.01667f;
+                id<MTLCommandBuffer> cb = [q commandBuffer];
+                fn(cb, bu);
+                [cb commit]; [cb waitUntilCompleted];
+                if (f >= 12) ts.push_back((cb.GPUEndTime - cb.GPUStartTime) * 1000.0);
+            }
+            std::sort(ts.begin(), ts.end());
+            return {ts[ts.size() / 2], ts[(size_t)(ts.size() * 0.95)]};
+        };
+        auto [med, p95] = bench_med([&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU& u) { encode_frame(cb, u, bCol, bDep, bRes); });
+        double field_ms = ((bu.counts.w & 8u) != 0u) ? bench_med([&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU& u) { encode_field(cb, u); }).first : 0.0;
+        double dyn_ms = ((bu.counts.w & 16u) != 0u && bu.counts.z > 0u) ? bench_med([&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU& u) { encode_dyn(cb, u); }).first : 0.0;
+        double light_ms = 0.0;
+        if ((bu.counts.w & 32u) != 0u) {
+            GroomCoreUniformsGPU bu_nl = bu;
+            bu_nl.counts.w &= ~32u;
+            double med_nl = bench_med([&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU&) { encode_frame(cb, bu_nl, bCol, bDep, bRes); }).first;
+            light_ms = std::max(0.0, med - med_nl);
         }
-        std::sort(times.begin(), times.end());
-        double med = times[times.size() / 2];
-        double p95 = times[(size_t)(times.size() * 0.95)];
         std::ofstream mf(metricsPath);
         mf << std::fixed << std::setprecision(4)
            << "{\n"
            << "  \"mode\": " << sc.hdr.mode << ",\n"
            << "  \"gpu\": \"" << dev.name.UTF8String << "\",\n"
            << "  \"resolution\": \"1920x1080 4xMSAA\",\n"
+           << "  \"neural_v3\": " << (((bu.counts.w & 4u) != 0u) ? "true" : "false") << ",\n"
            << "  \"median_ms\": " << med << ",\n"
            << "  \"p95_ms\": " << p95 << ",\n"
+           << "  \"field_mlp_ms\": " << field_ms << ",\n"
+           << "  \"dynamics_mlp_ms\": " << dyn_ms << ",\n"
+           << "  \"light_mlp_ms\": " << light_ms << ",\n"
            << "  \"fps\": " << (med > 1e-6 ? 1000.0 / med : 0.0) << ",\n"
            << "  \"verts\": " << sc.hdr.num_verts << ",\n"
            << "  \"tris\": " << (sc.hdr.num_indices / 3u) << ",\n"
            << "  \"shells\": " << sc.hdr.shell_count << ",\n"
            << "  \"tracts\": " << sc.hdr.num_tracts << ",\n"
-           << "  \"strands\": " << sc.hdr.num_strands << "\n"
+           << "  \"strands\": " << sc.hdr.num_strands << ",\n"
+           << "  \"mlp_kb\": " << ((double)sc.hdr.num_mlp_floats * 4.0 / 1024.0) << "\n"
            << "}\n";
     }
     return 0;

@@ -1,0 +1,16 @@
+// Plumb Neural Groom v3 — Mode 2: Continuous 1D Strands + Anti-Clip Dynamics (Zero PNG)
+groom("neural_v3_strands")
+  |> mode = "strand_curves"
+  |> neural_v3 = true
+  |> neural_gains = (0.80, 1.0, 0.92)
+  |> freeze = true
+  |> generator = poisson_disk(r_min=0.012, density=1.0, seed=42)
+  |> deformer_stack = [Guide(strength=0.75, k=4), Parting(axis="x", offset=-0.008, spread=0.022), Clump(clump_strength=0.68, clump_radius=0.038), Noise(freq=18.0, amp=0.007), Curl(freq=2.2, amp=0.011), Children(count=6, radius=0.011), Trim(min_scale=0.82, max_scale=1.0, zone_axis="y"), LocalDynamics(flex=0.78, stiffness=0.25, damping=0.28)]
+  |> shell_count = 0
+  |> marschner = (0.46, 0.28, 0.34, 0.28)
+  |> dual_sss = (0.54, 0.30, 0.36, 1.55)
+  |> micro_irid = (48.0, 0.0, 0.0, 0.15)
+  |> wind_params = (0.024, -0.004, -0.016, 2.1)
+  |> dom_z_params = (0.042, 0.002, 0.012, 0.0)
+  |> light_dir_sun = (0.56, 0.70, 0.44, 1.98)
+  |> light_col_amb = (1.04, 0.96, 0.88, 0.64)

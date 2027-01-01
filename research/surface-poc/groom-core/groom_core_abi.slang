@@ -13,6 +13,25 @@ public static const uint GROOM_MODE_STRAND_CURVES     = 2u;
 public static const uint GROOM_MAX_SHELLS = 32u;
 public static const float GROOM_PI = 3.14159265358979323846f;
 
+// Feature flags packed into GroomCoreUniforms.counts.w
+public static const uint GROOM_FLAG_LEGACY_MLP    = 1u;
+public static const uint GROOM_FLAG_PROXY_CAGE    = 2u;
+public static const uint GROOM_FLAG_NEURAL_V3     = 4u;
+public static const uint GROOM_FLAG_NEURAL_FIELD  = 8u;
+public static const uint GROOM_FLAG_NEURAL_DYN    = 16u;
+public static const uint GROOM_FLAG_NEURAL_LIGHT  = 32u;
+public static const uint GROOM_FLAG_BURIED_ROOT   = 64u;
+
+// Continuous neural groom field + pre-evaluated light residual (48 bytes).
+// flow_len:        xyz = unit C-inf flow tangent, w = relative length multiplier
+// clump_lift_pilo: x = clump_strength [0..1], y = lift_angle (rad), z = piloerection_gain, w = valid
+// light_res:       rgb = GroomLight-Residual-MLP multi-scattering radiance, w = valid
+public struct GroomNeuralFieldState {
+    public float4 flow_len;
+    public float4 clump_lift_pilo;
+    public float4 light_res;
+};
+
 // Universal base surface vertex (64 bytes, 16-byte aligned).
 // pos_u:       xyz = world/model pos, w = u
 // nrm_v:       xyz = smooth surface normal, w = v

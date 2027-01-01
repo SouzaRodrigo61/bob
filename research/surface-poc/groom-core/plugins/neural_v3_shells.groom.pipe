@@ -1,0 +1,17 @@
+// Plumb Neural Groom v3 — Mode 0: Soft Volumetric Shells + Silhouette Fins (Zero PNG)
+groom("neural_v3_shells")
+  |> mode = "volumetric_shells"
+  |> neural_v3 = true
+  |> neural_gains = (0.85, 1.0, 0.90)
+  |> freeze = true
+  |> generator = poisson_disk(r_min=0.006, density=240.0, seed=17)
+  |> deformer_stack = [Guide(strength=0.85, k=4), Noise(freq=28.0, amp=0.003), Curl(freq=1.6, amp=0.004), LocalDynamics(flex=0.48, stiffness=0.32, damping=0.40)]
+  |> shell_count = 32
+  |> shell_params = (0.0120, 240.0, 0.92, 0.22)
+  |> marschner = (0.26, 0.44, 0.24, 0.44)
+  |> dual_sss = (0.68, 0.54, 0.74, 1.25)
+  |> micro_irid = (92.0, 0.14, 0.0, 0.0)
+  |> wind_params = (0.006, -0.001, -0.010, 1.8)
+  |> dom_z_params = (0.038, 0.002, 0.008, 0.0)
+  |> light_dir_sun = (-0.54, 0.68, 0.50, 2.35)
+  |> light_col_amb = (1.06, 0.96, 0.84, 0.76)
