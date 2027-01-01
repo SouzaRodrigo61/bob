@@ -18,6 +18,7 @@ import groom_neural_v3;
 #include "../materials/avian/avian_hackle_saddle.slang"
 #include "../materials/down_plumage.slang"
 #include "../materials/feather_layered.slang"
+#include "../mat-neural/nnet_int8_decoder.slang"
 
 struct DeformedVert {
     float4 pos_u;
@@ -65,6 +66,7 @@ struct UnifiedGroomUniforms {
 [[vk::binding(2, 0)]] StructuredBuffer<float>              g_groom_weights;
 [[vk::binding(3, 0)]] StructuredBuffer<UnifiedTractAnchor> g_anchors;
 [[vk::binding(4, 0)]] StructuredBuffer<UnifiedTractOut>    g_tracts_ro;
+[[vk::binding(5, 0)]] StructuredBuffer<uint>               g_nnet_feather;
 
 static float3 ug_agx_tonemap(float3 x) {
     float3 m = max(x, float3(0.0f));
@@ -173,12 +175,19 @@ void cs_unified_tract_groom(
     float3 base_c = eval_inherited_plumage_albedo(a.canon_u.xyz, float2(a.canon_u.w, a.uv_v_meta.x), style_id, pilo)
                   * a.len_wid_flex_jit.w;
     float3 lres = float3(0.0f);
+    float3 V_tr = gr_safe_norm(u_ug.cam_pos_exp.xyz - root, float3(0.0f, 0.0f, 1.0f));
+    float3 L_tr = gr_safe_norm(u_ug.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
+    float3 H_tr = gr_safe_norm(L_tr + V_tr, bn);
     if ((u_ug.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) {
-        float3 V = gr_safe_norm(u_ug.cam_pos_exp.xyz - root, float3(0.0f, 0.0f, 1.0f));
-        float3 L = gr_safe_norm(u_ug.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
-        float3 H = gr_safe_norm(L + V, bn);
-        lres = gr_eval_light_residual_mlp(g_groom_weights, dot(bn, L), dot(bn, V), dot(spine, H), dot(L, V), 0.72f, 0.85f, base_c)
+        lres = gr_eval_light_residual_mlp(g_groom_weights, dot(bn, L_tr), dot(bn, V_tr), dot(spine, H_tr), dot(L_tr, V_tr), 0.72f, 0.85f, base_c)
              * u_ug.neural_gains.z;
+    }
+    if ((u_ug.counts.w & 128u) != 0u) {
+        NnetBufStore bs = { g_nnet_feather };
+        NnetMicroReliefOut mr = nnet_eval_micro_relief(bs, float2(a.canon_u.w, a.uv_v_meta.x) * 10.5f, 0.0f, 0.25f, 0.35f, 0.48f, 0.35f, 1.0f);
+        NnetOpticsOut nop = nnet_eval_optics(bs, dot(bn, V_tr), dot(bn, L_tr), dot(spine, H_tr), 0.48f, 0.65f, 0.35f);
+        base_c = saturate(base_c + mr.delta_albedo * (base_c + float3(0.06f))) * clamp(1.0f + mr.delta_ao, 0.72f, 1.18f);
+        lres += nop.delta_spec * saturate(dot(bn, L_tr)) + base_c * nop.delta_sheen;
     }
 
     float bury = ((u_ug.counts.w & GROOM_FLAG_BURIED_ROOT) != 0u) ? (a.bary_bury.w * sp_scale) : 0.0f;

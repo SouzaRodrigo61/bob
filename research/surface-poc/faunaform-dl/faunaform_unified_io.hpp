@@ -19,6 +19,86 @@ static constexpr uint32_t kGroomFlagNeuralField = 8u;
 static constexpr uint32_t kGroomFlagNeuralDyn   = 16u;
 static constexpr uint32_t kGroomFlagNeuralLight = 32u;
 static constexpr uint32_t kGroomFlagBuriedRoot  = 64u;
+static constexpr uint32_t kGroomFlagNnetDetail  = 128u;
+
+static constexpr uint32_t kNnetMagic       = 0x54454E4Eu; // "NNET"
+static constexpr uint32_t kNnetVersion     = 1u;
+static constexpr uint32_t kNnetTotalWords  = 712u;
+static constexpr uint32_t kNnetBundleBytes = kNnetTotalWords * 4u; // 2,848 B
+static constexpr uint32_t kNnetSlotCount   = 3u;
+
+struct LoadedNnetBank {
+    std::vector<uint32_t> words; // 3 * 712 = 2,136 u32 (8,544 B = 8.34 KB)
+};
+
+static inline uint32_t nnet_crc32_ieee(const uint8_t* data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= (uint32_t)data[i];
+        for (int b = 0; b < 8; ++b) {
+            crc = (crc & 1u) ? ((crc >> 1u) ^ 0xEDB88320u) : (crc >> 1u);
+        }
+    }
+    return ~crc;
+}
+
+static inline bool nnet_fp16_is_finite(uint16_t h) {
+    return (h & 0x7C00u) != 0x7C00u;
+}
+
+static inline bool load_single_nnet_bin(const std::string& path, uint32_t* dst_words) {
+    std::error_code ec;
+    const uint64_t sz = std::filesystem::file_size(path, ec);
+    if (ec || sz != kNnetBundleBytes) {
+        std::cerr << "Invalid .nnet size (" << sz << " != " << kNnetBundleBytes << "): " << path << "\n";
+        return false;
+    }
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { std::cerr << "Cannot open .nnet: " << path << "\n"; return false; }
+    std::vector<uint8_t> raw(kNnetBundleBytes);
+    f.read(reinterpret_cast<char*>(raw.data()), kNnetBundleBytes);
+    if (!f) { std::cerr << "Truncated .nnet read: " << path << "\n"; return false; }
+
+    uint32_t w[kNnetTotalWords];
+    std::memcpy(w, raw.data(), kNnetBundleBytes);
+    if (w[0] != kNnetMagic || w[1] != kNnetVersion) {
+        std::cerr << "Invalid .nnet magic/version: " << path << "\n";
+        return false;
+    }
+    const uint32_t calc_crc = nnet_crc32_ieee(raw.data() + 16u, kNnetBundleBytes - 16u);
+    if (w[3] != calc_crc) {
+        std::cerr << "Invalid .nnet CRC32: " << path << "\n";
+        return false;
+    }
+    if (w[4] != 16u || w[5] != 32u || w[6] != 8u || w[7] < 2u || w[7] > 3u ||
+        w[8] != 112u || w[9] != 684u || w[10] != 520u || w[11] != kNnetTotalWords) {
+        std::cerr << "Invalid .nnet header geometry bounds: " << path << "\n";
+        return false;
+    }
+    for (uint32_t i = 12u; i < 16u; ++i) {
+        float fv = 0.0f;
+        std::memcpy(&fv, &w[i], sizeof(float));
+        if (!std::isfinite(fv)) { std::cerr << "Non-finite .nnet header float: " << path << "\n"; return false; }
+    }
+    for (uint32_t i = 464u; i < kNnetTotalWords; ++i) {
+        if (!nnet_fp16_is_finite((uint16_t)(w[i] & 0xFFFFu)) ||
+            !nnet_fp16_is_finite((uint16_t)(w[i] >> 16u))) {
+            std::cerr << "Non-finite .nnet FP16 payload word " << i << ": " << path << "\n";
+            return false;
+        }
+    }
+    std::memcpy(dst_words, w, kNnetBundleBytes);
+    return true;
+}
+
+static inline bool load_nnet_bank_bin(
+    const std::string& skin_p, const std::string& feather_p, const std::string& podo_p, LoadedNnetBank& out
+) {
+    out.words.assign(kNnetSlotCount * kNnetTotalWords, 0u);
+    return load_single_nnet_bin(skin_p,    out.words.data() + 0u * kNnetTotalWords) &&
+           load_single_nnet_bin(feather_p, out.words.data() + 1u * kNnetTotalWords) &&
+           load_single_nnet_bin(podo_p,    out.words.data() + 2u * kNnetTotalWords);
+}
 
 struct UnifiedTractAnchorGPU {
     simd::uint4  tri_verts_layer;
@@ -182,4 +262,5 @@ struct UnifiedDraw {
     simd::float4 pose0, pose1, pose2;
     simd::float4 wind_time;
     simd::float4 bone_vel_rot;
+    float        nnet_strength, nnet_mip_fade;
 };
