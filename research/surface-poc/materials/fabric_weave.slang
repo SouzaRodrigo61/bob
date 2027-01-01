@@ -62,18 +62,18 @@ static void fw_eval_yarn(
 
 MaterialEvalOut evalFabricWeave(float2 uv01, MaterialEcoTraits eco) {
     uint seed = eco.seed;
-    // 1. Soft draped cloth folds + multi-scale organic cloth-tension warp (breaks rigid FFT grid!)
-    float2 uv_w1   = mk_domain_warp_tile(uv01, int2(2, 2), 0.074f, seed + 7u);
-    float2 uv_loom = mk_domain_warp_tile(uv_w1, int2(4, 4), 0.022f, seed + 11u);
+    // 1. Subtle natural cloth drape + micro hand-loom tension drift (straight woven linen, zero rubber wobble)
+    float2 uv_w1   = mk_domain_warp_tile(uv01, int2(2, 2), 0.008f, seed + 7u);
+    float2 uv_loom = mk_domain_warp_tile(uv_w1, int2(4, 4), 0.004f, seed + 11u);
     float  warp_n  = mk_fbm_tile(uv01, int2(2, 2), 3, 0.52f, seed + 19u);
-    float  fold_1  = sin((uv01.x * 2.0f + uv01.y * 2.0f) * MK_TAU + warp_n * 3.4f);
-    float  fold_2  = sin((uv01.x * 3.0f - uv01.y * 2.0f) * MK_TAU + warp_n * 2.6f);
+    float  fold_1  = sin((uv01.x * 2.0f + uv01.y * 1.0f) * MK_TAU + warp_n * 2.4f);
+    float  fold_2  = sin((uv01.x * 1.0f - uv01.y * 2.0f) * MK_TAU + warp_n * 1.8f);
     float  fold_h  = fold_1 * 0.62f + fold_2 * 0.38f;
-    float  crease  = mk_fbm_tile(uv_w1, int2(4, 4), 3, 0.50f, seed + 37u) * 2.0f - 1.0f;
-    float  macro_fold_mm = fold_h * 3.9f + crease * 1.45f;
+    float  crease  = mk_fbm_tile(uv_w1, int2(5, 5), 3, 0.52f, seed + 37u) * 2.0f - 1.0f;
+    float  macro_fold_mm = fold_h * 2.2f + crease * 0.95f;
 
-    // 2. Interlaced warp & weft oatmeal linen yarns (128 yarns/tile = 16 px/yarn @ 2048px)
-    const int kThreads = 128;
+    // 2. Fine interlaced warp & weft natural linen yarns (160 yarns/tile matching DSLR linen weave)
+    const int kThreads = 160;
     float warp_prof, warp_slub, warp_tone, warp_fib, warp_flk;
     float weft_prof, weft_slub, weft_tone, weft_fib, weft_flk;
     int warp_i, weft_i;
@@ -86,43 +86,43 @@ MaterialEvalOut evalFabricWeave(float2 uv01, MaterialEcoTraits eco) {
     float warp_arch = 0.5f + 0.5f * parity * cos(wy_ph);
     float weft_arch = 0.5f - 0.5f * parity * cos(wx_ph);
 
-    float h_warp = warp_prof * (0.36f + 0.64f * warp_arch) * (1.0f + warp_slub * 0.32f) + warp_prof * (warp_fib - 0.5f) * 0.24f;
-    float h_weft = weft_prof * (0.36f + 0.64f * weft_arch) * (1.0f + weft_slub * 0.32f) + weft_prof * (weft_fib - 0.5f) * 0.24f;
+    float h_warp = warp_prof * (0.44f + 0.56f * warp_arch) * (1.0f + warp_slub * 0.30f) + warp_prof * (warp_fib - 0.5f) * 0.14f;
+    float h_weft = weft_prof * (0.44f + 0.56f * weft_arch) * (1.0f + weft_slub * 0.30f) + weft_prof * (weft_fib - 0.5f) * 0.14f;
 
-    float warp_dom = smoothstep(-0.06f, 0.06f, h_warp - h_weft);
+    float warp_dom = smoothstep(-0.08f, 0.08f, h_warp - h_weft);
     float weave_h  = max(h_warp, h_weft);
     float yarn_cov = saturate(max(warp_prof, weft_prof));
 
     float micro_fuzz = mk_fbm_tile(uv_loom, int2(64, 64), 3, 0.55f, seed + 307u);
-    float macro_mott = mk_fbm_tile(uv01, int2(3, 3), 3, 0.52f, seed + 353u);
-    float h_mm = macro_fold_mm + (weave_h * 2.15f - 1.20f) + (micro_fuzz - 0.5f) * 0.22f * yarn_cov;
+    float macro_mott = mk_fbm_tile(uv01, int2(3, 3), 3, 0.52f, seed + 353u) * 0.65f + mk_fbm_tile(uv_w1, int2(7, 7), 3, 0.54f, seed + 409u) * 0.35f;
+    float h_mm = macro_fold_mm + (weave_h * 0.92f - 0.48f) + (micro_fuzz - 0.5f) * 0.12f * yarn_cov;
 
     // 3. Warm natural undyed oatmeal linen / raw ecru-sand palette (linear RGB, R > G > B)
-    float3 flax_dark  = float3(0.26f, 0.190f, 0.120f);
+    float3 flax_dark  = float3(0.28f, 0.210f, 0.135f);
     float3 oat_mid    = float3(0.55f, 0.440f, 0.305f);
-    float3 ecru_slub  = float3(0.74f, 0.635f, 0.485f);
-    float3 fleck_dark = float3(0.18f, 0.125f, 0.075f);
-    float3 pore_deep  = float3(0.15f, 0.110f, 0.072f);
+    float3 ecru_slub  = float3(0.72f, 0.615f, 0.465f);
+    float3 fleck_dark = float3(0.18f, 0.130f, 0.080f);
+    float3 pore_deep  = float3(0.21f, 0.155f, 0.100f);
 
     float  sel_tone = lerp(weft_tone, warp_tone, warp_dom);
     float  sel_slub = lerp(weft_slub, warp_slub, warp_dom);
     float  sel_fib  = lerp(weft_fib,  warp_fib,  warp_dom);
     float  sel_flk  = lerp(weft_flk,  warp_flk,  warp_dom);
-    float3 yarn_col = lerp(flax_dark, oat_mid, 0.26f + 0.74f * sel_tone);
-    yarn_col        = lerp(yarn_col, ecru_slub, saturate(sel_slub * 0.58f + (sel_fib - 0.5f) * 0.26f));
-    yarn_col        = lerp(yarn_col, fleck_dark, sel_flk * 0.58f);
-    yarn_col       *= lerp(0.90f, 1.08f, warp_dom) * lerp(0.84f, 1.14f, macro_mott);
+    float3 yarn_col = lerp(flax_dark, oat_mid, 0.24f + 0.76f * sel_tone);
+    yarn_col        = lerp(yarn_col, ecru_slub, saturate(sel_slub * 0.64f + (sel_fib - 0.5f) * 0.30f));
+    yarn_col        = lerp(yarn_col, fleck_dark, sel_flk * 0.68f);
+    yarn_col       *= lerp(0.88f, 1.10f, warp_dom) * lerp(0.74f, 1.20f, macro_mott);
 
     float crown_nv   = saturate(1.0f - weave_h * 0.58f);
-    float3 fuzz_lift = fw_charlie_sheen_fuzz(crown_nv, 0.88f, float3(0.15f, 0.13f, 0.095f)) * (0.45f + 0.55f * micro_fuzz);
-    float3 alb       = lerp(pore_deep, yarn_col + fuzz_lift, smoothstep(0.05f, 0.36f, yarn_cov));
+    float3 fuzz_lift = fw_charlie_sheen_fuzz(crown_nv, 0.88f, float3(0.16f, 0.135f, 0.098f)) * (0.42f + 0.58f * micro_fuzz);
+    float3 alb       = lerp(pore_deep, yarn_col + fuzz_lift, smoothstep(0.05f, 0.38f, yarn_cov));
     alb              = lerp(alb, float3(0.58f, 0.49f, 0.37f), saturate(eco.wear * 0.18f + eco.dust * 0.14f));
 
     // 4. Matte textile PBR (roughness strictly [0.82, 0.96], metallic = 0.0)
-    float fold_ao = 0.52f + 0.48f * saturate(fold_h * 0.5f + 0.5f);
+    float fold_ao = 0.42f + 0.58f * saturate(fold_h * 0.5f + 0.5f);
     float cavity  = saturate(1.0f - smoothstep(0.12f, 0.76f, weave_h));
-    float ao      = saturate(fold_ao * (0.44f + 0.56f * smoothstep(0.05f, 0.70f, weave_h) - (1.0f - yarn_cov) * 0.22f));
-    float rough   = lerp(0.84f, 0.95f, saturate(0.35f + 0.35f * micro_fuzz + 0.30f * cavity - eco.wear * 0.08f));
+    float ao      = saturate(fold_ao * (0.40f + 0.60f * smoothstep(0.05f, 0.70f, weave_h) - (1.0f - yarn_cov) * 0.24f));
+    float rough   = lerp(0.83f, 0.96f, saturate(0.35f + 0.35f * micro_fuzz + 0.30f * cavity - eco.wear * 0.08f));
 
     MaterialEvalOut o = mk_zero_eval_out();
     o.height_mm = h_mm;

@@ -32,23 +32,23 @@ MaterialEvalOut evalLeatherGrain(float2 uv01, MaterialEcoTraits eco) {
     // 2. Sculptural upholstery hide waves & smooth aniline patina
     float hide_broad = mk_fbm_tile(uv_macro, int2(2, 2), 3, 0.50f, s + 89u);
     float hide_mid   = mk_fbm_tile(uv_macro, int2(4, 4), 3, 0.48f, s + 107u);
-    float fold_phase = (uv_crease.y * 2.0f + uv_crease.x * 1.0f) * MK_TAU + (hide_mid - 0.5f) * 2.2f;
+    float fold_phase = (uv_crease.y * 2.0f + uv_crease.x * 1.0f) * MK_TAU + (hide_mid - 0.5f) * 2.4f;
     float fold_wave  = 0.5f + 0.5f * sin(fold_phase);
-    float patina     = saturate(hide_broad * 0.56f + hide_mid * 0.22f + fold_wave * 0.22f);
-    float wear_zone  = smoothstep(0.30f, 0.78f, patina);
-    float macro_h    = (hide_broad - 0.5f) * 4.5f + (fold_wave - 0.5f) * 3.0f;
+    float patina     = saturate(hide_broad * 0.52f + hide_mid * 0.22f + fold_wave * 0.26f);
+    float wear_zone  = smoothstep(0.26f, 0.76f, patina);
+    float macro_h    = (hide_broad - 0.5f) * 6.0f + (fold_wave - 0.5f) * 4.0f;
 
     // 3. Long, graceful fold & stretch creases (continuous wrinkles, zero choppy flecks)
     float cr_gate = smoothstep(0.25f, 0.78f, hide_broad);
-    float cr_r1   = mk_ridged_tile(uv_crease, int2(2, 7), 3, 0.46f, s + 131u);
-    float cr_r2   = mk_ridged_tile(uv_crease + float2(0.31f, 0.57f), int2(6, 2), 3, 0.45f, s + 157u);
+    float cr_r1   = mk_ridged_tile(uv_crease, int2(2, 6), 3, 0.48f, s + 131u);
+    float cr_r2   = mk_ridged_tile(uv_crease + float2(0.31f, 0.57f), int2(5, 2), 3, 0.47f, s + 157u);
     float cr_fine = mk_ridged_tile(uv_peb, int2(14, 28), 2, 0.48f, s + 179u);
     float crease_line = saturate(
-        smoothstep(0.75f, 0.95f, cr_r1) * (0.45f + 0.55f * cr_gate) * 0.85f +
-        smoothstep(0.79f, 0.96f, cr_r2) * (0.35f + 0.65f * (1.0f - cr_gate)) * 0.50f +
-        smoothstep(0.81f, 0.97f, cr_fine) * 0.30f
+        smoothstep(0.75f, 0.96f, cr_r1) * (0.40f + 0.60f * cr_gate) * 0.52f +
+        smoothstep(0.78f, 0.96f, cr_r2) * (0.35f + 0.65f * (1.0f - cr_gate)) * 0.34f +
+        smoothstep(0.80f, 0.97f, cr_fine) * 0.24f
     );
-    float crease_lip = saturate(smoothstep(0.58f, 0.76f, cr_r1) * (1.0f - crease_line)) * cr_gate;
+    float crease_lip = saturate(smoothstep(0.56f, 0.74f, cr_r1) * (1.0f - crease_line)) * cr_gate;
 
     // 4. Crisp organic rounded pebble grain (1.5-3mm skin pores, zero mud-crack polygons)
     MkVoronoiResult v_pri = mk_voronoi_tile(uv_peb,  int2(196, 196), 0.95f, s + 211u);
@@ -81,20 +81,20 @@ MaterialEvalOut evalLeatherGrain(float2 uv01, MaterialEcoTraits eco) {
                - crease_line * 1.55f;
 
     // 6. Aged cognac-brown linear albedo (rich chestnut depth + warm burnished ridges)
-    float3 col_deep_furrow = float3(0.026f, 0.008f, 0.003f); // deep espresso-cognac pore groove
-    float3 col_mid_cognac  = float3(0.130f, 0.038f, 0.011f); // rich aged cognac leather
-    float3 col_warm_ridge  = float3(0.258f, 0.092f, 0.025f); // burnished lighter cognac crown
-    float3 col_pullup      = float3(0.340f, 0.134f, 0.038f); // warm golden-cognac wear pull-up
+    float3 col_deep_furrow = float3(0.022f, 0.007f, 0.003f); // deep espresso-cognac pore groove
+    float3 col_mid_cognac  = float3(0.135f, 0.040f, 0.012f); // rich aged cognac leather
+    float3 col_warm_ridge  = float3(0.295f, 0.108f, 0.030f); // burnished lighter cognac crown
+    float3 col_pullup      = float3(0.410f, 0.165f, 0.046f); // warm golden-cognac wear pull-up
     float3 col_dust        = float3(0.210f, 0.165f, 0.112f); // subtle dry settling dust
 
     float3 alb = lerp(col_deep_furrow, col_mid_cognac, smoothstep(0.05f, 0.62f, pebble_h));
     float ridge_sheen = ridge * (0.38f + 0.62f * wear_zone);
-    alb = lerp(alb, col_warm_ridge, ridge_sheen * 0.72f);
-    alb = lerp(alb, col_pullup, wear * ridge * wear_zone * 0.55f);
+    alb = lerp(alb, col_warm_ridge, ridge_sheen * 0.76f);
+    alb = lerp(alb, col_pullup, wear * ridge * wear_zone * 0.62f);
 
     // Per-pebble organic variation, broad patina modeling & subtle crease darkening
-    alb *= lerp(0.91f, 1.09f, v_pri.cell_id.x);
-    alb *= lerp(0.75f, 1.24f, patina);
+    alb *= lerp(0.88f, 1.12f, v_pri.cell_id.x);
+    alb *= lerp(0.48f, 1.50f, patina);
     alb *= lerp(1.0f, 0.52f, crease_line);
     alb *= lerp(1.0f, 0.70f, pin_pore);
     alb  = lerp(alb, col_dust, dust * valley * 0.24f);
