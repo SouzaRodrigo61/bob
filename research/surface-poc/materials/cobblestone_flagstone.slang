@@ -55,15 +55,10 @@ static float3 hash3f(int3 cell, uint seed) {
     u ^= uint3(seed * 0x9E3779B9u, seed * 0x85EBCA6Bu, seed * 0xC2B2AE35u);
     return float3(pcg3d(u)) * (1.0 / 4294967296.0);
 }
-
-static float3 quintic(float3 t) {
-    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-}
-
+static float3 quintic(float3 t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
 static float gradNoise3D(float3 p, uint seed) {
     int3 i = int3(floor(p));
-    float3 f = frac(p);
-    float3 u = quintic(f);
+    float3 f = frac(p), u = quintic(f);
 
     float n000 = dot(hash3f(i + int3(0, 0, 0), seed) * 2.0 - 1.0, f - float3(0, 0, 0));
     float n100 = dot(hash3f(i + int3(1, 0, 0), seed) * 2.0 - 1.0, f - float3(1, 0, 0));
@@ -106,11 +101,7 @@ static float sminPoly(float a, float b, float k) {
     float h = saturate(0.5 + 0.5 * (b - a) / max(k, 1e-5));
     return lerp(b, a, h) - k * h * (1.0 - h);
 }
-
-static float2 rot2(float2 v, float a) {
-    float s = sin(a), c = cos(a);
-    return float2(c * v.x - s * v.y, s * v.x + c * v.y);
-}
+static float2 rot2(float2 v, float a) { float s = sin(a), c = cos(a); return float2(c * v.x - s * v.y, s * v.x + c * v.y); }
 
 // Organic domain-warped 1.7 mm interlocking mineral crystal grain (ZERO terrazzo polygon look!)
 static float3 evalMineralCrystal(float3 p_m, float crystal_m, uint seed) {
@@ -150,8 +141,8 @@ static StoneCell evalIrregularFlagstone(float3 p_m, float scale_m, uint seed) {
 
     float2 p_xy = rot2(p_m.xy + float2(p_m.z * 0.61, -p_m.z * 0.47), 0.31);
     p_xy += float2(
-        fbm3(p_m * 1.85 + float3(2.3, 8.1, 4.7), seed + 17u) * 0.030,
-        fbm3(p_m * 1.85 + float3(9.7, 1.4, 6.2), seed + 31u) * 0.028
+        fbm3(p_m * 1.85 + float3(2.3, 8.1, 4.7), seed + 17u) * 0.048,
+        fbm3(p_m * 1.85 + float3(9.7, 1.4, 6.2), seed + 31u) * 0.045
     );
 
     float2 q = float2(p_xy.x / w_col, p_xy.y / h_row);
@@ -166,7 +157,7 @@ static StoneCell evalIrregularFlagstone(float3 p_m, float scale_m, uint seed) {
     for (int dy = -1; dy <= 1; ++dy) {
         int cy = base.y + dy;
         float r_ph = hash3f(int3(0, cy, 7), seed + 59u).x;
-        float stag = (((cy & 1) != 0) ? 0.50 : 0.0) + (r_ph - 0.5) * 0.52;
+        float stag = (((cy & 1) != 0) ? 0.50 : 0.0) + (r_ph - 0.5) * 0.65;
         for (int dx = -1; dx <= 1; ++dx) {
             int cx = base.x + dx;
             int3 cid = int3(cx, cy, 11);
@@ -174,10 +165,10 @@ static StoneCell evalIrregularFlagstone(float3 p_m, float scale_m, uint seed) {
             float3 rB = hash3f(cid, seed + 257u);
             float3 rC = hash3f(cid, seed + 419u);
 
-            float2 pt = float2(float(dx) + stag + lerp(0.14, 0.86, rA.x),
-                               float(dy) + lerp(0.18, 0.82, rA.y));
+            float2 pt = float2(float(dx) + stag + lerp(0.10, 0.90, rA.x),
+                               float(dy) + lerp(0.12, 0.88, rA.y));
             float2 d_m = (pt - fq) * float2(w_col, h_row);
-            float power_w = (rA.z - 0.5) * (scale_m * scale_m * 0.24);
+            float power_w = (rA.z - 0.5) * (scale_m * scale_m * 0.44);
             float score = dot(d_m, d_m) - power_w;
             diffs_m[idx] = d_m; weights[idx] = power_w;
             rAs[idx] = rA; rBs[idx] = rB; rCs[idx] = rC;
@@ -188,7 +179,7 @@ static StoneCell evalIrregularFlagstone(float3 p_m, float scale_m, uint seed) {
 
     float2 best_d = diffs_m[best_idx];
     float best_w = weights[best_idx], min_edge_m = 1e9;
-    float corner_round_m = scale_m * lerp(0.058, 0.088, rCs[best_idx].z);
+    float corner_round_m = scale_m * lerp(0.082, 0.122, rCs[best_idx].z);
     for (int k = 0; k < 9; ++k) {
         if (k == best_idx) continue;
         float2 ab = diffs_m[k] - best_d;
@@ -224,19 +215,20 @@ static CobblestoneInternal evalCobblestoneInternal(float3 p_m, CobblestoneParams
                          + (sc.rndB.z - 0.5) * 0.42);
     float half_joint_m = clamp(j_base * lerp(0.56, 1.48, j_var) * 0.5, 0.0040, 0.0110);
 
-    float edge_wobble = gradNoise3D(p_m * 20.0, params.seed + 541u) * 0.0022
-                      + gradNoise3D(p_m * 52.0 + float3(3.7, 9.1, 1.5), params.seed + 577u) * 0.0007;
-    float chip_patch = smoothstep(0.12, 0.56, gradNoise3D(p_m * 20.0 + sc.rndA * 9.0, params.seed + 601u));
-    float chip_shape = smoothstep(0.16, 0.66, gradNoise3D(p_m * 54.0 + sc.rndB * 7.0, params.seed + 631u));
+    float edge_wobble = gradNoise3D(p_m * 16.0, params.seed + 541u) * 0.0038
+                      + gradNoise3D(p_m * 42.0 + float3(3.7, 9.1, 1.5), params.seed + 577u) * 0.0016
+                      + gradNoise3D(p_m * 88.0 + float3(6.1, 2.3, 4.9), params.seed + 587u) * 0.0006;
+    float chip_patch = smoothstep(0.10, 0.54, gradNoise3D(p_m * 18.0 + sc.rndA * 9.0, params.seed + 601u));
+    float chip_shape = smoothstep(0.14, 0.64, gradNoise3D(p_m * 48.0 + sc.rndB * 7.0, params.seed + 631u));
     float chip_raw   = chip_patch * chip_shape;
-    float chip_bite  = chip_raw * 0.0056 * chip_s;
+    float chip_bite  = chip_raw * 0.0062 * chip_s;
 
     float stone_sdf = (sc.edge_dist_m - half_joint_m) - edge_wobble - chip_bite;
 
-    // RAZOR-CRISP 2.2mm visual rock rim + organically varied worn bevel (NO uniform CAD chamfer!)
+    // Organic hand-hewn rounded shoulder (eliminates straight Voronoi seams & dark rim outlines)
     float bevel_var  = saturate(0.5 + fbm3(p_m * 18.0 + sc.rndB * 5.0, params.seed + 653u) * 0.95);
-    float bevel_w    = lerp(0.0085, 0.0155, bevel_var);
-    float stone_mask = smoothstep(-0.0006, 0.0016, stone_sdf);
+    float bevel_w    = lerp(0.0120, 0.0195, bevel_var);
+    float stone_mask = smoothstep(-0.0016, 0.0026, stone_sdf);
     float joint_mask = saturate(1.0 - stone_mask);
     float crown_mask = smoothstep(bevel_w * 0.25, bevel_w * 1.15, stone_sdf);
     float edge_zone  = saturate(smoothstep(-0.0010, bevel_w * 0.30, stone_sdf)
@@ -271,17 +263,19 @@ static CobblestoneInternal evalCobblestoneInternal(float3 p_m, CobblestoneParams
     float micro_frac = (1.0 - smoothstep(0.00025, 0.0010, c_dist)) * crack_en * stone_mask;
     float h_frac = -micro_frac * 0.00120;
 
-    // Organic 1.8mm warped interlocking mineral grain + clean DSLR rock relief (ZERO noisy chatter!)
-    float3 cry = evalMineralCrystal(p_m, 0.0018, params.seed + 811u);
-    float g_sand = gradNoise3D(p_m * 240.0 + float3(2.9, 6.7, 1.1), params.seed + 839u);
-    float g_fine = gradNoise3D(p_m * 460.0 + float3(7.4, 1.8, 5.3), params.seed + 877u);
+    // Organic 1.6mm warped interlocking mineral grain + crisp DSLR rock relief & weathered pitting
+    float3 cry = evalMineralCrystal(p_m, 0.0016, params.seed + 811u);
+    float g_sand = gradNoise3D(p_m * 260.0 + float3(2.9, 6.7, 1.1), params.seed + 839u);
+    float g_fine = gradNoise3D(p_m * 520.0 + float3(7.4, 1.8, 5.3), params.seed + 877u);
+    float g_micro = gradNoise3D(p_m * 980.0 + float3(1.7, 5.2, 9.3), params.seed + 887u);
     float sand_ridge = 1.0 - abs(g_sand * 1.50);
-    float crystal_pit = smoothstep(0.80, 0.96, cry.x) * (1.0 - cry.z * 0.35);
-    float h_grain = (cry.y - 0.5) * 0.00028 + g_fine * 0.00009 - crystal_pit * 0.00042;
+    float crystal_pit = smoothstep(0.68, 0.92, cry.x) * (1.0 - cry.z * 0.25);
+    float weather_pit = smoothstep(0.56, 0.84, gradNoise3D(p_stone * 135.0 + float3(3.1, 6.4, 2.2), params.seed + 893u) * 0.5 + 0.5);
+    float h_grain = (cry.y - 0.5) * 0.00088 + g_fine * 0.00042 + g_micro * 0.00022 - (crystal_pit * 0.00095 + weather_pit * 0.00078);
 
     float h_stone = 0.0014 + h_stone_off + h_tilt + h_dome + h_facet
-                  + rock_ledge * lerp(0.95, 0.70, crown_mask * polish) + rock_spall * 0.72
-                  + h_frac - edge_chip_mask * 0.00170 + h_grain * lerp(1.10, 0.72, crown_mask * polish);
+                  + rock_ledge * lerp(1.12, 0.86, crown_mask * polish) + rock_spall * 1.18
+                  + h_frac - edge_chip_mask * 0.00195 + h_grain * lerp(1.25, 0.95, crown_mask * polish);
 
     // 3. RECESSED COMPACTED DRY DIRT, CRUMBLY CLODS & FINE SANDY GRIT JOINTS (-12 mm)
     float dirt_lump = fbm3(p_m * 24.0 + float3(5.1, 3.2, 8.4), params.seed + 907u) * 0.0017;
@@ -291,13 +285,13 @@ static CobblestoneInternal evalCobblestoneInternal(float3 p_m, CobblestoneParams
     float grit_chip = smoothstep(0.46, 0.80, gradNoise3D(p_m * 195.0, params.seed + 967u)) * joint_mask;
 
     float joint_trough = saturate(-stone_sdf / max(half_joint_m, 0.004));
-    float h_joint = -lerp(j_depth * 0.66, j_depth + 0.0014, sqrt(joint_trough))
+    float h_joint = -lerp(j_depth * 0.50, j_depth * 0.78, sqrt(joint_trough))
                   + dirt_lump + dirt_clod + dirt_grit + dirt_sand + grit_chip * 0.00125;
-    h_joint = clamp(h_joint, -0.0120, -0.0038);
+    h_joint = clamp(h_joint, -0.0095, -0.0028);
 
-    float shoulder_t = saturate((stone_sdf + 0.0016) / (bevel_w + 0.0016));
+    float shoulder_t = saturate((stone_sdf + 0.0028) / (bevel_w + 0.0028));
     float shoulder_c = smoothstep(0.0, 1.0, shoulder_t);
-    float h_total = clamp(lerp(h_joint, h_stone, shoulder_c), -0.0120, 0.0040);
+    float h_total = clamp(lerp(h_joint, h_stone, shoulder_c), -0.0095, 0.0040);
 
     float seam_cav = saturate(joint_mask * (0.68 + 0.32 * saturate(1.0 - (-stone_sdf) / 0.0055))
                             + edge_zone * 0.24 * (1.0 - shoulder_c));
@@ -323,33 +317,36 @@ static CobblestoneInternal evalCobblestoneInternal(float3 p_m, CobblestoneParams
     float mottle = fbm3(p_stone * 10.5, params.seed + 971u);
     float vein   = fbm3(float3(rot2(p_stone.xy, sc.rndB.y * 3.14) * float2(16.0, 42.0), p_stone.z * 16.0), params.seed + 977u);
     float iron_patina = smoothstep(0.14, 0.62, fbm3(p_stone * 16.0 + float3(5.2, 1.4, 8.8), params.seed + 983u)) * sc.rndC.z * 0.45;
-    float cry_str    = (rock_type < 0.46) ? 0.84 : 0.64;
-    float quartz_hi  = smoothstep(0.76, 0.94, cry.x) * 0.25 * cry_str;
-    float biotite_dk = smoothstep(0.20, 0.04, cry.x) * 0.28 * cry_str;
-    float cry_mod    = (cry.y - 0.5) * 0.15 * cry_str + vein * 0.20 + g_fine * 0.07 + rock_ledge * 105.0;
-    stone_alb *= (1.0 + mottle * 0.32 + cry_mod - biotite_dk - crystal_pit * 0.18 + crown_mask * 0.10);
+    float cry_str    = (rock_type < 0.46) ? 1.25 : 1.08;
+    float quartz_hi  = smoothstep(0.66, 0.90, cry.x) * 0.42 * cry_str;
+    float biotite_dk = smoothstep(0.28, 0.04, cry.x) * 0.46 * cry_str;
+    float cry_mod    = (cry.y - 0.5) * 0.38 * cry_str + vein * 0.38 + g_fine * 0.34 + g_micro * 0.24 + rock_ledge * 165.0;
+    stone_alb *= (1.0 + mottle * 0.44 + cry_mod - biotite_dk - crystal_pit * 0.38 - weather_pit * 0.32 + crown_mask * 0.05);
     stone_alb = lerp(stone_alb, float3(0.22, 0.14, 0.078), iron_patina * warmth);
     stone_alb = lerp(stone_alb, stone_alb * 1.38 + float3(0.050, 0.046, 0.040), quartz_hi);
 
     stone_alb = lerp(stone_alb, stone_alb * 1.26 + float3(0.036, 0.032, 0.024), edge_chip_mask * 0.58);
     stone_alb *= (1.0 - micro_frac * 0.65);
 
-    // Rich dark umber-brown compacted dry dirt joints + warm sunlit ochre sand ridges
+    // Rich dark umber-brown compacted dry dirt joints + weathered mossy crevice flecks
     float dirt_macro = saturate(0.50 + fbm3(p_m * 2.8 + float3(8.2, 3.1, 4.9), params.seed + 997u) * 1.30);
-    float3 dirt_dark = float3(0.034, 0.024, 0.017);
-    float3 dirt_warm = float3(0.165, 0.114, 0.070);
-    float3 dirt_dust = float3(0.315, 0.248, 0.174);
+    float moss_patch = smoothstep(0.24, 0.68, fbm3(p_m * 11.5 + float3(1.9, 7.4, 3.3), params.seed + 1009u)) * joint_mask;
+    float3 dirt_dark = float3(0.042, 0.032, 0.022);
+    float3 dirt_warm = float3(0.155, 0.112, 0.072);
+    float3 dirt_dust = float3(0.295, 0.238, 0.170);
+    float3 moss_dry  = float3(0.095, 0.125, 0.044);
     float3 joint_alb = lerp(dirt_dark, dirt_warm, dirt_macro);
-    joint_alb = lerp(joint_alb, dirt_dust, saturate(0.34 + dirt_clod * 300.0) * 0.52);
-    joint_alb *= (1.0 + (sand_ridge - 0.45) * 0.45 + g_fine * 0.24 + dirt_grit * 240.0);
+    joint_alb = lerp(joint_alb, dirt_dust, saturate(0.34 + dirt_clod * 300.0) * 0.48);
+    joint_alb = lerp(joint_alb, moss_dry, moss_patch * 0.58);
+    joint_alb *= (1.0 + (sand_ridge - 0.45) * 0.48 + g_fine * 0.28 + dirt_grit * 250.0);
     joint_alb = lerp(joint_alb, float3(0.46, 0.41, 0.33), grit_chip * 0.58);
 
     float dust_skirt = saturate((1.0 - crown_mask) * 0.52 * (0.58 + 0.62 * dirt_macro)) * stone_mask;
-    stone_alb = lerp(stone_alb, dirt_dust * 0.78, dust_skirt * 0.40);
+    stone_alb = lerp(stone_alb, dirt_dust * 0.78, dust_skirt * 0.42);
 
     float3 alb = lerp(joint_alb, stone_alb, stone_mask);
-    alb *= (1.0 - cavity_mask * 0.56);
-    alb = clamp(alb, float3(0.030, 0.028, 0.026), float3(0.56, 0.52, 0.48));
+    alb *= (1.0 - cavity_mask * 0.24);
+    alb = clamp(alb, float3(0.030, 0.028, 0.026), float3(0.58, 0.54, 0.48));
 
     // 5. ROUGHNESS: WORN SATIN STONE CROWNS (0.58-0.72) VS MATTE DIRT JOINTS (0.88-0.96)
     float r_crown = lerp(0.71, 0.58, polish * lerp(0.65, 1.0, sc.rndC.y))
