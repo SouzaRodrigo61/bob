@@ -1,7 +1,7 @@
 """2x2 Before/After and 2x2 Macro Clay visual verification renderer for UniRig cleaner.
 
-Renders crisp studio-lit clay comparison sheets natively in Blender 5.3+ with
-zero external imaging dependencies (uses Blender stamp notes + bpy.data.images).
+Supports both raw UniRig bone_0..bone_29 and canonical ungulate bone names with
+AAA sliding-scapula pose distribution (25% scapula glide / 75% upper-leg lift).
 
 License: MIT / Apache-2.0.
 """
@@ -15,31 +15,71 @@ from typing import List, Tuple
 import numpy as np
 
 
-def apply_world_stress_pose(arm, pose_id: int) -> None:
-    """Apply repeatable world-space stress poses (0=Rest, 1=Gallop, 2=Neck+Leg)."""
-    from mathutils import Euler
+def _apply_world_rot(arm, names: Tuple[str, ...], rx: float, ry: float, rz: float, yaw_deg: float = 0.0) -> None:
+    from mathutils import Euler, Matrix
 
+    pb = next((arm.pose.bones.get(n) for n in names if arm.pose.bones.get(n) is not None), None)
+    if pb is None:
+        return
+    # Rotate pose axis into the asset's forward orientation (0 deg for raw +X, -90 deg for glTF +Z/-Y)
+    yaw_m = Matrix.Rotation(radians(yaw_deg), 3, "Z")
+    wmat = yaw_m @ Euler((radians(rx), radians(ry), radians(rz)), "XYZ").to_matrix() @ yaw_m.inverted()
+    bmat = pb.bone.matrix_local.to_3x3()
+    pb.rotation_quaternion = (bmat.inverted() @ wmat @ bmat).to_quaternion()
+
+
+def apply_world_stress_pose(arm, pose_id: int, is_canonical: bool = False) -> None:
+    """Apply AAA sliding-scapula stress poses (0=Rest, 1=Gallop, 2=Neck+Leg)."""
     for pb in arm.pose.bones:
         pb.rotation_mode, pb.rotation_quaternion = "QUATERNION", (1.0, 0.0, 0.0, 0.0)
     if pose_id == 0:
         return
-    pose = [
-        ("bone_1", (0, 6, 0)), ("bone_2", (0, 8, 0)), ("bone_3", (0, 6, 0)), ("bone_4", (0, 22, 0)),
-        ("bone_5", (0, 12, 0)), ("bone_17", (0, 38, 0)), ("bone_18", (0, 20, 0)), ("bone_12", (0, -34, 0)),
-        ("bone_13", (0, -18, 0)), ("bone_14", (0, 28, 0)), ("bone_7", (0, 24, 0)), ("bone_8", (0, 26, 0)),
-        ("bone_9", (0, 32, 0)), ("bone_25", (0, 36, 0)), ("bone_26", (0, -14, 0)), ("bone_27", (0, 20, 0)),
-        ("bone_20", (0, -28, 0)), ("bone_21", (0, 30, 0)), ("bone_22", (0, -16, 0)),
-    ] if pose_id == 1 else [
-        ("bone_3", (0, -4, -10)), ("bone_4", (0, -10, -32)), ("bone_5", (0, 8, -28)), ("bone_17", (0, 24, -10)),
-        ("bone_18", (0, 16, -6)), ("bone_12", (0, -42, 0)), ("bone_13", (0, -45, 0)), ("bone_14", (0, 95, 0)),
-        ("bone_15", (0, 20, 0)),
-    ]
-    for bname, (rx, ry, rz) in pose:
-        pb = arm.pose.bones.get(bname)
-        if pb is not None:
-            wmat = Euler((radians(rx), radians(ry), radians(rz)), "XYZ").to_matrix()
-            bmat = pb.bone.matrix_local.to_3x3()
-            pb.rotation_quaternion = (bmat.inverted() @ wmat @ bmat).to_quaternion()
+    yaw = -90.0 if is_canonical else 0.0
+    if pose_id == 1:  # Gallop (AAA 25% scapula / 75% upper-leg distribution)
+        pose = [
+            (("spine_01", "bone_1"), (0, 6, 0)),
+            (("spine_02", "bone_2"), (0, 8, 0)),
+            (("spine_03", "bone_3"), (0, 6, 0)),
+            (("neck_01", "bone_4"), (0, 22, 0)),
+            (("head", "bone_5"), (0, 12, 0)),
+            (("tail_01", "bone_17"), (0, 38, 0)),
+            (("tail_02", "bone_18"), (0, 20, 0)),
+            (("front_leg_r_scapula", "bone_12"), (0, -14, 0)),
+            (("front_leg_r_upper", "bone_13"), (0, -38, 0)),
+            (("front_leg_r_lower", "bone_14"), (0, 28, 0)),
+            (("front_leg_l_scapula", "bone_7"), (0, 12, 0)),
+            (("front_leg_l_upper", "bone_8"), (0, 38, 0)),
+            (("front_leg_l_lower", "bone_9"), (0, 32, 0)),
+            (("back_leg_r_thigh", "bone_25"), (0, 36, 0)),
+            (("back_leg_r_shin", "bone_26"), (0, -14, 0)),
+            (("back_leg_r_cannon", "bone_27"), (0, 20, 0)),
+            (("back_leg_l_thigh", "bone_20"), (0, -28, 0)),
+            (("back_leg_l_shin", "bone_21"), (0, 30, 0)),
+            (("back_leg_l_cannon", "bone_22"), (0, -16, 0)),
+        ]
+    else:  # Neck Turned + Front-Right Leg Lifted (25% scapula glide / 75% upper lift)
+        pose = [
+            (("spine_03", "bone_3"), (0, -4, -8)),
+            (("neck_01", "bone_4"), (0, -10, -30)),
+            (("head", "bone_5"), (0, 8, -26)),
+            (("tail_01", "bone_17"), (0, 24, -10)),
+            (("tail_02", "bone_18"), (0, 16, -6)),
+            (("front_leg_r_scapula", "bone_12"), (0, -22, 0)),
+            (("front_leg_r_upper", "bone_13"), (0, -65, 0)),
+            (("front_leg_r_lower", "bone_14"), (0, 95, 0)),
+            (("front_leg_r_pastern", "bone_15"), (0, 20, 0)),
+        ]
+    for names, (rx, ry, rz) in pose:
+        _apply_world_rot(arm, names, rx, ry, rz, yaw_deg=yaw)
+
+
+def _cam_for_space(loc: Tuple[float, float, float], tgt: Tuple[float, float, float], is_canonical: bool, z_offset: float) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+    if not is_canonical:
+        return loc, tgt
+    # Canonical asset is rotated -90 deg around Z ((x,y,z)->(y,-x,z)) and shifted +z_offset
+    lx, ly, lz = loc
+    tx, ty, tz = tgt
+    return (ly, -lx, lz + z_offset), (ty, -tx, tz + z_offset)
 
 
 def _render_panel(
@@ -59,15 +99,18 @@ def _render_panel(
     bpy.ops.import_scene.gltf(filepath=str(glb_path))
     arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     mesh = next(o for o in bpy.data.objects if o.type == "MESH")
+    is_canon = "front_leg_r_scapula" in arm.pose.bones
+    z_off = 0.762 if is_canon else 0.0
+
     arm_mod = next((m for m in mesh.modifiers if m.type == "ARMATURE"), None)
     if arm_mod is not None:
         arm_mod.use_deform_preserve_volume = is_clean
     if is_clean:
         cs = mesh.modifiers.new("CorrectiveSmooth", "CORRECTIVE_SMOOTH")
-        cs.smooth_type, cs.rest_source, cs.factor, cs.iterations = "LENGTH_WEIGHTED", "BIND", 0.6, 10
+        cs.smooth_type, cs.rest_source, cs.factor, cs.iterations = "LENGTH_WEIGHTED", "BIND", 0.65, 12
         bpy.context.view_layer.objects.active = mesh
         bpy.ops.object.correctivesmooth_bind(modifier=cs.name)
-    apply_world_stress_pose(arm, pose_id)
+    apply_world_stress_pose(arm, pose_id, is_canonical=is_canon)
 
     mat = bpy.data.materials.new("ClayMat")
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
@@ -92,21 +135,22 @@ def _render_panel(
         ("Fill", (-2.6, -2.4, 1.2), 60.0, 3.0),
         ("Rim", (-1.4, 3.2, 2.4), 130.0, 1.8),
     ]:
+        l_pos, l_tgt = _cam_for_space(loc, (0.0, 0.0, 0.0), is_canon, z_off)
         ld = bpy.data.lights.new(name, "AREA")
         ld.energy, ld.size = energy, size
         lo = bpy.data.objects.new(name, ld)
-        lo.location = loc
-        lo.rotation_euler = (Vector((0, 0, 0)) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+        lo.location = l_pos
+        lo.rotation_euler = (Vector(l_tgt) - Vector(l_pos)).to_track_quat("-Z", "Y").to_euler()
         sc.collection.objects.link(lo)
 
+    c_loc, c_tgt = _cam_for_space(cam_loc, cam_target, is_canon, z_off)
     cd = bpy.data.cameras.new("Cam")
     cd.lens = lens
     co = bpy.data.objects.new("Cam", cd)
-    co.location = cam_loc
-    co.rotation_euler = (Vector(cam_target) - Vector(cam_loc)).to_track_quat("-Z", "Y").to_euler()
+    co.location = c_loc
+    co.rotation_euler = (Vector(c_tgt) - Vector(c_loc)).to_track_quat("-Z", "Y").to_euler()
     sc.collection.objects.link(co)
-    sc.camera = co
-    sc.render.filepath = str(out_path)
+    sc.camera, sc.render.filepath = co, str(out_path)
     bpy.ops.render.render(write_still=True)
 
 
@@ -130,14 +174,14 @@ def _stitch_2x2(panel_paths: List[Path], out_png: Path) -> None:
 
 
 def render_compare_sheet(raw_glb: Path, clean_glb: Path, out_png: Path) -> None:
-    """Render 1280x960 2x2 Clay Before (Raw) vs After (R2 Cleaner) sheet."""
-    tmp_dir = out_png.parent / ".tmp_compare_r2"
+    """Render 1280x960 2x2 Clay Before (Raw) vs After (R3 Canonical Cleaner) sheet."""
+    tmp_dir = out_png.parent / ".tmp_compare_r3"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     specs = [
         (raw_glb, 1, "Stress-Pose 1: Galope (UniRig Cru)", False),
-        (clean_glb, 1, "Stress-Pose 1: Galope (R2 Sculpt + Skin Cleaner)", True),
+        (clean_glb, 1, "Stress-Pose 1: Galope (R3 Canonical + Sliding Scapula)", True),
         (raw_glb, 2, "Stress-Pose 2: Pescoco + Perna (UniRig Cru)", False),
-        (clean_glb, 2, "Stress-Pose 2: Pescoco + Perna (R2 Sculpt + Skin Cleaner)", True),
+        (clean_glb, 2, "Stress-Pose 2: Pescoco + Perna (R3 Canonical + Sliding Scapula)", True),
     ]
     paths: List[Path] = []
     for i, (glb, pid, lbl, clean) in enumerate(specs):
@@ -149,12 +193,12 @@ def render_compare_sheet(raw_glb: Path, clean_glb: Path, out_png: Path) -> None:
 
 
 def render_macro_sheet(clean_glb: Path, out_png: Path) -> None:
-    """Render 1280x960 2x2 Macro Close-Up sheet proving sculpt & zero-crease."""
-    tmp_dir = out_png.parent / ".tmp_macros_r2"
+    """Render 1280x960 2x2 Macro Close-Up sheet proving sculpt & zero inner pinch."""
+    tmp_dir = out_png.parent / ".tmp_macros_r3"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     specs = [
         (1, "[1] Macro Ombro/Peito — Stress-Pose 1 Galope", (0.72, -1.65, 0.12), (0.30, -0.02, 0.02), 68.0),
-        (2, "[2] Macro Ombro/Pescoco — Stress-Pose 2 Perna", (0.85, -1.65, 0.16), (0.36, -0.04, 0.06), 68.0),
+        (2, "[2] Macro Ombro/Pescoco — Stress-Pose 2 (Sliding Scapula)", (0.85, -1.65, 0.16), (0.36, -0.04, 0.06), 68.0),
         (0, "[3] Macro Cabeca/Focinho/Orelhas (80k Normals)", (1.18, -1.55, 0.56), (0.72, -0.06, 0.44), 56.0),
         (0, "[4] Macro Cauda/Garupa/Cascos (0 Furos)", (-0.78, -2.15, -0.20), (-0.58, 0.02, -0.24), 48.0),
     ]

@@ -191,36 +191,16 @@ def isolate_and_smooth_weights(
         s = np.sum(w, axis=1, keepdims=True)
         w = np.where(s > 1e-8, w / np.maximum(s, 1e-8), w)
 
+    # Extra junction-band falloff smoothing at neck/chest/scapula (eliminates inner pinch)
+    junc_cols = np.flatnonzero(is_trunk | (limb_depth == 1))
+    if len(junc_cols) > 0:
+        junc_v = (np.sum(w[:, is_trunk], axis=1) > 0.05) & (np.sum(w[:, limb_depth == 1], axis=1) > 0.05)
+        if np.any(junc_v):
+            w_j = _laplacian_smooth(w, src, dst, inv_deg, iters=10, factor=0.5)
+            w[junc_v] = w_j[junc_v] * allowed[np.argmax(w_j[junc_v], axis=1)]
+
     w = _redirect_distal_to_proximal(w, parents, is_trunk, limb_depth)
     return _truncate_and_normalize(w * allowed[np.argmax(w, axis=1)], top_k=top_k)
-
-
-def compute_soft_tissue_color0(
-    weights: np.ndarray, normals: np.ndarray, edges: np.ndarray, parents: Sequence[int]
-) -> np.ndarray:
-    """Compute plumb.fauna_asset.v1 COLOR_0 (R=muscle, G=jiggle, B=piloerection, A=1)."""
-    w = np.asarray(weights, dtype=np.float32)
-    nrm = np.asarray(normals, dtype=np.float32)
-    n_bones = w.shape[1]
-    is_trunk, limb_depth, branch_id = classify_bone_topology(parents)
-    children_cnt = np.zeros(n_bones, dtype=np.int32)
-    for i, p in enumerate(parents):
-        if 0 <= p < n_bones and p != i:
-            children_cnt[p] += 1
-    is_hub = children_cnt >= 2
-
-    r = np.clip(0.85 * np.sum(w[:, limb_depth == 1], axis=1) + 0.45 * np.sum(w[:, limb_depth == 2], axis=1) + 0.35 * np.sum(w[:, is_hub], axis=1), 0.0, 1.0)
-    short_branch = np.zeros(n_bones, dtype=bool)
-    for bid in range((int(np.max(branch_id)) if n_bones > 0 else -1) + 1):
-        b_idx = np.flatnonzero(branch_id == bid)
-        if 0 < len(b_idx) <= 3:
-            short_branch[b_idx] = True
-    up_mask = np.clip((nrm[:, 2] - 0.15) / 0.85, 0.0, 1.0)
-    g = np.clip(0.90 * np.sum(w[:, short_branch & (limb_depth >= 2)], axis=1) + 0.45 * np.sum(w[:, short_branch & (limb_depth == 1)], axis=1) * up_mask, 0.0, 1.0)
-    b = np.clip((np.sum(w[:, is_trunk], axis=1) + 0.65 * np.sum(w[:, short_branch], axis=1)) * up_mask, 0.0, 1.0)
-    src, dst, inv_deg = build_vertex_adjacency(w.shape[0], edges)
-    rgb = np.clip(_laplacian_smooth(np.stack([r, g, b], axis=1).astype(np.float32), src, dst, inv_deg, 4, 0.5), 0.0, 1.0)
-    return np.concatenate([rgb, np.ones((w.shape[0], 1), dtype=np.float32)], axis=1)
 
 
 def validate_skin_weights(
@@ -313,6 +293,13 @@ def _clean_mesh_preserve_sculpt(mesh, target_tris: int) -> Tuple[np.ndarray, int
 
 def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     import bpy
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from unirig_canonical_map import (
+        UNGULATE_JOINT_LIMITS_DEG, build_uv0_and_breathe_shapekey, compute_soft_tissue_color0,
+        map_quadruped_canonical_bones, normalize_blender_asset_pose, parse_mat_pipe_physical,
+    )
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(args.input))
@@ -328,6 +315,16 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     mw_a = arm.matrix_world
     b_heads = np.array([tuple(mw_a @ b.head_local) for b in bones], dtype=np.float32)
     b_tails = np.array([tuple(mw_a @ b.tail_local) for b in bones], dtype=np.float32)
+
+    # Geometric canonical quadruped/ungulate bone renaming + pose normalization (+Z fwd, min_y=0)
+    canon_names, fwd_xy = map_quadruped_canonical_bones(parents, b_heads, b_tails)
+    min_z_m, x_asym_m = normalize_blender_asset_pose(arm, mesh, fwd_xy)
+    for b, cname in zip(list(arm.data.bones), canon_names):
+        b.name = cname
+    bones = list(arm.data.bones)
+    name_to_idx = {b.name: i for i, b in enumerate(bones)}
+    b_heads = np.array([tuple(arm.matrix_world @ b.head_local) for b in bones], dtype=np.float32)
+    b_tails = np.array([tuple(arm.matrix_world @ b.tail_local) for b in bones], dtype=np.float32)
 
     mesh.vertex_groups.clear()
     bpy.ops.object.select_all(action="DESELECT")
@@ -362,39 +359,49 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
         for bi in np.flatnonzero(clean_w[vi] > 1e-6):
             vgs[int(bi)].add([vi], float(clean_w[vi, bi]), "REPLACE")
 
-    # Populate plumb.fauna_asset.v1 COLOR_0 (R=muscle, G=jiggle, B=piloerection)
     v_nrms = np.array([tuple(v.normal) for v in mesh.data.vertices], dtype=np.float32)
     col0 = compute_soft_tissue_color0(clean_w, v_nrms, edges, parents)
     for attr in list(mesh.data.color_attributes):
         mesh.data.color_attributes.remove(attr)
     ca = mesh.data.color_attributes.new(name="COLOR_0", type="FLOAT_COLOR", domain="POINT")
     ca.data.foreach_set("color", col0.ravel())
+    build_uv0_and_breathe_shapekey(mesh, clean_w, canon_names)
+
+    # Inject plumb_rig_contract & bob_material_physical extras (Zero-PNG material)
+    arm["plumb_rig_contract"] = {"family": "ungulate", "joint_limits_deg": UNGULATE_JOINT_LIMITS_DEG}
+    mesh.data.materials.clear()
+    for img in list(bpy.data.images):
+        bpy.data.images.remove(img)
+    mat_pipe_p = Path(args.mat_pipe) if args.mat_pipe else None
+    mat = bpy.data.materials.new(mat_pipe_p.stem if mat_pipe_p else "ungulado_cavalo_completo")
+    mat["bob_material_physical"] = parse_mat_pipe_physical(mat_pipe_p)
+    mesh.data.materials.append(mat)
 
     arm_mod = next((m for m in mesh.modifiers if m.type == "ARMATURE"), None) or mesh.modifiers.new("Armature", "ARMATURE")
     arm_mod.object, arm_mod.use_deform_preserve_volume = arm, bool(args.preserve_volume)
     cs = mesh.modifiers.new("CorrectiveSmooth", "CORRECTIVE_SMOOTH")
-    cs.smooth_type, cs.rest_source, cs.factor, cs.iterations = "LENGTH_WEIGHTED", "BIND", 0.6, 10
+    cs.smooth_type, cs.rest_source, cs.factor, cs.iterations = "LENGTH_WEIGHTED", "BIND", 0.65, 12
     bpy.context.view_layer.objects.active = mesh
     bpy.ops.object.correctivesmooth_bind(modifier=cs.name)
 
-    mesh.data.materials.clear()
-    for img in list(bpy.data.images):
-        bpy.data.images.remove(img)
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
     arm.select_set(True); mesh.select_set(True)
     bpy.ops.export_scene.gltf(
-        filepath=str(out_path), export_format="GLB", use_selection=True, export_texcoords=False,
-        export_normals=True, export_attributes=True, export_materials="NONE",
-        export_image_format="NONE", export_skins=True, export_all_influences=False, export_animations=False,
+        filepath=str(out_path), export_format="GLB", use_selection=True, export_texcoords=True,
+        export_normals=True, export_attributes=True, export_extras=True, export_morph=True,
+        export_materials="EXPORT", export_image_format="NONE", export_skins=True,
+        export_all_influences=False, export_animations=False,
     )
     metrics = validate_skin_weights(clean_w, edges, parents)
     metrics.update({
         "tris": int(sum(len(p.vertices) - 2 for p in mesh.data.polygons)),
         "non_manifold_edges": int(final_nm), "used_voxel_remesh": False,
         "bone_heat_ok": bool(bone_heat_ok), "fallback_verts": fb_count,
-        "color_0_present": True, "output_glb_bytes": int(out_path.stat().st_size),
+        "canonical_bones": len(canon_names), "min_y_m": round(min_z_m, 5),
+        "x_symmetry_offset_m": round(x_asym_m, 5), "color_0_present": True,
+        "output_glb_bytes": int(out_path.stat().st_size),
         "output_glb_mb": round(out_path.stat().st_size / (1024.0 * 1024.0), 3),
     })
     return metrics
@@ -409,6 +416,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ("--smooth-factor", {"type": float, "default": 0.55}),
         ("--max-tree-hops", {"type": int, "default": 3}),
         ("--preserve-volume", {"action": "store_true", "default": True}),
+        ("--mat-pipe", {"default": ""}),
         ("--compare-out", {"default": ""}), ("--macros-out", {"default": ""}),
         ("--stats-out", {"default": ""}),
     ]:
