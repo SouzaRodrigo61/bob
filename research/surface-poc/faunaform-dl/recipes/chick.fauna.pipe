@@ -1,0 +1,9 @@
+fauna("chick")
+|> template("avian_chick_base", skeleton="avian_chick_rig", clips=5)
+|> dna(
+  scale=1.00, body_compact=1.00, chest_depth=0.92, neck_len=0.36,
+  head_ratio=1.62, beak_len=0.46, comb_size=0.00, wattle_size=0.00,
+  tail_len=0.10, tail_arch=0.00, spur_size=0.00, leg_len=0.54
+)
+|> material_recipe("catalog/fauna/pintinho_penugem_natal.mat.pipe", style="chick_down")
+|> psd(axilla_bulge=0.40, muscle_gain=0.25, jiggle_gain=0.12, hackle_pilo=0.02)

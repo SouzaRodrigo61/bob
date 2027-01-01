@@ -1,0 +1,9 @@
+fauna("rooster")
+|> template("avian_lod0_22k", skeleton="avian_48_bones", clips=5)
+|> dna(
+  scale=1.00, body_compact=0.00, chest_depth=0.05, neck_len=1.00,
+  head_ratio=1.00, beak_len=1.00, comb_size=1.00, wattle_size=1.00,
+  tail_len=1.00, tail_arch=1.00, spur_size=1.00, leg_len=1.00
+)
+|> material_recipe("catalog/fauna/galo_adulto_completo.mat.pipe", style="rooster_hero")
+|> psd(axilla_bulge=1.00, muscle_gain=1.00, jiggle_gain=1.00, hackle_pilo=1.00)

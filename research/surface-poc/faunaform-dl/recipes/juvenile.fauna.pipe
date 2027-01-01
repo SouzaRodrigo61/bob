@@ -1,0 +1,9 @@
+fauna("juvenile")
+|> template("avian_lod0_22k", skeleton="avian_48_bones", clips=5)
+|> dna(
+  scale=0.58, body_compact=0.68, chest_depth=0.52, neck_len=0.76,
+  head_ratio=1.18, beak_len=0.74, comb_size=0.16, wattle_size=0.12,
+  tail_len=0.32, tail_arch=0.16, spur_size=0.00, leg_len=0.78
+)
+|> material_recipe("catalog/fauna/ave_penugem_variantes.mat.pipe", style="juvenile_buff")
+|> psd(axilla_bulge=0.68, muscle_gain=0.52, jiggle_gain=0.24, hackle_pilo=0.14)
