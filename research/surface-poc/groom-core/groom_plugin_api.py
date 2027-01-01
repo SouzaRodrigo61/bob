@@ -62,6 +62,8 @@ class GroomPipeSpec:
     light_dir_sun: tuple[float, float, float, float] = (0.58, 0.68, 0.44, 2.75)
     light_col_amb: tuple[float, float, float, float] = (1.04, 0.96, 0.86, 0.82)
     deformer_pipeline: object | None = None
+    neural_v3: bool = False
+    neural_gains: tuple[float, float, float] = (0.85, 1.0, 0.90)
 
 
 @dataclass(frozen=True)
@@ -149,6 +151,8 @@ def parse_groom_pipe(path: Path) -> GroomPipeSpec:
         light_dir_sun=_extract_floats(text, "light_dir_sun", (0.58, 0.68, 0.44, 2.75)),  # type: ignore[arg-type]
         light_col_amb=_extract_floats(text, "light_col_amb", (1.04, 0.96, 0.86, 0.82)),  # type: ignore[arg-type]
         deformer_pipeline=pipeline,
+        neural_v3=bool(re.search(r"\bneural_v3\s*=\s*true\b", text, re.IGNORECASE)),
+        neural_gains=_extract_floats(text, "neural_gains", (0.85, 1.0, 0.90)),  # type: ignore[arg-type]
     )
 
 
@@ -218,8 +222,8 @@ def pack_scene_bin(
     tracts = sorted(provider.tract_rows(mesh, spec), key=lambda tr: tr.layer_id)
     strands = provider.strand_curves(mesh, spec)
     mlp_raw = provider.optional_mlp_weights() or b""
-    if len(mlp_raw) > 256 * 1024:
-        raise ValueError(f"Micro-MLP weights exceed 256 KB budget ({len(mlp_raw)} bytes)")
+    if len(mlp_raw) > 380 * 1024:
+        raise ValueError(f"Micro-MLP weights exceed 380 KB budget ({len(mlp_raw)} bytes)")
     n_mlp_floats = len(mlp_raw) // 4
     anchors = list(proxy_anchors) if proxy_anchors else []
 

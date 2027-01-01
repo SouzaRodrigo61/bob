@@ -105,18 +105,25 @@ class BioFormHairStrandsProvider(DomainRuleProvider):
         head_c = (0.0, 0.315, 0.0)
         rx, ry, rz = 0.079, 0.107, 0.093
 
+        def _smoothstep(e0: float, e1: float, x: float) -> float:
+            t = max(0.0, min(1.0, (x - e0) / max(e1 - e0, 1e-6)))
+            return t * t * (3.0 - 2.0 * t)
+
+        def _hairline_max_theta(phi_val: float) -> float:
+            # Smooth continuous canonical scalp boundary: arched forehead -> temples -> nape
+            ap = abs(phi_val)
+            return 0.52 + 0.84 * _smoothstep(0.20, 1.45, ap)
+
         for c in range(n_clumps):
             u = _h(c, 11)
             v = _h(c, 23)
-            # First 16 clumps cover the full upper crown & front hairline smoothly (no V-gap!)
             if c < 16:
                 phi = ((c / 16.0) * 2.0 - 1.0) * math.pi
-                theta = 0.04 + 0.42 * _h(c, 19)
+                theta = 0.04 + 0.40 * _h(c, 19)
             else:
                 phi = (u * 2.0 - 1.0) * math.pi
-                theta = 0.35 + v * 0.98
-                if theta > 0.62 and abs(phi) < 0.72:
-                    phi = (0.72 + 0.42 * _h(c, 37)) * (1.0 if phi >= 0 else -1.0)
+                max_th = _hairline_max_theta(phi)
+                theta = 0.14 + v * (max_th - 0.14)
 
             st, ct = math.sin(theta), math.cos(theta)
             sx, sy, sz = st * math.sin(phi), ct, st * math.cos(phi)
@@ -127,12 +134,16 @@ class BioFormHairStrandsProvider(DomainRuleProvider):
 
             for k in range(per_clump):
                 idx = c * per_clump + k
-                j_phi = phi + (_h(idx, 101) - 0.5) * 0.30
-                j_th = max(0.01, min(1.38, theta + (_h(idx, 107) - 0.5) * 0.20))
+                j_phi = phi + (_h(idx, 101) - 0.5) * 0.24
+                max_jth = _hairline_max_theta(j_phi)
+                j_th = max(0.01, min(max_jth, theta + (_h(idx, 107) - 0.5) * 0.16))
+                hairline_margin = _smoothstep(max_jth, max_jth - 0.14, j_th)
                 jst, jct = math.sin(j_th), math.cos(j_th)
                 nx, ny, nz = jst * math.sin(j_phi), jct, jst * math.cos(j_phi)
 
-                p0 = (head_c[0] + nx * rx, head_c[1] + ny * ry, head_c[2] + nz * rz)
+                # Bury roots 1.5mm inside scalp along smooth hairline boundary (zero jagged triangle steps)
+                bury = 0.0015 * (1.0 - 0.5 * hairline_margin)
+                p0 = (head_c[0] + nx * (rx - bury), head_c[1] + ny * (ry - bury), head_c[2] + nz * (rz - bury))
 
                 # P1: hug crown scalp closely and sweep smoothly sideways around forehead/temples
                 sweep_x = part_side * (0.055 + 0.032 * max(0.0, ny))
@@ -158,12 +169,12 @@ class BioFormHairStrandsProvider(DomainRuleProvider):
 
                 mel = _h(idx, 149)
                 tint = (0.048 + 0.055 * mel, 0.018 + 0.022 * mel, 0.008 + 0.010 * mel)
-                r_base = 0.0048 + 0.0014 * _h(idx, 157)
+                r_base = (0.0044 + 0.0012 * _h(idx, 157)) * (0.55 + 0.45 * hairline_margin)
                 strands.append(StrandPrimitive(
-                    p0=p0, r0=r_base,
-                    p1=p1, r1=r_base * 0.94,
+                    p0=p0, r0=r_base * 0.45,
+                    p1=p1, r1=r_base * 0.92,
                     p2=p2, r2=r_base * 0.78,
-                    p3=p3, r3=r_base * 0.24,
+                    p3=p3, r3=r_base * 0.22,
                     root_nrm=(nx, ny, nz),
                     flex=0.65 + 0.30 * _h(idx, 163),
                     tint=tint,

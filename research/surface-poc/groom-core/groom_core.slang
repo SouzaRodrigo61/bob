@@ -1,28 +1,56 @@
-// Plumb Groom Engine Core v2 — Universal 3-Mode GPU Engine + Local-Frame Dynamics
-// Modes:
-//   0 = MODE_VOLUMETRIC_SHELLS (32 alpha-blended tangent-combed soft shells, ZERO discard)
-//   1 = MODE_ORDERED_TRACTS    (ordered layer_id tracts + 88% surface normal blend + soft alpha-fade)
-//   2 = MODE_STRAND_CURVES     (Catmull-Rom/Bezier continuous ribbons + curvature-guided clustering)
-// Plus: generic local-frame (T, B, N) dynamics (+ optional <=256KB Micro-MLP) & 4-layer DOM.
-// Zero species-specific code anywhere in this file.
-// Targets: Metal MSL (macOS), Vulkan SPIR-V, D3D12 HLSL SM 6.0 (Windows). License: MIT / Apache-2.0.
+// Plumb Groom Engine Core v3 — Universal 3-Mode GPU Engine + Neural Groom v3
+// Modes: 0=SHELLS, 1=ORDERED_TRACTS, 2=STRAND_CURVES. Species-agnostic, Zero PNG.
+// Targets: Metal MSL, Vulkan SPIR-V, D3D12 HLSL SM 6.0. License: MIT / Apache-2.0.
 
 module groom_core;
 import groom_core_abi;
 import groom_shading_core;
+import groom_neural_v3;
 
 // Shared deterministic bindings across Metal, SPIR-V, and HLSL (auto-packed with zero overlap).
-ConstantBuffer<GroomCoreUniforms>      g_u;
-StructuredBuffer<GroomMeshVert>        g_verts;
-StructuredBuffer<uint>                 g_indices;
-StructuredBuffer<GroomTractInstance>   g_tracts;
-StructuredBuffer<GroomStrandCurve>     g_strands;
-StructuredBuffer<float>                g_mlp_weights;
-StructuredBuffer<GroomLocalDynState>   g_dyn_ro;
-StructuredBuffer<GroomProxyAnchor>     g_proxy_anchors;
-Texture2D<float>                       g_dom_depth;
-Texture2D<float4>                      g_dom_opacity;
-SamplerState                           g_lin_samp;
+ConstantBuffer<GroomCoreUniforms>        g_u;
+StructuredBuffer<GroomMeshVert>          g_verts;
+StructuredBuffer<uint>                   g_indices;
+StructuredBuffer<GroomTractInstance>     g_tracts;
+StructuredBuffer<GroomStrandCurve>       g_strands;
+StructuredBuffer<float>                  g_mlp_weights;
+StructuredBuffer<GroomLocalDynState>     g_dyn_ro;
+StructuredBuffer<GroomProxyAnchor>       g_proxy_anchors;
+StructuredBuffer<GroomNeuralFieldState>  g_field_ro;
+Texture2D<float>                         g_dom_depth;
+Texture2D<float4>                        g_dom_opacity;
+SamplerState                             g_lin_samp;
+
+// --- 0. Live Neural Field + Base Light Residual Compute Shader (Zero PNG flowmap) ---
+[shader("compute")]
+[numthreads(64, 1, 1)]
+public void cs_groom_neural_field(uint3 tid : SV_DispatchThreadID, RWStructuredBuffer<GroomNeuralFieldState> g_field_rw) {
+    if (tid.x >= g_u.proxy_counts.y) return;
+    GroomMeshVert v = g_verts[tid.x];
+    GroomNeuralFieldState st;
+    float3 N = gr_safe_norm(v.nrm_v.xyz, float3(0.0f, 1.0f, 0.0f));
+    float3 T = gr_safe_norm(v.tang_zone.xyz - N * dot(v.tang_zone.xyz, N), float3(0.0f, 0.0f, -1.0f));
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_FIELD) != 0u) {
+        float3 dna = float3(g_mlp_weights[8u], g_mlp_weights[9u], g_mlp_weights[10u]);
+        GroomFieldEval fe = gr_eval_field_siren_mlp(g_mlp_weights, v.pos_u.xyz, N, v.tang_zone.w, dna);
+        st.flow_len = float4(fe.flow_tangent, fe.length_scale);
+        st.clump_lift_pilo = float4(fe.clump_strength, fe.lift_angle, fe.piloerection_gain, 1.0f);
+        T = gr_safe_norm(lerp(T, fe.flow_tangent, saturate(g_mlp_weights[4u])), T);
+    } else {
+        st.flow_len = float4(v.tang_zone.xyz, 1.0f);
+        st.clump_lift_pilo = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) {
+        float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - v.pos_u.xyz, float3(0.0f, 0.0f, 1.0f));
+        float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
+        float3 H = gr_safe_norm(L + V, N);
+        float3 lr = gr_eval_light_residual_mlp(g_mlp_weights, dot(N, L), dot(N, V), dot(T, H), dot(L, V), 0.72f, 0.85f, v.albedo_mask.rgb);
+        st.light_res = float4(lr * g_u.light_col_amb.rgb, 1.0f);
+    } else {
+        st.light_res = float4(0.0f);
+    }
+    g_field_rw[tid.x] = st;
+}
 
 // --- 1. Local-Frame (T, B, N) Dynamics Compute Shader (Neuroll-style + optional Micro-MLP) ---
 
@@ -65,82 +93,73 @@ public void cs_groom_local_dynamics(uint3 tid : SV_DispatchThreadID, RWStructure
         dot(wind_vec, N) * gust * 0.35f
     );
 
-    if ((g_u.counts.w & 1u) != 0u) {
-        float inp[4] = { root_p.x * 2.0f, root_p.y * 2.0f, root_p.z * 2.0f, gust };
-        float res[3] = { 0.0f, 0.0f, 0.0f };
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_DYN) != 0u) {
+        float3 bone_vel = float3(g_mlp_weights[12u], g_mlp_weights[13u], g_mlp_weights[14u]);
+        float rot_s = g_mlp_weights[15u];
+        float3 jrot = float3(wave1 * rot_s, wave2 * rot_s, (wave1 - wave2) * 0.5f * rot_s);
+        float3 wloc = float3(dot(wind_vec, T), dot(wind_vec, B), dot(wind_vec, N)) * (0.65f + 0.55f * gust);
+        GroomDynEval de = gr_eval_dynamics_mlp(g_mlp_weights, bone_vel, jrot, wloc, 1.0f, clamp(1.0f - flex, 0.05f, 0.95f));
+        float dgain = clamp(g_mlp_weights[5u], 0.0f, 2.0f);
+        disp = disp * 0.35f + de.disp_tbn * (dgain * flex);
+        disp.z = max(disp.z, de.anti_clipping_lift * dgain);
+    } else if ((g_u.counts.w & GROOM_FLAG_LEGACY_MLP) != 0u) {
+        float inp[4] = { root_p.x * 2.0f, root_p.y * 2.0f, root_p.z * 2.0f, gust }, res[3] = { 0, 0, 0 };
         for (uint h = 0u; h < 8u; ++h) {
             float acc = g_mlp_weights[32u + h];
             for (uint i = 0u; i < 4u; ++i) acc += inp[i] * g_mlp_weights[h * 4u + i];
-            float act = sin(acc);
-            res[0] += act * g_mlp_weights[40u + h * 3u + 0u];
-            res[1] += act * g_mlp_weights[40u + h * 3u + 1u];
-            res[2] += act * g_mlp_weights[40u + h * 3u + 2u];
+            float a = sin(acc); res[0] += a * g_mlp_weights[40u + h * 3u]; res[1] += a * g_mlp_weights[41u + h * 3u]; res[2] += a * g_mlp_weights[42u + h * 3u];
         }
         disp += float3(res[0], res[1], res[2]) * (g_u.dom_z_params.z * flex);
     }
-
-    GroomLocalDynState st;
-    st.disp_tbn = float4(disp, gust);
+    GroomLocalDynState st = { float4(disp, gust) };
     g_dyn_rw[tid.x] = st;
 }
 
 // --- 2. Base Surface Pass (Multiscale Micro-Fiber BSDF) + Front Light Depth ---
 
 public struct BaseVSOut {
-    public float4 clip_pos : SV_Position;
-    public float3 world_pos : TEXCOORD0;
-    public float3 nrm : TEXCOORD1;
-    public float3 tang : TEXCOORD2;
-    public float4 albedo_msk : TEXCOORD3;
-    public float2 uv : TEXCOORD4;
-    public float4 light_clip : TEXCOORD5;
+    public float4 clip_pos : SV_Position; public float3 world_pos : TEXCOORD0;
+    public float3 nrm : TEXCOORD1; public float3 tang : TEXCOORD2;
+    public float4 albedo_msk : TEXCOORD3; public float2 uv : TEXCOORD4;
+    public float4 light_clip : TEXCOORD5; public float3 light_res : TEXCOORD6;
 };
 
 [shader("vertex")]
-public float4 vs_dom_depth_base(uint vid : SV_VertexID) : SV_Position {
-    return mul(g_u.light_view_proj, float4(g_verts[g_indices[vid]].pos_u.xyz, 1.0f));
-}
+public float4 vs_dom_depth_base(uint vid : SV_VertexID) : SV_Position { return mul(g_u.light_view_proj, float4(g_verts[g_indices[vid]].pos_u.xyz, 1.0f)); }
 
 [shader("vertex")]
 public BaseVSOut vs_base_surface(uint vid : SV_VertexID) {
-    GroomMeshVert v = g_verts[g_indices[vid]];
-    BaseVSOut o;
-    o.world_pos  = v.pos_u.xyz;
-    o.clip_pos   = mul(g_u.view_proj, float4(v.pos_u.xyz, 1.0f));
-    o.nrm        = gr_safe_norm(v.nrm_v.xyz, float3(0.0f, 1.0f, 0.0f));
-    o.tang       = gr_safe_norm(v.tang_zone.xyz, float3(0.0f, 0.0f, -1.0f));
-    o.albedo_msk = v.albedo_mask;
-    o.uv         = float2(v.pos_u.w, v.nrm_v.w);
-    o.light_clip = mul(g_u.light_view_proj, float4(v.pos_u.xyz, 1.0f));
+    uint idx = g_indices[vid]; GroomMeshVert v = g_verts[idx];
+    BaseVSOut o; o.world_pos = v.pos_u.xyz; o.clip_pos = mul(g_u.view_proj, float4(v.pos_u.xyz, 1.0f));
+    o.nrm = gr_safe_norm(v.nrm_v.xyz, float3(0, 1, 0));
+    float3 bt = gr_safe_norm(v.tang_zone.xyz, float3(0, 0, -1));
+    o.tang = ((g_u.counts.w & GROOM_FLAG_NEURAL_FIELD) != 0u) ? gr_apply_neural_field_tangent(g_field_ro[idx], bt, o.nrm, g_mlp_weights[4u]) : bt;
+    o.albedo_msk = v.albedo_mask; o.uv = float2(v.pos_u.w, v.nrm_v.w); o.light_clip = mul(g_u.light_view_proj, float4(v.pos_u.xyz, 1.0f));
+    o.light_res = ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) ? g_field_ro[idx].light_res.rgb : float3(0.0f);
     return o;
 }
 
 [shader("fragment")]
 public float4 fs_base_surface(BaseVSOut inp) : SV_Target {
-    float3 N = gr_safe_norm(inp.nrm, float3(0.0f, 1.0f, 0.0f));
-    float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0.0f, 0.0f, 1.0f));
+    float3 N = gr_safe_norm(inp.nrm, float3(0, 1, 0)), V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0, 0, 1));
     float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
     float dom_tr = gr_sample_dom_transmittance(g_dom_depth, g_dom_opacity, g_lin_samp, inp.light_clip, g_u.dom_z_params, g_u.optics_dual_sss.w);
-    float3 rad = gr_eval_multiscale_microfiber_bsdf(
-        inp.world_pos, inp.uv, inp.albedo_msk.rgb, N, inp.tang, V, L,
-        g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w, dom_tr,
-        inp.albedo_msk.w, g_u.optics_marschner, g_u.optics_dual_sss, g_u.optics_micro_irid
-    );
+    float3 rad = gr_eval_multiscale_microfiber_bsdf(inp.world_pos, inp.uv, inp.albedo_msk.rgb, N, inp.tang, V, L, g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w, dom_tr, inp.albedo_msk.w, g_u.optics_marschner, g_u.optics_dual_sss, g_u.optics_micro_irid);
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u && inp.albedo_msk.w >= -0.05f && inp.albedo_msk.w < 1.45f) rad += inp.light_res * (0.55f + 0.45f * (1.0f - dom_tr));
     return float4(gr_agx_tonemap(rad, g_u.camera_pos_exp.w), 1.0f);
 }
 
 // --- 3. MODE_VOLUMETRIC_SHELLS (32 Concentric Alpha-Blended Tangent-Combed Soft Shells) ---
 
 public struct ShellVSOut {
-    public float4 clip_pos    : SV_Position;
-    public float3 sample_base : TEXCOORD0; // pre-projected anisotropic 3D fiber coords
-    public float4 lit_h       : TEXCOORD1; // rgb = pre-lit Dual Scattering + DOM + Rim SSS, w = h
-    public float2 mask_curl   : TEXCOORD2; // x = shell_mask, y = curl phase
+    public float4 clip_pos : SV_Position; public float3 sample_base : TEXCOORD0;
+    public float4 lit_h : TEXCOORD1; public float2 mask_curl : TEXCOORD2;
 };
 
 [shader("vertex")]
 public ShellVSOut vs_volumetric_shell(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    GroomMeshVert v = g_verts[g_indices[vid]];
+    uint idx = g_indices[vid];
+    GroomMeshVert v = g_verts[idx];
     float h = (float(iid) + 0.5f) / max(float(g_u.counts.y), 1.0f);
     float shell_mask = saturate(v.tang_zone.w);
     ShellVSOut o;
@@ -151,35 +170,39 @@ public ShellVSOut vs_volumetric_shell(uint vid : SV_VertexID, uint iid : SV_Inst
     }
     float3 N = gr_safe_norm(v.nrm_v.xyz, float3(0.0f, 1.0f, 0.0f));
     float3 T = gr_safe_norm(v.tang_zone.xyz - N * dot(v.tang_zone.xyz, N), float3(0.0f, 0.0f, -1.0f));
+    float len_mul = 1.0f, lift_ang = 0.0f, pilo = 0.0f;
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_FIELD) != 0u) {
+        GroomNeuralFieldState nf = g_field_ro[idx];
+        T = gr_apply_neural_field_tangent(nf, T, N, g_mlp_weights[4u]);
+        len_mul = lerp(1.0f, nf.flow_len.w, 0.65f);
+        lift_ang = nf.clump_lift_pilo.y;
+        pilo = nf.clump_lift_pilo.z;
+    }
     float3 B = gr_safe_norm(cross(N, T), float3(1.0f, 0.0f, 0.0f));
 
-    float height = g_u.shell_params.x * shell_mask;
-    float comb = g_u.shell_params.z * height * (h * h);
+    float height = g_u.shell_params.x * shell_mask * len_mul * (1.0f + 0.18f * pilo);
+    float comb = g_u.shell_params.z * height * (h * h) * max(0.35f, 1.0f - lift_ang * 0.6f);
     float wave = sin(g_u.camera_fwd_time.w * max(g_u.wind_params.w, 1.0f) * 2.0f - v.pos_u.z * 14.0f + v.pos_u.y * 8.0f);
     float3 wind_disp = g_u.wind_params.xyz * (0.35f + 0.65f * wave) * (height * h * h * 0.65f);
-    float3 wp = v.pos_u.xyz + N * (h * height) + T * comb + wind_disp;
-
-    // Pre-compute Dual Scattering + DOM + Rim SSS per vertex (10x faster on TBDR, zero visual loss!)
-    float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - wp, float3(0.0f, 0.0f, 1.0f));
-    float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
-    float4 lclip = mul(g_u.light_view_proj, float4(wp, 1.0f));
-    float dom_tr = gr_sample_dom_fast(g_dom_depth, g_dom_opacity, g_lin_samp, lclip, g_u.dom_z_params, g_u.optics_dual_sss.w);
+    // Soft silhouette fin grazing lift prevents harsh shell stepping without spiky hedgehog tips
+    float3 V_pre = gr_safe_norm(g_u.camera_pos_exp.xyz - v.pos_u.xyz, float3(0.0f, 0.0f, 1.0f));
+    float sil_fin = pow(1.0f - saturate(abs(dot(N, V_pre))), 2.2f) * 0.22f * h;
+    float3 wp = v.pos_u.xyz + N * (h * height * (1.0f + sil_fin)) + T * comb + wind_disp;
+    float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - wp, float3(0, 0, 1)), L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
+    float dom_tr = gr_sample_dom_fast(g_dom_depth, g_dom_opacity, g_lin_samp, mul(g_u.light_view_proj, float4(wp, 1.0f)), g_u.dom_z_params, g_u.optics_dual_sss.w);
     float root_ao = lerp(0.50f, 1.06f, pow(saturate(h), 0.80f));
-    float4 dual_sss = g_u.optics_dual_sss;
-    dual_sss.z *= (0.40f + 1.25f * smoothstep(0.35f, 0.95f, h));
-    float3 rad = gr_eval_shell_dual_scattering_fast(
-        v.albedo_mask.rgb * lerp(0.92f, 1.10f, h), N, T, V, L,
-        g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w,
-        dom_tr, root_ao, g_u.optics_marschner, dual_sss
-    );
-
-    // Pre-project tangent-shifted 3D anisotropic fiber coordinates
+    float4 dual_sss = g_u.optics_dual_sss; dual_sss.z *= (0.40f + 1.25f * smoothstep(0.35f, 0.95f, h));
+    float3 col_s = v.albedo_mask.rgb * lerp(0.92f, 1.10f, h);
+    float3 rad = gr_eval_shell_dual_scattering_fast(col_s, N, T, V, L, g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w, dom_tr, root_ao, g_u.optics_marschner, dual_sss);
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) {
+        rad += g_field_ro[idx].light_res.rgb * (0.45f + 0.70f * h);
+    }
     float density = max(g_u.shell_params.y, 40.0f);
     float3 sp = wp - T * (h * g_u.shell_params.x * g_u.shell_params.z * 1.25f);
-    o.clip_pos    = mul(g_u.view_proj, float4(wp, 1.0f));
+    o.clip_pos = mul(g_u.view_proj, float4(wp, 1.0f));
     o.sample_base = float3(dot(sp, B) * density, dot(sp, T) * (density * 0.38f), dot(sp, N) * (density * 0.25f));
-    o.lit_h       = float4(gr_agx_tonemap(rad, g_u.camera_pos_exp.w), h);
-    o.mask_curl   = float2(shell_mask, g_u.shell_params.w * sin(dot(sp, T) * density * 0.32f + h * 4.0f));
+    o.lit_h = float4(gr_agx_tonemap(rad, g_u.camera_pos_exp.w), h);
+    o.mask_curl = float2(shell_mask, g_u.shell_params.w * sin(dot(sp, T) * density * 0.32f + h * 4.0f));
     return o;
 }
 
@@ -222,10 +245,15 @@ static void gr_eval_tract_vertex(
     float3 lift_n = gr_safe_norm(cross(spine, side_v), bn);
     if (dot(lift_n, bn) < 0.0f) { lift_n = -lift_n; side_v = -side_v; }
 
-    float3 sway_world = spine * dyn.disp_tbn.x + side_v * dyn.disp_tbn.y + bn * dyn.disp_tbn.z;
-    float3 p0 = float3(0.0f);
-    float3 p1 = spine * (len_m * 0.50f) + lift_n * (len_m * arch * 0.16f);
-    float3 p2 = spine * len_m + lift_n * (len_m * arch * 0.02f) + float3(0.0f, -len_m * abs(arch) * 0.22f, 0.0f);
+    bool nv3 = (g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u;
+    float3 sway_world = spine * dyn.disp_tbn.x + side_v * dyn.disp_tbn.y + bn * max(dyn.disp_tbn.z, 0.0f);
+    float root_bury = ((g_u.counts.w & GROOM_FLAG_BURIED_ROOT) != 0u) ? 0.004f : 0.0f;
+    float conf_arch = nv3 ? clamp(arch, 0.01f, 0.07f) : arch;
+    float3 p0 = -bn * root_bury;
+    float3 p1 = spine * (len_m * 0.50f) + lift_n * (len_m * conf_arch * 0.14f + root_bury * 0.85f);
+    float3 p2 = nv3
+              ? (spine * len_m + lift_n * (len_m * conf_arch * 0.04f))
+              : (spine * len_m + lift_n * (len_m * arch * 0.02f) + float3(0.0f, -len_m * abs(arch) * 0.22f, 0.0f));
     float omv = 1.0f - v;
     float3 center = (omv * omv) * p0 + (2.0f * omv * v) * p1 + (v * v) * p2 + sway_world * (v * v);
 
@@ -233,61 +261,55 @@ static void gr_eval_tract_vertex(
     float3 n_vane = gr_safe_norm(cross(t_sp, side_v), bn);
     if (dot(n_vane, bn) < 0.0f) n_vane = -n_vane;
 
-    float prof = pow(max(sin(GROOM_PI * saturate(v * 0.94f + 0.04f)), 0.0f), 0.42f);
+    float prof = ((g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u)
+               ? (pow(max(sin(GROOM_PI * saturate(v)), 0.0f), 0.68f) * lerp(0.95f, 0.42f, v * v))
+               : pow(max(sin(GROOM_PI * saturate(v * 0.94f + 0.04f)), 0.0f), 0.42f);
     out_wp = root + center + side_v * (side * wid_m * 0.5f * prof) - n_vane * (wid_m * 0.08f * sin(v * GROOM_PI));
     out_ng = gr_safe_norm(n_vane + side_v * (side * 0.14f), n_vane);
     out_bn = bn; out_ts = t_sp; out_uv = float2(side * 0.5f + 0.5f, v);
 }
 
 public struct TractVSOut {
-    public float4 clip_pos : SV_Position;
-    public float3 world_pos : TEXCOORD0;
-    public float3 body_nrm : TEXCOORD1;
-    public float3 geom_nrm : TEXCOORD2;
-    public float3 tang_spine : TEXCOORD3;
-    public float4 tint_meta : TEXCOORD4;
-    public float2 uv : TEXCOORD5;
-    public float4 light_clip : TEXCOORD6;
+    public float4 clip_pos : SV_Position; public float3 world_pos : TEXCOORD0;
+    public float3 body_nrm : TEXCOORD1; public float3 geom_nrm : TEXCOORD2;
+    public float3 tang_spine : TEXCOORD3; public float4 tint_meta : TEXCOORD4;
+    public float2 uv : TEXCOORD5; public float4 light_clip : TEXCOORD6; public float3 light_res : TEXCOORD7;
 };
 
 [shader("vertex")]
 public TractVSOut vs_ordered_tract(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float3 wp, ng, bn, ts; float2 uv;
     gr_eval_tract_vertex(g_tracts[iid], g_dyn_ro[iid], vid, iid, wp, ng, bn, ts, uv);
-    TractVSOut o;
-    o.world_pos = wp; o.clip_pos = mul(g_u.view_proj, float4(wp, 1.0f));
-    o.body_nrm = bn; o.geom_nrm = ng; o.tang_spine = ts;
-    o.tint_meta = g_tracts[iid].tint_meta; o.uv = uv;
-    o.light_clip = mul(g_u.light_view_proj, float4(wp, 1.0f));
+    float3 lr = float3(0.0f);
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) {
+        float3 N = gr_safe_norm(lerp(ng, bn, 0.88f), bn);
+        float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - wp, float3(0, 0, 1));
+        float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
+        float3 H = gr_safe_norm(L + V, N);
+        lr = gr_eval_light_residual_mlp(g_mlp_weights, dot(N, L), dot(N, V), dot(ts, H), dot(L, V), 0.68f, lerp(0.62f, 1.02f, uv.y), g_tracts[iid].tint_meta.rgb) * g_u.light_col_amb.rgb;
+    }
+    TractVSOut o = { mul(g_u.view_proj, float4(wp, 1.0f)), wp, bn, ng, ts, g_tracts[iid].tint_meta, uv, mul(g_u.light_view_proj, float4(wp, 1.0f)), lr };
     return o;
 }
 
 [shader("fragment")]
 public float4 fs_ordered_tract(TractVSOut inp) : SV_Target {
-    float2 uv = inp.uv;
-    float cx = abs(uv.x - 0.5f) * 2.0f;
-    float micro_fiber = 0.5f + 0.5f * sin((uv.y * 42.0f - cx * 18.0f) * GROOM_PI);
-    float edge_fade = smoothstep(1.0f, 0.72f + 0.08f * sin(uv.y * 26.0f + cx * 7.0f), cx);
-    float alpha = saturate(edge_fade * smoothstep(1.0f, 0.84f, uv.y) * smoothstep(0.0f, 0.10f, uv.y));
+    float2 uv = inp.uv; float cx = abs(uv.x - 0.5f) * 2.0f;
+    bool nv3 = (g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u;
+    float micro_fiber = 0.5f + 0.5f * sin((uv.y * (nv3 ? 92.0f : 42.0f) - cx * (nv3 ? 42.0f : 18.0f)) * GROOM_PI);
+    float tip_fade = nv3 ? smoothstep(1.0f, 0.64f, uv.y) : smoothstep(1.0f, 0.84f, uv.y);
+    float root_fade = nv3 ? smoothstep(0.0f, 0.22f, uv.y) : smoothstep(0.0f, 0.10f, uv.y);
+    float alpha = saturate(smoothstep(1.0f, 0.60f + 0.06f * sin(uv.y * 44.0f + cx * 11.0f), cx) * tip_fade * root_fade);
     if (alpha < 0.01f) return float4(0.0f);
-
-    // 88% Surface Normal Blending (zero facet/mosaic breaks!)
-    float3 N = gr_safe_norm(lerp(inp.geom_nrm, inp.body_nrm, 0.88f), inp.body_nrm);
-    float3 T = gr_safe_norm(inp.tang_spine, float3(0,-1,0));
-    float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0,0,1));
-    float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
-
-    float central_shaft = smoothstep(0.09f, 0.0f, cx);
-    float3 albedo = inp.tint_meta.rgb * lerp(0.84f, 1.14f, uv.y) * lerp(0.90f, 1.08f, micro_fiber);
-    albedo = lerp(albedo, albedo * 1.18f + float3(0.02f), central_shaft * 0.45f);
-
+    float nb_w = nv3 ? lerp(0.90f, 0.70f, uv.y) : 0.88f;
+    float3 N = gr_safe_norm(lerp(inp.geom_nrm, inp.body_nrm, nb_w), inp.body_nrm), T = gr_safe_norm(inp.tang_spine, float3(0, -1, 0));
+    float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0, 0, 1)), L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
+    float3 albedo = inp.tint_meta.rgb * (nv3 ? (lerp(0.96f, 1.08f, uv.y) * lerp(0.95f, 1.05f, micro_fiber)) : (lerp(0.84f, 1.14f, uv.y) * lerp(0.92f, 1.08f, micro_fiber)));
+    albedo = lerp(albedo, albedo * 1.10f + float3(0.01f), smoothstep(0.07f, 0.0f, cx) * 0.35f);
     float dom_tr = gr_sample_dom_transmittance(g_dom_depth, g_dom_opacity, g_lin_samp, inp.light_clip, g_u.dom_z_params, g_u.optics_dual_sss.w);
-    float root_ao = lerp(0.62f, 1.02f, smoothstep(0.0f, 0.45f, uv.y));
-    float3 rad = gr_eval_dual_scattering(
-        albedo, N, T, V, L, g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w,
-        dom_tr, root_ao, g_u.optics_marschner, g_u.optics_dual_sss,
-        max(0.0f, inp.tint_meta.w), g_u.optics_micro_irid.w + uv.y * 0.35f
-    );
+    float root_ao = nv3 ? lerp(0.22f, 1.00f, smoothstep(0.0f, 0.42f, uv.y)) : lerp(0.62f, 1.02f, smoothstep(0.0f, 0.45f, uv.y));
+    float3 rad = gr_eval_dual_scattering(albedo, N, T, V, L, g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w, dom_tr, root_ao, g_u.optics_marschner, g_u.optics_dual_sss, max(0.0f, inp.tint_meta.w), g_u.optics_micro_irid.w + uv.y * 0.35f);
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) rad += inp.light_res * (0.65f + 0.45f * (1.0f - dom_tr));
     return float4(gr_agx_tonemap(rad, g_u.camera_pos_exp.w), alpha);
 }
 
@@ -318,23 +340,24 @@ static void gr_eval_strand_vertex(
 }
 
 public struct StrandVSOut {
-    public float4 clip_pos : SV_Position;
-    public float3 world_pos : TEXCOORD0;
-    public float3 nrm : TEXCOORD1;
-    public float3 tang : TEXCOORD2;
-    public float4 tint_clump : TEXCOORD3;
-    public float2 uv : TEXCOORD4;
-    public float4 light_clip : TEXCOORD5;
+    public float4 clip_pos : SV_Position; public float3 world_pos : TEXCOORD0;
+    public float3 nrm : TEXCOORD1; public float3 tang : TEXCOORD2;
+    public float4 tint_clump : TEXCOORD3; public float2 uv : TEXCOORD4;
+    public float4 light_clip : TEXCOORD5; public float3 light_res : TEXCOORD6;
 };
 
 [shader("vertex")]
 public StrandVSOut vs_strand_curve(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float3 wp, n, t; float2 uv;
     gr_eval_strand_vertex(g_strands[iid], g_dyn_ro[iid], g_u.camera_pos_exp.xyz, vid, wp, n, t, uv);
-    StrandVSOut o;
-    o.world_pos = wp; o.clip_pos = mul(g_u.view_proj, float4(wp, 1.0f));
-    o.nrm = n; o.tang = t; o.tint_clump = g_strands[iid].tint_clump; o.uv = uv;
-    o.light_clip = mul(g_u.light_view_proj, float4(wp, 1.0f));
+    float3 lr = float3(0.0f);
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) {
+        float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - wp, float3(0, 0, 1));
+        float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
+        float3 H = gr_safe_norm(L + V, n);
+        lr = gr_eval_light_residual_mlp(g_mlp_weights, dot(n, L), dot(n, V), dot(t, H), dot(L, V), 0.65f, lerp(0.52f, 1.04f, uv.y), g_strands[iid].tint_clump.rgb) * g_u.light_col_amb.rgb;
+    }
+    StrandVSOut o = { mul(g_u.view_proj, float4(wp, 1.0f)), wp, n, t, g_strands[iid].tint_clump, uv, mul(g_u.light_view_proj, float4(wp, 1.0f)), lr };
     return o;
 }
 
@@ -342,20 +365,14 @@ public StrandVSOut vs_strand_curve(uint vid : SV_VertexID, uint iid : SV_Instanc
 public float4 fs_strand_curve(StrandVSOut inp) : SV_Target {
     float cx = abs(inp.uv.x - 0.5f) * 2.0f;
     float sub_fiber = 0.55f + 0.45f * cos((inp.uv.x * 3.0f + inp.tint_clump.w) * 2.0f * GROOM_PI);
-    float alpha = saturate(smoothstep(1.0f, 0.55f, cx) * smoothstep(1.0f, 0.88f, inp.uv.y) * (0.72f + 0.28f * sub_fiber));
+    float root_soft = ((g_u.counts.w & GROOM_FLAG_NEURAL_V3) != 0u) ? smoothstep(0.0f, 0.16f, inp.uv.y) : 1.0f;
+    float alpha = saturate(smoothstep(1.0f, 0.55f, cx) * smoothstep(1.0f, 0.88f, inp.uv.y) * root_soft * (0.72f + 0.28f * sub_fiber));
     if (alpha < 0.02f) return float4(0.0f);
-
-    float3 N = gr_safe_norm(inp.nrm, float3(0,1,0)), T = gr_safe_norm(inp.tang, float3(0,-1,0));
-    float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0,0,1));
-    float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
+    float3 N = gr_safe_norm(inp.nrm, float3(0, 1, 0)), T = gr_safe_norm(inp.tang, float3(0, -1, 0));
+    float3 V = gr_safe_norm(g_u.camera_pos_exp.xyz - inp.world_pos, float3(0, 0, 1)), L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
     float dom_tr = gr_sample_dom_fast(g_dom_depth, g_dom_opacity, g_lin_samp, inp.light_clip, g_u.dom_z_params, g_u.optics_dual_sss.w);
-    float root_ao = lerp(0.52f, 1.04f, smoothstep(0.0f, 0.35f, inp.uv.y));
-    float3 rad = gr_eval_dual_scattering(
-        inp.tint_clump.rgb * lerp(0.85f, 1.15f, sub_fiber), N, T, V, L,
-        g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w,
-        dom_tr, root_ao, g_u.optics_marschner, g_u.optics_dual_sss,
-        g_u.optics_micro_irid.z, g_u.optics_micro_irid.w
-    );
+    float3 rad = gr_eval_dual_scattering(inp.tint_clump.rgb * lerp(0.85f, 1.15f, sub_fiber), N, T, V, L, g_u.light_col_amb.rgb * g_u.light_dir_sun.w, g_u.light_col_amb.w, dom_tr, lerp(0.52f, 1.04f, smoothstep(0.0f, 0.35f, inp.uv.y)), g_u.optics_marschner, g_u.optics_dual_sss, g_u.optics_micro_irid.z, g_u.optics_micro_irid.w);
+    if ((g_u.counts.w & GROOM_FLAG_NEURAL_LIGHT) != 0u) rad += inp.light_res * (0.55f + 0.45f * (1.0f - dom_tr));
     return float4(gr_agx_tonemap(rad, g_u.camera_pos_exp.w), alpha);
 }
 
@@ -407,31 +424,17 @@ public SkyVSOut vs_sky(uint vid : SV_VertexID) {
     SkyVSOut o = { float4(p, 0.9999f, 1.0f), p }; return o;
 }
 [shader("fragment")]
-public float4 fs_sky(SkyVSOut inp) : SV_Target {
-    float3 rd = gr_safe_norm(g_u.camera_fwd_time.xyz + g_u.sky_right_aspect.xyz * (inp.ndc.x * g_u.sky_right_aspect.w * g_u.sky_up_tanfov.w)
-                             + g_u.sky_up_tanfov.xyz * (inp.ndc.y * g_u.sky_up_tanfov.w), float3(0,0,-1));
-    float3 sky = lerp(float3(0.38f, 0.34f, 0.29f), float3(0.20f, 0.28f, 0.42f), pow(saturate(rd.y * 0.5f + 0.5f), 0.65f));
-    float sd = saturate(dot(rd, gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f))));
-    sky += float3(1.1f, 0.85f, 0.55f) * pow(sd, 24.0f) * 0.45f;
-    return float4(gr_agx_tonemap(sky, g_u.camera_pos_exp.w), 1.0f);
-}
+public float4 fs_sky(SkyVSOut inp) : SV_Target { return float4(gr_eval_sky_color(inp.ndc, g_u), 1.0f); }
 
 public struct GroundVSOut { public float4 clip_pos : SV_Position; public float3 world_pos : TEXCOORD0; public float4 light_clip : TEXCOORD1; };
 [shader("vertex")]
 public GroundVSOut vs_ground(uint vid : SV_VertexID) {
     static const float2 kQ[6] = { float2(-1,-1), float2(1,-1), float2(1,1), float2(-1,-1), float2(1,1), float2(-1,1) };
-    float2 q = kQ[vid % 6u] * 3.5f;
-    float3 wp = float3(q.x, g_u.dom_z_params.w, q.y);
-    GroundVSOut o = { mul(g_u.view_proj, float4(wp, 1.0f)), wp, mul(g_u.light_view_proj, float4(wp, 1.0f)) };
-    return o;
+    float2 q = kQ[vid % 6u] * 3.5f; float3 wp = float3(q.x, g_u.dom_z_params.w, q.y);
+    GroundVSOut o = { mul(g_u.view_proj, float4(wp, 1.0f)), wp, mul(g_u.light_view_proj, float4(wp, 1.0f)) }; return o;
 }
 [shader("fragment")]
 public float4 fs_ground(GroundVSOut inp) : SV_Target {
-    float n = gr_value_noise3(inp.world_pos * 18.0f) * 0.7f + gr_value_noise3(inp.world_pos * 55.0f) * 0.3f;
-    float3 soil = lerp(float3(0.18f, 0.14f, 0.10f), float3(0.28f, 0.22f, 0.16f), n);
     float dom_tr = gr_sample_dom_transmittance(g_dom_depth, g_dom_opacity, g_lin_samp, inp.light_clip, g_u.dom_z_params, g_u.optics_dual_sss.w * 1.4f);
-    float3 L = gr_safe_norm(g_u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
-    float3 rad = soil * (saturate(L.y) * dom_tr * g_u.light_col_amb.rgb * g_u.light_dir_sun.w + float3(0.32f, 0.34f, 0.38f) * g_u.light_col_amb.w);
-    rad = lerp(float3(0.26f, 0.24f, 0.21f), rad, smoothstep(3.2f, 0.55f, length(inp.world_pos.xz)));
-    return float4(gr_agx_tonemap(rad, g_u.camera_pos_exp.w), 1.0f);
+    return float4(gr_eval_ground_color(inp.world_pos, dom_tr, g_u), 1.0f);
 }

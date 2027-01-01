@@ -292,10 +292,28 @@ public static float3 gr_eval_multiscale_microfiber_bsdf(
     );
 }
 
-// --- 5. Filmic ACES Tone Mapping (Linear -> Single sRGB Encode) ---
+// --- 5. Filmic ACES Tone Mapping + Studio Sky & Ground ---
 
 public static float3 gr_agx_tonemap(float3 col, float exposure) {
     float3 x = max(col * exposure, float3(0.0f));
     float3 mapped = saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
     return pow(mapped, float3(1.0f / 2.2f));
+}
+
+public static float3 gr_eval_sky_color(float2 ndc, GroomCoreUniforms u) {
+    float3 rd = gr_safe_norm(u.camera_fwd_time.xyz + u.sky_right_aspect.xyz * (ndc.x * u.sky_right_aspect.w * u.sky_up_tanfov.w)
+                             + u.sky_up_tanfov.xyz * (ndc.y * u.sky_up_tanfov.w), float3(0, 0, -1));
+    float3 sky = lerp(float3(0.38f, 0.34f, 0.29f), float3(0.20f, 0.28f, 0.42f), pow(saturate(rd.y * 0.5f + 0.5f), 0.65f));
+    float sd = saturate(dot(rd, gr_safe_norm(u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f))));
+    sky += float3(1.1f, 0.85f, 0.55f) * pow(sd, 24.0f) * 0.45f;
+    return gr_agx_tonemap(sky, u.camera_pos_exp.w);
+}
+
+public static float3 gr_eval_ground_color(float3 wp, float dom_tr, GroomCoreUniforms u) {
+    float n = gr_value_noise3(wp * 18.0f) * 0.7f + gr_value_noise3(wp * 55.0f) * 0.3f;
+    float3 soil = lerp(float3(0.18f, 0.14f, 0.10f), float3(0.28f, 0.22f, 0.16f), n);
+    float3 L = gr_safe_norm(u.light_dir_sun.xyz, float3(0.5f, 0.7f, 0.5f));
+    float3 rad = soil * (saturate(L.y) * dom_tr * u.light_col_amb.rgb * u.light_dir_sun.w + float3(0.32f, 0.34f, 0.38f) * u.light_col_amb.w);
+    rad = lerp(float3(0.26f, 0.24f, 0.21f), rad, smoothstep(3.2f, 0.55f, length(wp.xz)));
+    return gr_agx_tonemap(rad, u.camera_pos_exp.w);
 }
