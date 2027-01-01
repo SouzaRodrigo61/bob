@@ -82,43 +82,43 @@ static MaterialEvalOut abh_eval_core(float2 uv01, MaterialEcoTraits eco) {
     float dust = saturate(mk_finite_safe(eco.dust, 0.14f));
 
     // 1. Multi-scale organic horn-sheath flow warp (aperiodic appearance, exact tile wrap)
-    float2 uv_macro = mk_domain_warp_tile(uv01, int2(2, 2), 0.055f, s + 11u);
-    float2 uv_flow  = mk_domain_warp_tile(uv_macro, int2(5, 6), 0.020f, s + 29u);
-    float2 uv_fine  = mk_domain_warp_tile(uv_flow, int2(12, 16), 0.008f, s + 53u);
+    float2 uv_macro = mk_domain_warp_tile(uv01, int2(2, 2), 0.085f, s + 11u);
+    float2 uv_flow  = mk_domain_warp_tile(uv_macro, int2(4, 5), 0.032f, s + 29u);
+    float2 uv_fine  = mk_domain_warp_tile(uv_flow, int2(11, 15), 0.012f, s + 53u);
 
-    // 2. Smooth organic proximal-to-distal horn gradient (dusky horn-brown base -> amber-ivory tip)
-    float base_field     = mk_fbm_tile(uv_macro, int2(2, 2), 3, 0.52f, s + 67u);
-    float streak_feather = mk_fbm_tile(uv_flow, int2(3, 18), 4, 0.56f, s + 71u);
-    float melanin_vein   = mk_fbm_tile(uv_flow, int2(4, 38), 4, 0.58f, s + 97u);
-    float melanin_fine   = mk_ridged_tile(uv_fine, int2(7, 64), 3, 0.56f, s + 109u);
-    float base_mask      = saturate(smoothstep(0.26f, 0.78f, base_field * 0.72f + streak_feather * 0.28f));
-    float tip_wear_zone  = saturate(1.0f - base_mask * 0.60f);
+    // 2. Smooth organic proximal-to-distal horn gradient (subtle amber-ochre variation, zero blotchy grid)
+    float base_field     = mk_fbm_tile(uv_macro, int2(2, 2), 4, 0.56f, s + 67u);
+    float streak_feather = mk_fbm_tile(uv_flow, int2(3, 14), 4, 0.58f, s + 71u);
+    float melanin_vein   = mk_fbm_tile(uv_flow, int2(5, 32), 4, 0.58f, s + 97u);
+    float melanin_fine   = mk_ridged_tile(uv_fine, int2(8, 56), 3, 0.56f, s + 109u);
+    float base_mask      = saturate(smoothstep(0.32f, 0.86f, base_field * 0.52f + streak_feather * 0.48f)) * 0.58f;
+    float tip_wear_zone  = saturate(1.0f - base_mask * 0.55f);
 
     // 3. Broadband 5-scale longitudinal growth striations & fibrous beta-keratin (2048px crisp!)
-    float flute_macro = mk_fbm_tile(uv_flow, int2(3, 16), 3, 0.52f, s + 131u);
-    float stria_med   = mk_fbm_tile(uv_fine, int2(8, 56), 4, 0.56f, s + 163u);
-    float stria_ridge = mk_ridged_tile(uv_fine, int2(10, 84), 3, 0.56f, s + 199u);
-    float stria_fine  = mk_ridged_tile(uv_fine, int2(22, 192), 3, 0.58f, s + 233u);
-    float stria_micro = mk_fbm_tile(uv_fine, int2(44, 360), 3, 0.56f, s + 271u);
+    float flute_macro = mk_fbm_tile(uv_flow, int2(3, 12), 4, 0.56f, s + 131u);
+    float stria_med   = mk_fbm_tile(uv_fine, int2(7, 42), 4, 0.58f, s + 163u);
+    float stria_ridge = mk_ridged_tile(uv_fine, int2(9, 68), 3, 0.58f, s + 199u);
+    float stria_fine  = mk_ridged_tile(uv_fine, int2(18, 144), 3, 0.58f, s + 233u);
+    float stria_micro = mk_fbm_tile(uv_fine, int2(36, 260), 3, 0.56f, s + 271u);
 
     // High-frequency cellular keratin micro-grain & epidermal sheen tooth (kills synthetic blur!)
-    float micro_grain = mk_fbm_tile(uv_fine, int2(112, 144), 3, 0.58f, s + 283u);
-    float ultra_grain = mk_vnoise_tile(uv_fine, int2(256, 320), s + 293u);
-    float cell_ridge  = mk_ridged_tile(uv_fine, int2(160, 200), 2, 0.55f, s + 311u);
+    float micro_grain = mk_fbm_tile(uv_fine, int2(88, 112), 3, 0.58f, s + 283u);
+    float ultra_grain = mk_vnoise_tile(uv_fine, int2(200, 240), s + 293u);
+    float cell_ridge  = mk_ridged_tile(uv_fine, int2(128, 160), 2, 0.55f, s + 311u);
 
-    float bundle_mod   = lerp(0.65f, 1.35f, mk_fbm_tile(uv_flow, int2(4, 24), 2, 0.50f, s + 317u));
-    float fiber_bundle = saturate((stria_med * 0.36f + stria_ridge * 0.34f + stria_fine * 0.30f) * bundle_mod);
-    float fiber_groove = smoothstep(0.58f, 0.18f, stria_med * 0.45f + stria_fine * 0.55f);
+    float bundle_mod   = lerp(0.60f, 1.40f, mk_fbm_tile(uv_flow, int2(4, 20), 3, 0.54f, s + 317u));
+    float fiber_bundle = saturate((stria_med * 0.34f + stria_ridge * 0.38f + stria_fine * 0.28f) * bundle_mod);
+    float fiber_groove = smoothstep(0.56f, 0.16f, stria_med * 0.42f + stria_fine * 0.58f);
 
-    // 4. Aperiodic organic transverse growth bands & subtle lamellar shedding edges (ZERO FFT spike!)
-    float lam_n1 = mk_fbm_tile(uv_flow, int2(9, 2), 3, 0.54f, s + 331u);
-    float lam_n2 = mk_ridged_tile(uv_flow, int2(17, 3), 3, 0.55f, s + 349u);
-    float lam_n3 = mk_fbm_tile(uv_fine, int2(34, 6), 2, 0.52f, s + 367u);
-    float lam_patch = smoothstep(0.25f, 0.78f, mk_fbm_tile(uv_macro, int2(4, 4), 3, 0.52f, s + 383u));
+    // 4. Aperiodic organic transverse growth bands & lamellar shedding steps (strong 3D relief)
+    float lam_n1 = mk_fbm_tile(uv_flow, int2(7, 2), 4, 0.56f, s + 331u);
+    float lam_n2 = mk_ridged_tile(uv_flow, int2(13, 3), 3, 0.56f, s + 349u);
+    float lam_n3 = mk_fbm_tile(uv_fine, int2(26, 5), 2, 0.54f, s + 367u);
+    float lam_patch = smoothstep(0.20f, 0.78f, mk_fbm_tile(uv_macro, int2(3, 3), 3, 0.54f, s + 383u));
     float growth_band  = saturate(lam_n1 * 0.55f + lam_n3 * 0.45f) * lam_patch;
-    float lamellar_lip = smoothstep(0.62f, 0.88f, lam_n2) * lam_patch
-                       * smoothstep(0.30f, 0.76f, mk_fbm_tile(uv_fine, int2(20, 28), 3, 0.55f, s + 401u));
-    float growth_crev  = smoothstep(0.38f, 0.14f, lam_n1 * 0.65f + lam_n3 * 0.35f) * lam_patch * 0.72f;
+    float lamellar_lip = smoothstep(0.58f, 0.86f, lam_n2) * lam_patch
+                       * smoothstep(0.26f, 0.74f, mk_fbm_tile(uv_fine, int2(16, 22), 3, 0.56f, s + 401u));
+    float growth_crev  = smoothstep(0.42f, 0.14f, lam_n1 * 0.65f + lam_n3 * 0.35f) * lam_patch * 0.82f;
 
     // 5. Fine worn/scratched tip micro-relief & pecking scuffs (hairline crisp, never clay gashes!)
     float wear_eff = saturate(wear * (0.55f + 0.75f * tip_wear_zone));
@@ -138,13 +138,13 @@ static MaterialEvalOut abh_eval_core(float2 uv01, MaterialEcoTraits eco) {
     float sub_cloud = mk_fbm_tile(uv_sub, int2(4, 8), 3, 0.54f, s + 641u);
     float sub_amber = mk_fbm_tile(uv_sub, int2(3, 5), 3, 0.52f, s + 683u);
 
-    // 7. Metric Height Relief (crisp tactile horn keratin: strong micro-gradient energy, zero lumpy blobs)
-    float h_macro = (flute_macro - 0.5f) * 1.40f + (base_field - 0.5f) * 0.70f;
-    float h_stria = (fiber_bundle - 0.5f) * 1.35f + (stria_fine - 0.5f) * 0.62f
-                  + (stria_micro - 0.5f) * 0.34f - fiber_groove * 0.48f;
-    float h_grain = (micro_grain - 0.5f) * 0.42f + (cell_ridge - 0.5f) * 0.36f + (ultra_grain - 0.5f) * 0.18f;
-    float h_bands = (growth_band - 0.5f) * 0.55f + lamellar_lip * 0.42f - growth_crev * 0.52f;
-    float h_wear  = -scratch_depth * 1.15f + scratch_lip * 0.30f - micro_pit * 0.58f;
+    // 7. Metric Height Relief (waxy semi-smooth laminated beak keratin — subtle striations, not dry wood!)
+    float h_macro = (flute_macro - 0.5f) * 1.10f + (base_field - 0.5f) * 0.55f;
+    float h_stria = (fiber_bundle - 0.5f) * 0.72f + (stria_fine - 0.5f) * 0.34f
+                  + (stria_micro - 0.5f) * 0.18f - fiber_groove * 0.26f;
+    float h_grain = (micro_grain - 0.5f) * 0.22f + (cell_ridge - 0.5f) * 0.18f + (ultra_grain - 0.5f) * 0.10f;
+    float h_bands = (growth_band - 0.5f) * 0.45f + lamellar_lip * 0.32f - growth_crev * 0.38f;
+    float h_wear  = -scratch_depth * 0.88f + scratch_lip * 0.22f - micro_pit * 0.42f;
     float h_mm    = clamp(h_macro + h_stria + h_grain + h_bands + h_wear, -3.4f, 3.0f);
 
     // 8. Rich Photographic Horn Keratin Linear Albedo (100% dielectric, high tonal contrast)
