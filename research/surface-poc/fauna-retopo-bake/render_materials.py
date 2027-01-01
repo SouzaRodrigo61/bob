@@ -5,11 +5,17 @@ from __future__ import annotations
 import json
 import math
 import struct
-import zlib
+import sys
 from pathlib import Path
 
 import bpy
 import numpy as np
+
+MAT_PIPE_DIR = Path(__file__).resolve().parent.parent / "mat_pipe"
+if str(MAT_PIPE_DIR) not in sys.path:
+    sys.path.insert(0, str(MAT_PIPE_DIR))
+from mat_cook_atlas import write_png_rgba8  # noqa: E402
+from mat_cook_glb import _pad4, build_khr_material_extensions  # noqa: E402
 
 
 def _write_iris_png_512(out_path: Path) -> Path:
@@ -46,14 +52,7 @@ def _write_iris_png_512(out_path: Path) -> Path:
 
     rgba = np.stack([col_r, col_g, col_b, np.ones_like(col_r)], axis=-1)
     u8 = np.clip(np.rint(rgba * 255.0), 0, 255).astype(np.uint8)
-    raw_rows = np.concatenate([np.zeros((res, 1), dtype=np.uint8), u8.reshape((res, res * 4))], axis=1)
-    comp = zlib.compress(raw_rows.tobytes(), level=6)
-
-    def _chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-
-    ihdr = struct.pack(">IIBBBBB", res, res, 8, 6, 0, 0, 0)
-    out_path.write_bytes(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", comp) + _chunk(b"IEND", b""))
+    write_png_rgba8(out_path, u8)
     return out_path
 
 
@@ -243,45 +242,53 @@ def assign_anatomical_material_slots(obj: bpy.types.Object, tex_dir: Path) -> No
 
 
 def patch_glb_khr_extensions(glb_path: Path) -> list[str]:
-    """Ensure KHR_materials_{anisotropy,sheen,iridescence,clearcoat} are declared in GLB."""
+    """Validate GLB chunks strictly and inject KHR_materials_* via mat_cook_glb SSoT."""
     raw = glb_path.read_bytes()
-    magic, version, _ = struct.unpack("<III", raw[:12])
-    if magic != 0x46546C67:
-        raise RuntimeError("Invalid GLB magic")
+    if len(raw) < 28:
+        raise ValueError("GLB too small")
+    magic, version, total_len = struct.unpack("<4sII", raw[:12])
+    if magic != b"glTF" or version != 2 or total_len != len(raw):
+        raise ValueError("Invalid GLB header")
     j_len, j_type = struct.unpack("<II", raw[12:20])
+    if j_type != 0x4E4F534A or (j_len % 4) != 0 or 20 + j_len > len(raw):
+        raise ValueError("Invalid GLB JSON chunk")
     gltf = json.loads(raw[20 : 20 + j_len].decode("utf-8"))
-    bin_chunk = raw[20 + j_len :]
+    boff = 20 + j_len
+    if boff + 8 > len(raw):
+        raise ValueError("Missing GLB BIN chunk header")
+    b_len, b_type = struct.unpack("<II", raw[boff : boff + 8])
+    if b_type != 0x004E4942 or (b_len % 4) != 0 or boff + 8 + b_len != len(raw):
+        raise ValueError("Invalid GLB BIN chunk")
+    bin_chunk = raw[boff:]
+
+    optics_by_slot = {
+        "Plumage": {
+            "anisotropy": 0.70, "anisotropy_rotation_deg": 23.0,
+            "sheen_color": "#b09c84", "sheen_roughness": 0.62,
+        },
+        "Tail_WingBar": {
+            "anisotropy": 0.75, "anisotropy_rotation_deg": 23.0,
+            "sheen_color": "#6e9e92", "sheen_roughness": 0.50,
+            "iridescence": 0.65, "iridescence_ior": 1.54, "iridescence_thickness_nm": 510.0,
+        },
+        "Eye_3D": {"clearcoat": 1.0, "clearcoat_roughness": 0.02},
+        "Skin_Beak_Legs": {"sheen_color": "#ac645e", "sheen_roughness": 0.64},
+    }
 
     ext_used = set(gltf.get("extensionsUsed", []))
     for mat in gltf.get("materials", []):
         mname = mat.get("name", "")
-        exts = mat.setdefault("extensions", {})
-        if "Plumage" in mname:
-            exts["KHR_materials_anisotropy"] = {"anisotropyStrength": 0.70, "anisotropyRotation": 0.4}
-            exts["KHR_materials_sheen"] = {"sheenColorFactor": [0.45, 0.35, 0.24], "sheenRoughnessFactor": 0.62}
-            ext_used.update(["KHR_materials_anisotropy", "KHR_materials_sheen"])
-        elif "Tail_WingBar" in mname:
-            exts["KHR_materials_anisotropy"] = {"anisotropyStrength": 0.75, "anisotropyRotation": 0.4}
-            exts["KHR_materials_sheen"] = {"sheenColorFactor": [0.16, 0.38, 0.32], "sheenRoughnessFactor": 0.50}
-            exts["KHR_materials_iridescence"] = {
-                "iridescenceFactor": 0.65,
-                "iridescenceIor": 1.54,
-                "iridescenceThicknessMinimum": 240.0,
-                "iridescenceThicknessMaximum": 510.0,
-            }
-            ext_used.update(["KHR_materials_anisotropy", "KHR_materials_sheen", "KHR_materials_iridescence"])
-        elif "Eye_3D" in mname:
-            exts["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.02}
-            ext_used.add("KHR_materials_clearcoat")
-        elif "Skin_Beak_Legs" in mname:
-            exts["KHR_materials_sheen"] = {"sheenColorFactor": [0.42, 0.14, 0.12], "sheenRoughnessFactor": 0.64}
-            ext_used.add("KHR_materials_sheen")
+        for key, optics in optics_by_slot.items():
+            if key in mname:
+                mat_ext, used = build_khr_material_extensions(optics)
+                mat.setdefault("extensions", {}).update(mat_ext)
+                ext_used.update(used)
+                break
 
     gltf["extensionsUsed"] = sorted(ext_used)
-    j_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
-    pad = (4 - (len(j_bytes) % 4)) % 4
-    j_bytes += b" " * pad
-    total_len = 12 + 8 + len(j_bytes) + len(bin_chunk)
-    out = struct.pack("<III", magic, version, total_len) + struct.pack("<II", len(j_bytes), j_type) + j_bytes + bin_chunk
+    jb = bytearray(json.dumps(gltf, separators=(",", ":")).encode("utf-8"))
+    _pad4(jb, 0x20)
+    new_total = 12 + 8 + len(jb) + len(bin_chunk)
+    out = struct.pack("<4sII", b"glTF", 2, new_total) + struct.pack("<II", len(jb), 0x4E4F534A) + bytes(jb) + bin_chunk
     glb_path.write_bytes(out)
     return gltf["extensionsUsed"]

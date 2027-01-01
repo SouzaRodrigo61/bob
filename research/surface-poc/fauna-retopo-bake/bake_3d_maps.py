@@ -20,6 +20,11 @@ from pathlib import Path
 import bpy
 import numpy as np
 
+MAT_PIPE_DIR = Path(__file__).resolve().parent.parent / "mat_pipe"
+if str(MAT_PIPE_DIR) not in sys.path:
+    sys.path.insert(0, str(MAT_PIPE_DIR))
+from mat_cook_atlas import _dilate_islands  # noqa: E402
+
 
 def _configure_cycles_metal(samples: int = 24) -> str:
     """Enable Cycles on Apple Silicon Metal GPU (fallback CPU if unavailable)."""
@@ -126,30 +131,6 @@ def _make_bake_target_material(img: bpy.types.Image) -> bpy.types.Material:
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     nt.nodes.active = tex
     return mat
-
-
-def _dilate_islands(img: np.ndarray, mask: np.ndarray, iters: int = 16) -> np.ndarray:
-    """Non-wrapping 16px UV island dilation (zero toroidal wrap, zero seam halo)."""
-    out = img.copy()
-    valid = mask.copy()
-    for _ in range(iters):
-        acc = np.zeros_like(out)
-        cnt = np.zeros(valid.shape, dtype=np.float32)
-        for sr, dr, sc, dc in (
-            (slice(0, -1), slice(1, None), slice(None), slice(None)),
-            (slice(1, None), slice(0, -1), slice(None), slice(None)),
-            (slice(None), slice(None), slice(0, -1), slice(1, None)),
-            (slice(None), slice(None), slice(1, None), slice(0, -1)),
-        ):
-            sv = valid[sr, sc]
-            acc[dr, dc] += out[sr, sc] * sv[:, :, None]
-            cnt[dr, dc] += sv.astype(np.float32)
-        fill = (~valid) & (cnt > 0.0)
-        if not np.any(fill):
-            break
-        out[fill] = acc[fill] / cnt[fill, None]
-        valid[fill] = True
-    return out
 
 
 def _image_to_numpy(img: bpy.types.Image) -> np.ndarray:

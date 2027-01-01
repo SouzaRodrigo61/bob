@@ -57,8 +57,13 @@ def main() -> None:
                 "--repo", "SouzaRodrigo61/bob",
                 "-D", str(work), "--clobber",
             ])
+            work_resolved = work.resolve()
             with zipfile.ZipFile(work / "rooster_win_450k_pack.zip", "r") as zf:
-                zf.extractall(work)
+                for info in zf.infolist():
+                    dest = (work_resolved / info.filename).resolve()
+                    if not dest.is_relative_to(work_resolved):
+                        raise ValueError(f"Zip path traversal rejected: {info.filename}")
+                zf.extractall(work_resolved)
 
         # Cook 6 fauna archetypes via mat_cook.py
         cooked_dir = work / "cooked"

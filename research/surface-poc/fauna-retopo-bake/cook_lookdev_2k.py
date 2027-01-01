@@ -16,17 +16,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import struct
 import sys
 import time
-import zlib
 from pathlib import Path
 
 import numpy as np
 
 THIS_DIR = Path(__file__).resolve().parent
-if str(THIS_DIR) not in sys.path:
-    sys.path.insert(0, str(THIS_DIR))
+MAT_PIPE_DIR = THIS_DIR.parent / "mat_pipe"
+for _p in (THIS_DIR, MAT_PIPE_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+from mat_cook_atlas import _dilate_islands, _sample_tile, write_png_rgba8  # noqa: E402
 from lookdev_zones import (  # noqa: E402
     compute_archetype_uvs,
     compute_zone_rgb_preview,
@@ -59,18 +60,10 @@ def _read_png_rgba(path: Path) -> np.ndarray:
         return px.reshape((h, w, 4))[::-1].copy()
 
 
-def _write_png_rgba8(path: Path, arr: np.ndarray) -> None:
-    """Write [H, W, 4] float32 [0,1] (row 0 = top) to 8-bit RGBA PNG via stdlib zlib."""
+def _save_float_png(path: Path, arr: np.ndarray) -> None:
+    """Convert [H, W, 4] float32 [0,1] (row 0 = top) to uint8 and write via mat_cook_atlas."""
     u8 = np.clip(np.rint(arr * 255.0), 0, 255).astype(np.uint8)
-    h, w, _ = u8.shape
-    raw_rows = np.concatenate([np.zeros((h, 1), dtype=np.uint8), u8.reshape((h, w * 4))], axis=1)
-    comp = zlib.compress(raw_rows.tobytes(), level=6)
-
-    def _chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", comp) + _chunk(b"IEND", b""))
+    write_png_rgba8(path, u8)
 
 
 def _srgb_to_lin(c: np.ndarray) -> np.ndarray:
@@ -81,25 +74,6 @@ def _srgb_to_lin(c: np.ndarray) -> np.ndarray:
 def _lin_to_srgb(c: np.ndarray) -> np.ndarray:
     c = np.clip(c, 0.0, 1.0)
     return np.where(c <= 0.0031308, c * 12.92, 1.055 * (np.maximum(c, 1e-8) ** (1.0 / 2.4)) - 0.055).astype(np.float32)
-
-
-def _sample_tile(tex: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
-    """Periodic bilinear sample of [H, W, C] texture at flat (u, v)."""
-    h, w = tex.shape[0], tex.shape[1]
-    uf = np.mod(u, 1.0) * w - 0.5
-    vf = np.mod(v, 1.0) * h - 0.5
-    x0 = np.floor(uf).astype(np.int32)
-    y0 = np.floor(vf).astype(np.int32)
-    fx = (uf - x0).astype(np.float32)[:, None]
-    fy = (vf - y0).astype(np.float32)[:, None]
-    x0 = np.mod(x0, w)
-    y0 = np.mod(y0, h)
-    x1 = (x0 + 1) % w
-    y1 = (y0 + 1) % h
-    return (
-        (tex[y0, x0] * (1.0 - fx) + tex[y0, x1] * fx) * (1.0 - fy)
-        + (tex[y1, x0] * (1.0 - fx) + tex[y1, x1] * fx) * fy
-    )
 
 
 def _rnm_blend(base_nrm: np.ndarray, detail_nrm: np.ndarray, strength: np.ndarray) -> np.ndarray:
@@ -115,30 +89,6 @@ def _rnm_blend(base_nrm: np.ndarray, detail_nrm: np.ndarray, strength: np.ndarra
     r[:, 2] = np.maximum(r[:, 2], 0.05)
     r /= np.maximum(np.linalg.norm(r, axis=1, keepdims=True), 1e-6)
     return r * 0.5 + 0.5
-
-
-def _dilate_islands(img: np.ndarray, mask: np.ndarray, iters: int = 16) -> np.ndarray:
-    """Non-wrapping 16px UV island gutter dilation (zero toroidal wrap)."""
-    out = img.copy()
-    valid = mask.copy()
-    for _ in range(iters):
-        acc = np.zeros_like(out)
-        cnt = np.zeros(valid.shape, dtype=np.float32)
-        for sr, dr, sc, dc in (
-            (slice(0, -1), slice(1, None), slice(None), slice(None)),
-            (slice(1, None), slice(0, -1), slice(None), slice(None)),
-            (slice(None), slice(None), slice(0, -1), slice(1, None)),
-            (slice(None), slice(None), slice(1, None), slice(0, -1)),
-        ):
-            sv = valid[sr, sc]
-            acc[dr, dc] += out[sr, sc] * sv[:, :, None]
-            cnt[dr, dc] += sv.astype(np.float32)
-        fill = (~valid) & (cnt > 0.0)
-        if not np.any(fill):
-            break
-        out[fill] = acc[fill] / cnt[fill, None]
-        valid[fill] = True
-    return out
 
 
 def _col(hex_str: str) -> np.ndarray:
@@ -188,6 +138,10 @@ def main() -> None:
             "nrm": _read_png_rgba(d / "normal.png")[:, :, :3],
             "orm": _read_png_rgba(d / "orm.png")[:, :, :3],
         }
+
+    # Guard against empty UV bake mask before indexing
+    if not np.any(mask_2d):
+        raise RuntimeError(f"Empty UV mask in {baked_dir / 'baked_geom_2k.npz'}; cannot compose lookdev")
 
     # Evaluate only valid UV island texels (fast vectorized NumPy!)
     pos = pos_2d[mask_2d]
@@ -393,7 +347,7 @@ def main() -> None:
     sheen_m = np.clip(w["body"] * 0.80 + w["hackle"] * 0.85 + w["saddle"] * 0.85 + w_wing_all * 0.75 + w["tail"] * 0.55, 0.0, 1.0)
 
     # Scatter back into [res, res, 4] buffers + apply 16px non-wrapping island dilation
-    def _pack_and_save(rgb_or_rgba: np.ndarray, out_name: str, default_bg: tuple[float, float, float, float]) -> None:
+    def _pack_dilated(rgb_or_rgba: np.ndarray, default_bg: tuple[float, float, float, float]) -> np.ndarray:
         buf = np.empty((res, res, 4), dtype=np.float32)
         buf[:, :] = default_bg
         if rgb_or_rgba.shape[1] == 3:
@@ -404,21 +358,25 @@ def main() -> None:
         dil = _dilate_islands(buf, mask_2d, iters=16)
         if rgb_or_rgba.shape[1] == 3:
             dil[:, :, 3] = 1.0
-        _write_png_rgba8(out_dir / out_name, dil)
+        return dil
 
-    _pack_and_save(_lin_to_srgb(alb_lin), "albedo_2k.png", (0.05, 0.05, 0.05, 1.0))
-    _pack_and_save(final_nrm, "normal_2k.png", (0.5, 0.5, 1.0, 1.0))
-    _pack_and_save(np.column_stack([final_ao, rough, metallic]), "orm_2k.png", (1.0, 0.7, 0.0, 1.0))
-    _pack_and_save(
-        np.column_stack([np.full(n, 1.0, dtype=np.float32), np.full(n, 0.5, dtype=np.float32), aniso_str]),
-        "anisotropy_2k.png",
-        (1.0, 0.5, 0.0, 1.0),
+    _save_float_png(out_dir / "albedo_2k.png", _pack_dilated(_lin_to_srgb(alb_lin), (0.05, 0.05, 0.05, 1.0)))
+    _save_float_png(out_dir / "normal_2k.png", _pack_dilated(final_nrm, (0.5, 0.5, 1.0, 1.0)))
+    _save_float_png(out_dir / "orm_2k.png", _pack_dilated(np.column_stack([final_ao, rough, metallic]), (1.0, 0.7, 0.0, 1.0)))
+    _save_float_png(
+        out_dir / "anisotropy_2k.png",
+        _pack_dilated(
+            np.column_stack([np.full(n, 1.0, dtype=np.float32), np.full(n, 0.5, dtype=np.float32), aniso_str]),
+            (1.0, 0.5, 0.0, 1.0),
+        ),
     )
-    _pack_and_save(np.column_stack([irid_m, coat_m, sss_m, sheen_m]), "optics_mask_2k.png", (0.0, 0.0, 0.0, 0.0))
-    zone_rgb = compute_zone_rgb_preview(w)
-    _pack_and_save(zone_rgb, "baked_zone_mask_2k.png", (0.0, 0.0, 0.0, 1.0))
-    # Also copy baked_zone_mask_2k.png into baked_dir so all 4 baked maps live together
-    _pack_and_save(zone_rgb, "../baked/baked_zone_mask_2k.png", (0.0, 0.0, 0.0, 1.0))
+    _save_float_png(
+        out_dir / "optics_mask_2k.png",
+        _pack_dilated(np.column_stack([irid_m, coat_m, sss_m, sheen_m]), (0.0, 0.0, 0.0, 0.0)),
+    )
+    zone_dil = _pack_dilated(compute_zone_rgb_preview(w), (0.0, 0.0, 0.0, 1.0))
+    _save_float_png(out_dir / "baked_zone_mask_2k.png", zone_dil)
+    _save_float_png(baked_dir / "baked_zone_mask_2k.png", zone_dil)
 
     report = {
         "resolution": res,

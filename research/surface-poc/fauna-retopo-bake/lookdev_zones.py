@@ -51,11 +51,9 @@ def compute_zone_weights(
     w_beak = w_beak_x * w_beak_z * w_beak_y
 
     # 3. Eye sockets (both -Y and +Y sides of head, right behind beak base)
-    d_eye_r = np.sqrt(((x - 0.516) / 0.020) ** 2 + ((z - 1.394) / 0.018) ** 2)
-    d_eye_l = np.sqrt(((x - 0.516) / 0.020) ** 2 + ((z - 1.394) / 0.018) ** 2)
+    d_eye = np.sqrt(((x - 0.516) / 0.020) ** 2 + ((z - 1.394) / 0.018) ** 2)
     side_r = smoothstep(-0.056, -0.074, y)
     side_l = smoothstep(-0.020, -0.002, y)
-    d_eye = np.where(y < head_y0, d_eye_r, d_eye_l)
     on_eye_side = np.where(y < head_y0, side_r, side_l)
     w_eye = (1.0 - smoothstep(0.84, 1.06, d_eye)) * on_eye_side * (1.0 - w_beak)
 
