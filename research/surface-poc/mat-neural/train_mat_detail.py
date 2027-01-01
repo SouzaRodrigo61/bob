@@ -23,6 +23,7 @@ for p in (str(SCRIPT_DIR), str(MAT_PIPE_DIR)):
 import autodiff_fit  # noqa: E402
 import mat_pipe  # noqa: E402
 from mat_nn_format import OPTICS_SPEC, RELIEF_SPEC, pack_mat_nn, save_mat_nn  # noqa: E402
+import nnet_format as nf  # noqa: E402
 
 TWO_PI, PHI = 6.28318530718, 1.61803398875
 ARCHETYPE_MAT_ID: dict[str, tuple[float, float]] = {
@@ -283,25 +284,164 @@ def train_mat_detail(
         w_opt, l_opt0, l_opt1 = _train_mlp_pure_python(ox[:256], oy[:256], OPTICS_SPEC, "lrelu", py_steps, lr * 1.2, seed + 55)
     blob = pack_mat_nn(w_rel, w_opt, siren_w0=siren_w0, default_strength=default_strength, default_mip_fade=default_mip_fade, mat_id=mat_id)
     info = save_mat_nn(out_path, blob)
-    info.update({
-        "archetype": archetype, "ref_image": str(ref_image), "backend": backend, "license": "CC0-1.0",
-        "grid_n": grid_n, "steps": steps, "wall_time_s": round(time.perf_counter() - t0, 3),
-        "relief_loss": {"initial": round(l_rel0, 6), "final": round(l_rel1, 6)},
-        "optics_loss": {"initial": round(l_opt0, 6), "final": round(l_opt1, 6)},
-    })
+    info.update({"archetype": archetype, "ref_image": str(ref_image), "backend": backend, "license": "CC0-1.0", "grid_n": grid_n, "steps": steps, "wall_time_s": round(time.perf_counter() - t0, 3), "relief_loss": {"initial": round(l_rel0, 6), "final": round(l_rel1, 6)}, "optics_loss": {"initial": round(l_opt0, 6), "final": round(l_opt1, 6)}})
+    return info
+
+
+def _composite_loss_grad(preds: list[list[float]], targs: list[list[float]], pw: int) -> tuple[float, list[list[float]]]:
+    """Composite loss (L1 + Normal Angular + Sobel Gradient + SSIM) & gradient on pw x pw patch."""
+    n, d = len(preds), 7
+    grads = [[0.0] * 8 for _ in range(n)]
+    l1_s = ang_s = sob_s = 0.0
+    for i in range(n):
+        p, t = preds[i], targs[i]
+        for c in range(d):
+            diff = p[c] - t[c]; l1_s += abs(diff)
+            grads[i][c] += (1.0 if diff > 0.0 else (-1.0 if diff < 0.0 else 0.0)) / (n * d)
+        px, py, tx, ty = p[3] * 0.85, p[4] * 0.85, t[3] * 0.85, t[4] * 0.85
+        pn, tn = math.sqrt(px * px + py * py + 1.0), math.sqrt(tx * tx + ty * ty + 1.0)
+        dot_nt = (px * tx + py * ty + 1.0) / (pn * tn); ang_s += 1.0 - dot_nt; w_ang = 0.35 / n
+        grads[i][3] += -w_ang * 0.85 * ((tx / (pn * tn)) - dot_nt * (px / (pn * pn)))
+        grads[i][4] += -w_ang * 0.85 * ((ty / (pn * tn)) - dot_nt * (py / (pn * pn)))
+    w_sob = 0.25 / max(1, (pw - 1) * (pw - 1) * 5)
+    for y in range(pw - 1):
+        for x in range(pw - 1):
+            i0, ix, iy = y * pw + x, y * pw + x + 1, (y + 1) * pw + x
+            for c in range(5):
+                gx, gy = (preds[ix][c] - preds[i0][c]) - (targs[ix][c] - targs[i0][c]), (preds[iy][c] - preds[i0][c]) - (targs[iy][c] - targs[i0][c])
+                sob_s += gx * gx + gy * gy
+                grads[ix][c] += 2.0 * w_sob * gx; grads[i0][c] -= 2.0 * w_sob * (gx + gy); grads[iy][c] += 2.0 * w_sob * gy
+    lp = [(preds[i][0] + preds[i][1] + preds[i][2]) / 3.0 for i in range(n)]
+    lt = [(targs[i][0] + targs[i][1] + targs[i][2]) / 3.0 for i in range(n)]
+    mp, mt = sum(lp) / n, sum(lt) / n
+    vp, vt, cov = sum((v - mp) ** 2 for v in lp) / n, sum((v - mt) ** 2 for v in lt) / n, sum((lp[i] - mp) * (lt[i] - mt) for i in range(n)) / n
+    c1, c2 = 0.01, 0.03; num, den = (2.0 * mp * mt + c1) * (2.0 * cov + c2), (mp * mp + mt * mt + c1) * (vp + vt + c2)
+    ssim_l, w_ss = 1.0 - (num / max(den, 1e-8)), 0.25
+    for i in range(n):
+        dnum = (2.0 * mt / n) * (2.0 * cov + c2) + (2.0 * mp * mt + c1) * (2.0 * (lt[i] - mt) / n)
+        dden = (2.0 * mp / n) * (vp + vt + c2) + (mp * mp + mt * mt + c1) * (2.0 * (lp[i] - mp) / n)
+        g_l = -w_ss * (dnum * den - num * dden) / max(den * den, 1e-10) / 3.0
+        grads[i][0] += g_l; grads[i][1] += g_l; grads[i][2] += g_l
+    return l1_s / (n * d) + 0.35 * (ang_s / n) + 0.25 * (sob_s / max(1, (pw - 1) * (pw - 1) * 5)) + w_ss * ssim_l, grads
+
+
+def _fq_mat(flat: list[float]) -> list[float]:
+    return [v for off in range(0, len(flat), 16) for v in nf.qat_fake_quant_block16(flat[off : off + 16])]
+
+
+def _forward_nnet_fp32(
+    x: list[float], w_in: list[float], b_in: list[float], w_lp: list[float],
+    ln_g: list[list[float]], ln_b: list[list[float]], b_lp: list[list[float]],
+    w_ou: list[float], b_ou: list[float], loop_k: int, w0: float, quant_act: bool = False,
+) -> tuple[list[float], dict[str, Any]]:
+    dh, isrk = nf.D_H, 1.0 / math.sqrt(float(loop_k))
+    x0 = nf.qat_fake_quant_block16(x) if quant_act else x
+    z0 = [b_in[j] + sum(x0[i] * w_in[j * 16 + i] for i in range(16)) for j in range(dh)]
+    h = [math.sin(w0 * v) for v in z0]; cache = []
+    for k in range(loop_k):
+        mean = sum(h) / dh; inv_std = 1.0 / math.sqrt(sum((v - mean) ** 2 for v in h) / dh + 1e-5)
+        xh = [(v - mean) * inv_std for v in h]; nh = [xh[i] * ln_g[k][i] + ln_b[k][i] for i in range(dh)]
+        nhq = (nf.qat_fake_quant_block16(nh[:16]) + nf.qat_fake_quant_block16(nh[16:])) if quant_act else nh
+        zk = [b_lp[k][j] + sum(nhq[i] * w_lp[j * dh + i] for i in range(dh)) for j in range(dh)]
+        cache.append((xh, inv_std, nhq, zk)); h = [h[j] + isrk * math.sin(zk[j]) for j in range(dh)]
+    hq = (nf.qat_fake_quant_block16(h[:16]) + nf.qat_fake_quant_block16(h[16:])) if quant_act else h
+    return [b_ou[o] + sum(hq[i] * w_ou[o * dh + i] for i in range(dh)) for o in range(nf.D_OUT)], {"x0": x0, "z0": z0, "cache": cache, "hq": hq}
+
+
+def _train_nnet_qat(
+    xs: list[list[float]], ys: list[list[float]], grid_n: int, steps: int, lr: float,
+    seed: int, loop_k: int = 3, siren_w0: float = 6.0,
+) -> tuple[dict[str, Any], float, float, float]:
+    """Train Looped Residual MLP with QAT Block-16 INT8 + composite loss (L1+Angular+Sobel+SSIM)."""
+    rng, dh, isrk = random.Random(seed), nf.D_H, 1.0 / math.sqrt(float(loop_k))
+    w_in = [rng.uniform(-1.0 / 16.0, 1.0 / 16.0) for _ in range(dh * 16)]; b_in = [0.0] * dh
+    w_lp = [rng.uniform(-math.sqrt(6.0 / dh) * 0.45, math.sqrt(6.0 / dh) * 0.45) for _ in range(dh * dh)]
+    ln_g, ln_b, b_lp = [[1.0] * dh for _ in range(nf.MAX_K)], [[0.0] * dh for _ in range(nf.MAX_K)], [[0.0] * dh for _ in range(nf.MAX_K)]
+    w_ou = [rng.uniform(-math.sqrt(6.0 / dh) * 0.25, math.sqrt(6.0 / dh) * 0.25) for _ in range(nf.D_OUT * dh)]; b_ou = [0.0] * nf.D_OUT
+    params = [w_in, b_in, w_lp, w_ou, b_ou] + ln_g + ln_b + b_lp
+    ms, vs = [[0.0] * len(p) for p in params], [[0.0] * len(p) for p in params]
+    pw = min(6, grid_n); eval_idxs = [(y * grid_n + x) for y in range(pw) for x in range(pw)]
+    init_loss, _ = _composite_loss_grad([_forward_nnet_fp32(xs[i], w_in, b_in, w_lp, ln_g, ln_b, b_lp, w_ou, b_ou, loop_k, siren_w0)[0] for i in eval_idxs], [ys[i] for i in eval_idxs], pw)
+    for step in range(1, steps + 1):
+        qat = step > max(1, steps // 3)
+        q_in, q_lp, q_ou = (_fq_mat(w_in), _fq_mat(w_lp), _fq_mat(w_ou)) if qat else (w_in, w_lp, w_ou)
+        sx, sy = rng.randrange(max(1, grid_n - pw + 1)), rng.randrange(max(1, grid_n - pw + 1))
+        idxs = [(sy + dy) * grid_n + (sx + dx) for dy in range(pw) for dx in range(pw)]
+        preds, caches = [], []
+        for idx in idxs:
+            o, c = _forward_nnet_fp32(xs[idx], q_in, b_in, q_lp, ln_g, ln_b, b_lp, q_ou, b_ou, loop_k, siren_w0, quant_act=qat)
+            preds.append(o); caches.append(c)
+        _, g_outs = _composite_loss_grad(preds, [ys[i] for i in idxs], pw)
+        grads = [[0.0] * len(p) for p in params]; gw_in, gb_in, gw_lp, gw_ou, gb_ou = grads[:5]
+        glg, glb, gbl = grads[5 : 5 + nf.MAX_K], grads[5 + nf.MAX_K : 5 + 2 * nf.MAX_K], grads[5 + 2 * nf.MAX_K :]
+        for si, c in enumerate(caches):
+            go, hq, dh_v = g_outs[si], c["hq"], [0.0] * dh
+            for o in range(nf.D_OUT):
+                gb_ou[o] += go[o]; row = o * dh
+                for i in range(dh): gw_ou[row + i] += go[o] * hq[i]; dh_v[i] += go[o] * q_ou[row + i]
+            for k in range(loop_k - 1, -1, -1):
+                xh, inv_std, nhq, zk = c["cache"][k]; dz = [dh_v[j] * isrk * math.cos(zk[j]) for j in range(dh)]; dnh = [0.0] * dh
+                for j in range(dh):
+                    gbl[k][j] += dz[j]; row = j * dh
+                    for i in range(dh): gw_lp[row + i] += dz[j] * nhq[i]; dnh[i] += dz[j] * q_lp[row + i]
+                dxh = [dnh[i] * ln_g[k][i] for i in range(dh)]
+                for i in range(dh): glg[k][i] += dnh[i] * xh[i]; glb[k][i] += dnh[i]
+                m1, m2 = sum(dxh) / dh, sum(dxh[i] * xh[i] for i in range(dh)) / dh
+                for i in range(dh): dh_v[i] += (dxh[i] - m1 - xh[i] * m2) * inv_std
+            x0, z0 = c["x0"], c["z0"]
+            for j in range(dh):
+                dz0 = dh_v[j] * siren_w0 * math.cos(siren_w0 * z0[j]); gb_in[j] += dz0; row = j * 16
+                for i in range(16): gw_in[row + i] += dz0 * x0[i]
+        b1t, b2t, lr_s = 1.0 - 0.9 ** step, 1.0 - 0.999 ** step, lr * (0.35 if qat else 0.7)
+        for pi, (p, g, m, v) in enumerate(zip(params, grads, ms, vs)):
+            step_lr = lr_s * (0.25 if pi == 0 else 1.0)
+            for i in range(len(p)):
+                gi = max(-1.0, min(1.0, g[i])); m[i] = 0.9 * m[i] + 0.1 * gi; v[i] = 0.999 * v[i] + 0.001 * gi * gi
+                p[i] -= step_lr * (m[i] / b1t) / (math.sqrt(v[i] / b2t) + 1e-8)
+    q_in, q_lp, q_ou = _fq_mat(w_in), _fq_mat(w_lp), _fq_mat(w_ou)
+    final_loss, _ = _composite_loss_grad([_forward_nnet_fp32(xs[i], q_in, b_in, q_lp, ln_g, ln_b, b_lp, q_ou, b_ou, loop_k, siren_w0, quant_act=True)[0] for i in eval_idxs], [ys[i] for i in eval_idxs], pw)
+    sq_err = cnt = 0.0
+    for idx in range(0, len(xs), max(1, len(xs) // 64)):
+        o_fp32, _ = _forward_nnet_fp32(xs[idx], w_in, b_in, w_lp, ln_g, ln_b, b_lp, w_ou, b_ou, loop_k, siren_w0, quant_act=False)
+        o_int8, _ = _forward_nnet_fp32(xs[idx], q_in, b_in, q_lp, ln_g, ln_b, b_lp, q_ou, b_ou, loop_k, siren_w0, quant_act=True)
+        for c in range(7): e = nf._tanh_fast(o_int8[c]) - nf._tanh_fast(o_fp32[c]); sq_err += e * e; cnt += 1.0
+    return {"w_in": w_in, "b_in": b_in, "w_loop": w_lp, "ln_gamma": ln_g, "ln_beta": ln_b, "b_loop": b_lp, "w_out": w_ou, "b_out": b_ou}, init_loss, final_loss, math.sqrt(sq_err / max(cnt, 1.0))
+
+
+def train_mat_nnet(
+    archetype: str, ref_image: Path, out_path: Path, recipe_path: Path | None = None,
+    grid_n: int = 32, steps: int = 90, lr: float = 5e-3, seed: int = 77,
+    loop_k: int = 3, siren_w0: float = 6.0, default_strength: float = 0.85, default_mip_fade: float = 0.45,
+) -> dict[str, Any]:
+    """Train QAT Block-16 INT8 Looped Residual MLP + OpticsBRDF and export verified .nnet (<= 16 KB CC0)."""
+    t0 = time.perf_counter()
+    if archetype not in mat_pipe.ARCHETYPES: raise ValueError(f"Unknown archetype: {archetype!r}")
+    tint_hex, scale, rough_bias = "#ffffff", 1.0, 0.0
+    if recipe_path is not None:
+        rec = mat_pipe.parse_mat_pipe(recipe_path.read_text(encoding="utf-8"))
+        tint_hex, scale, rough_bias, seed = rec.base["tint"], float(rec.base["scale"]), float(rec.base["rough_bias"]), int(rec.base["seed"])
+    mat_id, sheen_id = ARCHETYPE_MAT_ID.get(archetype, (0.5, 0.25))
+    rx, ry = _build_relief_dataset(archetype, ref_image, grid_n, seed, scale, tint_hex, rough_bias, mat_id)
+    ox, oy = _build_optics_dataset(archetype, sheen_id, max(384, grid_n * 12), seed)
+    w_dict, l_rel0, l_rel1, q_rmse = _train_nnet_qat(rx, ry, grid_n, steps, lr, seed, loop_k=loop_k, siren_w0=siren_w0)
+    w_opt, l_opt0, l_opt1 = _train_mlp_pure_python(ox[:256], oy[:256], OPTICS_SPEC, "lrelu", min(steps, 40), lr * 1.2, seed + 55)
+    blob = nf.pack_nnet(w_dict["w_in"], w_dict["b_in"], w_dict["w_loop"], w_dict["ln_gamma"], w_dict["ln_beta"], w_dict["b_loop"], w_dict["w_out"], w_dict["b_out"], w_opt, loop_k=loop_k, siren_w0=siren_w0, default_strength=default_strength, default_mip_fade=default_mip_fade, mat_id=mat_id)
+    info = nf.save_nnet(out_path, blob)
+    info.update({"archetype": archetype, "ref_image": str(ref_image), "backend": "qat-block16-int8", "license": "CC0-1.0", "grid_n": grid_n, "steps": steps, "wall_time_s": round(time.perf_counter() - t0, 3), "quant_rmse_vs_fp32": round(q_rmse, 6), "relief_loss": {"initial": round(l_rel0, 6), "final": round(l_rel1, 6)}, "optics_loss": {"initial": round(l_opt0, 6), "final": round(l_opt1, 6)}})
     return info
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Train Plumb MatDetail-MLP (.mat.nn <= 64 KB CC0)")
-    ap.add_argument("--archetype", required=True); ap.add_argument("--ref", required=True, type=Path)
-    ap.add_argument("--out", required=True, type=Path); ap.add_argument("--recipe", type=Path, default=None)
-    ap.add_argument("--grid", type=int, default=48); ap.add_argument("--steps", type=int, default=240)
-    ap.add_argument("--lr", type=float, default=4e-3); ap.add_argument("--seed", type=int, default=77)
+    ap = argparse.ArgumentParser(description="Train Plumb MatDetail-MLP (.mat.nn or .nnet <= 16 KB CC0)")
+    ap.add_argument("--archetype", required=True); ap.add_argument("--ref", required=True, type=Path); ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--recipe", type=Path, default=None); ap.add_argument("--format", choices=("auto", "mat.nn", "nnet"), default="auto")
+    ap.add_argument("--grid", type=int, default=32); ap.add_argument("--steps", type=int, default=120); ap.add_argument("--loop-k", type=int, default=3)
+    ap.add_argument("--lr", type=float, default=3e-3); ap.add_argument("--seed", type=int, default=77)
     ap.add_argument("--strength", type=float, default=0.85); ap.add_argument("--mip-fade", type=float, default=0.45)
     a = ap.parse_args(argv)
-    print(json.dumps(train_mat_detail(a.archetype, a.ref, a.out, a.recipe, a.grid, a.steps, a.lr, a.seed, default_strength=a.strength, default_mip_fade=a.mip_fade), indent=2))
-    return 0
+    use_nnet = (a.format == "nnet") or (a.format == "auto" and str(a.out).endswith(".nnet"))
+    res = train_mat_nnet(a.archetype, a.ref, a.out, a.recipe, a.grid, a.steps, a.lr, a.seed, a.loop_k, default_strength=a.strength, default_mip_fade=a.mip_fade) if use_nnet else train_mat_detail(a.archetype, a.ref, a.out, a.recipe, a.grid, a.steps, a.lr, a.seed, default_strength=a.strength, default_mip_fade=a.mip_fade)
+    print(json.dumps(res, indent=2)); return 0
 
 
 if __name__ == "__main__":

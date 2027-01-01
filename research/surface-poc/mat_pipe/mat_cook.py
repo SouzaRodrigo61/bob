@@ -10,7 +10,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent; SURFACE_POC_DIR = SCRIPT_DIR.paren
 ARENA_DIR, FV4_DIR = SURFACE_POC_DIR / "arena", SURFACE_POC_DIR / "fv4"
 CACHE_DIR = Path.home() / ".cache" / "bob-mat-cook"; ZONES_CACHE = CACHE_DIR / "zones"
 HOST_BIN, HOST_SRC, HOST_HASH = CACHE_DIR / "cook_host", CACHE_DIR / "cook_host.mm", CACHE_DIR / "cook_host.sha256"
-COMP_LIB, COMP_HASH, BC7_LIB, BC7_HASH = CACHE_DIR / "composite.metallib", CACHE_DIR / "composite.sha256", CACHE_DIR / "bc7.metallib", CACHE_DIR / "bc7.sha256"
+COMP_LIB, COMP_HASH, BC7_LIB, BC7_HASH, NNET_LIB, NNET_HASH = CACHE_DIR / "composite.metallib", CACHE_DIR / "composite.sha256", CACHE_DIR / "bc7.metallib", CACHE_DIR / "bc7.sha256", CACHE_DIR / "nnet.metallib", CACHE_DIR / "nnet.sha256"
 
 if str(SCRIPT_DIR) not in sys.path: sys.path.insert(0, str(SCRIPT_DIR))
 import mat_pipe  # noqa: E402
@@ -228,11 +228,11 @@ static bool save_img(const std::string& path, const void* data, uint32_t w, uint
 static GpuMesh upload_mesh(id<MTLDevice> d, const CpuMesh& c) { GpuMesh g; g.vc = (uint32_t)c.vertices.size(); g.ic = (uint32_t)c.indices.size(); g.src = [d newBufferWithBytes:c.vertices.data() length:g.vc * sizeof(VertexIn) options:MTLResourceStorageModeShared]; g.dst = [d newBufferWithLength:g.vc * sizeof(DisplacedVertex) options:MTLResourceStorageModePrivate]; g.idx = [d newBufferWithBytes:c.indices.data() length:g.ic * sizeof(uint32_t) options:MTLResourceStorageModeShared]; return g; }
 int main(int argc, const char** argv) {
 @autoreleasepool {
-    std::string compPath, bc7Path, zoneCsv, outDir, nnPath; uint32_t res = 1024u, seed = 42u, doBc7 = 0u, doShow = 0u;
+    std::string compPath, bc7Path, nnetPath, zoneCsv, outDir, nnPath; uint32_t res = 1024u, seed = 42u, doBc7 = 0u, doShow = 0u;
     float h_min = -12.0f, h_max = 8.0f, wet = 0.0f, tw_b = 0.4f, amp = 0.035f, hao_s = 1.0f, aniso_s = 0.0f, aniso_rot = 0.0f, tile_m = 0.90f, nn_str = 0.0f, nn_fade = 0.45f, nn_mid = 0.5f, nn_shid = 0.25f;
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string a = argv[i];
-        if (a == "--comp-lib") compPath = argv[i + 1]; else if (a == "--bc7-lib") bc7Path = argv[i + 1]; else if (a == "--zone-libs") zoneCsv = argv[i + 1]; else if (a == "--out") outDir = argv[i + 1];
+        if (a == "--comp-lib") compPath = argv[i + 1]; else if (a == "--bc7-lib") bc7Path = argv[i + 1]; else if (a == "--nnet-lib") nnetPath = argv[i + 1]; else if (a == "--zone-libs") zoneCsv = argv[i + 1]; else if (a == "--out") outDir = argv[i + 1];
         else if (a == "--res") res = (uint32_t)std::stoul(argv[i + 1]); else if (a == "--seed") seed = (uint32_t)std::stoul(argv[i + 1]); else if (a == "--tile-m") tile_m = std::stof(argv[i + 1]);
         else if (a == "--h-min-mm") h_min = std::stof(argv[i + 1]); else if (a == "--h-max-mm") h_max = std::stof(argv[i + 1]); else if (a == "--wetness") wet = std::stof(argv[i + 1]);
         else if (a == "--tw-band") tw_b = std::stof(argv[i + 1]); else if (a == "--amp") amp = std::stof(argv[i + 1]); else if (a == "--hao-strength") hao_s = std::stof(argv[i + 1]);
@@ -307,17 +307,19 @@ int main(int argc, const char** argv) {
         auto disp = [&](id<MTLCommandBuffer> cb, const GpuMesh& gm, float sc) { id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder]; DisplaceParams dp = { gm.vc, 0u, seed, 1u, sc, tile_m, h_min_m, h_span_m }; [e setComputePipelineState:psoDisp]; [e setBytes:&dp length:sizeof(dp) atIndex:2]; [e setBuffer:gm.src offset:0 atIndex:3]; [e setBuffer:gm.dst offset:0 atIndex:4]; [e setTexture:tH atIndex:11]; [e setSamplerState:aniso atIndex:0]; [e dispatchThreads:MTLSizeMake(gm.vc, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)]; [e endEncoding]; };
         { id<MTLCommandBuffer> cb = [q commandBuffer]; disp(cb, floorM, 0.0f); disp(cb, sceneM, 0.45f); [cb commit]; [cb waitUntilCompleted]; }
         simd::float3 L = simd::normalize(f3(0.62f, 0.56f, 0.54f));
-        std::vector<uint8_t> nnBytes(15648, 0u);
-        if (!nnPath.empty() && fs::is_regular_file(nnPath)) { std::ifstream nf(nnPath, std::ios::binary); nnBytes.assign((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>()); if (nnBytes.size() < 15648u) nnBytes.resize(15648u, 0u); }
+        std::vector<uint8_t> nnBytes(15648, 0u); bool isNnet = false;
+        if (!nnPath.empty() && fs::is_regular_file(nnPath)) { std::ifstream nf(nnPath, std::ios::binary); nnBytes.assign((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>()); isNnet = (nnBytes.size() >= 64u && *(const uint32_t*)nnBytes.data() == 0x54454E4Eu); if (!isNnet && nnBytes.size() < 15648u) nnBytes.resize(15648u, 0u); }
         std::vector<uint8_t> optBytes(128, 0u);
-        std::copy_n(nnBytes.data(), 16, optBytes.data()); std::copy_n(nnBytes.data() + 15536, 112, optBytes.data() + 16);
+        if (isNnet) { uint32_t mtnn = 0x4E4E544Du, optOff = ((const uint32_t*)nnBytes.data())[9] * 4u; std::copy_n((const uint8_t*)&mtnn, 4, optBytes.data()); if (optOff + 112u <= nnBytes.size()) std::copy_n(nnBytes.data() + optOff, 112, optBytes.data() + 16); }
+        else { std::copy_n(nnBytes.data(), 16, optBytes.data()); std::copy_n(nnBytes.data() + 15536, 112, optBytes.data() + 16); }
         id<MTLBuffer> nnBuf = [dev newBufferWithBytes:nnBytes.data() length:nnBytes.size() options:MTLResourceStorageModeShared], nnOptBuf = [dev newBufferWithBytes:optBytes.data() length:128 options:MTLResourceStorageModeShared];
         simd::float4 nnCfg = simd::make_float4((!nnPath.empty() && nn_str > 1e-4f) ? nn_str : 0.0f, nn_fade, nn_mid, nn_shid), nnOff = simd::make_float4(0.0f, 0.0f, 0.0f, 0.0f);
         id<MTLTexture> tNnAlb = mkT(MTLPixelFormatRGBA16Float, 1024, 1024, YES, rw, MTLStorageModePrivate), tNnNrm = mkT(MTLPixelFormatRGBA16Float, 1024, 1024, YES, rw, MTLStorageModePrivate);
         if (nnCfg.x > 1e-4f) {
-            id<MTLComputePipelineState> psoMr = mkC(cLib, @"cs_eval_micro_relief"); id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
-            [ce setComputePipelineState:psoMr]; [ce setBytes:&nnCfg length:sizeof(nnCfg) atIndex:11]; [ce setBuffer:nnBuf offset:0 atIndex:12];
-            [ce setTexture:tLin atIndex:16]; [ce setTexture:tH atIndex:17]; [ce setTexture:tNnAlb atIndex:18]; [ce setTexture:tNnNrm atIndex:19];
+            id<MTLComputePipelineState> psoMr = isNnet ? mkC(loadLib(nnetPath), @"cs_nnet_micro_relief") : mkC(cLib, @"cs_eval_micro_relief");
+            id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+            [ce setComputePipelineState:psoMr]; [ce setBytes:&nnCfg length:sizeof(nnCfg) atIndex:isNnet ? 0 : 11]; [ce setBuffer:nnBuf offset:0 atIndex:isNnet ? 1 : 12];
+            [ce setTexture:tLin atIndex:isNnet ? 0 : 16]; [ce setTexture:tH atIndex:isNnet ? 1 : 17]; [ce setTexture:tNnAlb atIndex:isNnet ? 2 : 18]; [ce setTexture:tNnNrm atIndex:isNnet ? 3 : 19];
             [ce dispatchThreads:MTLSizeMake(1024, 1024, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; [ce endEncoding];
             id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder]; [be generateMipmapsForTexture:tNnAlb]; [be generateMipmapsForTexture:tNnNrm]; [be endEncoding]; [cb commit]; [cb waitUntilCompleted];
         }
@@ -353,11 +355,11 @@ return 0;
 
 
 def _slangc_bin() -> str: return shutil.which("slangc") or str(Path.home() / ".local" / "bin" / "slangc")
-def _build_metallib(slang_file: Path, out_lib: Path, entries: list[str] | None, extra_inc: Path) -> None:
-    m_path, a_path = out_lib.with_suffix(".metal"), out_lib.with_suffix(".air")
-    e_flags = [x for e in (entries or []) for x in ("-entry", e)]
-    for cmd in ([_slangc_bin(), str(slang_file), "-I", str(SURFACE_POC_DIR), "-I", str(extra_inc), *e_flags, "-target", "metal", "-o", str(m_path)],
-                ["xcrun", "-sdk", "macosx", "metal", "-O2", "-c", str(m_path), "-o", str(a_path)],
+def _build_metallib(slang_file: Path, out_lib: Path, entries: list[str] | None, extra_inc: Path, metal32: bool = False) -> None:
+    m_path, a_path, e_flags = out_lib.with_suffix(".metal"), out_lib.with_suffix(".air"), [x for e in (entries or []) for x in ("-entry", e)]
+    cap, mstd = (["-capability", "metallib_3_2"] if metal32 else []), (["-std=metal3.2"] if metal32 else [])
+    for cmd in ([_slangc_bin(), str(slang_file), "-I", str(SURFACE_POC_DIR), "-I", str(extra_inc), *e_flags, "-target", "metal", *cap, "-o", str(m_path)],
+                ["xcrun", "-sdk", "macosx", "metal", *mstd, "-O2", "-c", str(m_path), "-o", str(a_path)],
                 ["xcrun", "-sdk", "macosx", "metallib", str(a_path), "-o", str(out_lib)]):
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         if r.returncode != 0: raise RuntimeError(f"Shader build failed ({slang_file.name}):\n{r.stderr}\n{r.stdout}")
@@ -377,6 +379,9 @@ def ensure_cook_runtime(need_bc7: bool) -> None:
     if not (COMP_LIB.is_file() and COMP_HASH.is_file() and COMP_HASH.read_text(encoding="utf-8").strip() == want_c):
         cs = CACHE_DIR / "composite.slang"; cs.write_text(COMPOSITE_SLANG, encoding="utf-8")
         _build_metallib(cs, COMP_LIB, None, CACHE_DIR); COMP_HASH.write_text(want_c + "\n", encoding="utf-8")
+    nnet_src = SURFACE_POC_DIR / "mat-neural" / "nnet_int8_decoder.slang"; want_n = hashlib.sha256(nnet_src.read_bytes()).hexdigest()
+    if not (NNET_LIB.is_file() and NNET_HASH.is_file() and NNET_HASH.read_text(encoding="utf-8").strip() == want_n):
+        _build_metallib(nnet_src, NNET_LIB, ["cs_nnet_micro_relief"], nnet_src.parent, metal32=True); NNET_HASH.write_text(want_n + "\n", encoding="utf-8")
     if need_bc7:
         bc7_src = FV4_DIR / "block_compress_bake.slang"; want_b = hashlib.sha256(bc7_src.read_bytes()).hexdigest()
         if not (BC7_LIB.is_file() and BC7_HASH.is_file() and BC7_HASH.read_text(encoding="utf-8").strip() == want_b):
@@ -421,7 +426,7 @@ def cook_recipe(recipe_path: Path, out_dir: Path, res: int = 1024, bc7: bool = F
     nn_s = neural_strength if neural_strength is not None else float(nd.get("strength", 0.85 if nn_w else 0.0))
     nn_f = neural_mip_fade if neural_mip_fade is not None else float(nd.get("mip_fade", 0.45))
     nn_args = ["--nn-weights", nn_w, "--nn-strength", f"{nn_s:.4f}", "--nn-mip-fade", f"{nn_f:.4f}", "--nn-mat-id", f"{float(nd.get('mat_id', 0.5)):.4f}", "--nn-sheen-id", f"{float(nd.get('sheen_id', 0.25)):.4f}"] if nn_w else []
-    r = subprocess.run([str(HOST_BIN), "--comp-lib", str(COMP_LIB), "--bc7-lib", str(BC7_LIB), "--zone-libs", ",".join(str(p) for p in zone_libs), "--out", str(out_dir), "--res", str(res), "--seed", str(recipe.base["seed"]), "--tile-m", f"{tile_m:.4f}", "--h-min-mm", str(contract["derived"]["h_min_mm"]), "--h-max-mm", str(contract["derived"]["h_max_mm"]), "--wetness", str(recipe.weather["wetness"]), "--tw-band", f"{tw_b:.4f}", "--amp", f"{amp:.4f}", "--hao-strength", f"{opt['horizon_ao_strength']:.4f}", "--aniso-strength", f"{opt['anisotropy']:.4f}", "--aniso-rot-deg", f"{opt['anisotropy_rotation_deg']:.4f}", "--bc7", "1" if bc7 else "0", "--showcase", "1" if showcase else "0", *nn_args], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([str(HOST_BIN), "--comp-lib", str(COMP_LIB), "--bc7-lib", str(BC7_LIB), "--nnet-lib", str(NNET_LIB), "--zone-libs", ",".join(str(p) for p in zone_libs), "--out", str(out_dir), "--res", str(res), "--seed", str(recipe.base["seed"]), "--tile-m", f"{tile_m:.4f}", "--h-min-mm", str(contract["derived"]["h_min_mm"]), "--h-max-mm", str(contract["derived"]["h_max_mm"]), "--wetness", str(recipe.weather["wetness"]), "--tw-band", f"{tw_b:.4f}", "--amp", f"{amp:.4f}", "--hao-strength", f"{opt['horizon_ao_strength']:.4f}", "--aniso-strength", f"{opt['anisotropy']:.4f}", "--aniso-rot-deg", f"{opt['anisotropy_rotation_deg']:.4f}", "--bc7", "1" if bc7 else "0", "--showcase", "1" if showcase else "0", *nn_args], capture_output=True, text=True, timeout=60)
     if r.returncode != 0: raise RuntimeError(f"cook_host failed:\n{r.stderr}\n{r.stdout}")
     gpu = json.loads((out_dir / "cook_metrics.json").read_text(encoding="utf-8"))
     maps = {k: str((out_dir / f"{k}.png").resolve()) for k in ("albedo", "normal", "orm", "height", "anisotropy")}
