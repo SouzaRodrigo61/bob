@@ -36,12 +36,13 @@ def _run(cmd: list[str]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Run 435K Rooster Hero Game-Ready pipeline")
-    ap.add_argument("--ref-photo", required=True, help="Path to heritage rooster reference photo")
+    ap.add_argument("--ref-photo", default="", help="Path to heritage rooster reference photo")
     ap.add_argument("--showcase-dir", required=True, help="Output directory for GLB + 6 renders")
     ap.add_argument("--viewer-glb", default="", help="Optional path to copy GLB for live Viewer 3D")
     ap.add_argument("--work-dir", default="/tmp/bob-runs/rooster-435k", help="Temp working directory")
     ap.add_argument("--target-tris", type=int, default=45000, help="Target retopo triangle count")
     ap.add_argument("--samples", type=int, default=48, help="Cycles samples for showcase renders")
+    ap.add_argument("--mode", choices=("hero", "feet-polish"), default="feet-polish", help="Render suite mode")
     ap.add_argument("--keep-tmp", action="store_true", help="Keep temp directory after completion")
     args = ap.parse_args()
 
@@ -114,11 +115,13 @@ def main() -> None:
             "--python", str(THIS_DIR / "export_and_render.py"), "--",
             "--blend", str(blend_path),
             "--lookdev-dir", str(lookdev_dir),
-            "--ref-photo", str(args.ref_photo),
             "--showcase-dir", str(args.showcase_dir),
             "--tmp-dir", str(work / "renders_tmp"),
             "--samples", str(args.samples),
+            "--mode", str(args.mode),
         ]
+        if args.ref_photo:
+            cmd5.extend(["--ref-photo", str(args.ref_photo)])
         if args.viewer_glb:
             cmd5.extend(["--viewer-glb", str(args.viewer_glb)])
         _run(cmd5)

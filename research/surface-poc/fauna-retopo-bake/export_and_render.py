@@ -233,11 +233,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Export GLB with KHR optics & render 6 HDRI/AgX views")
     ap.add_argument("--blend", required=True, help="Input .blend from retopo_uv.py")
     ap.add_argument("--lookdev-dir", required=True, help="Directory with final 2K PBR PNGs")
-    ap.add_argument("--ref-photo", required=True, help="Path to heritage_rooster_ref photo")
+    ap.add_argument("--ref-photo", default="", help="Path to heritage_rooster_ref photo (hero mode)")
     ap.add_argument("--showcase-dir", required=True, help="Output directory for GLB + 6 PNGs")
     ap.add_argument("--viewer-glb", default="", help="Optional path to copy GLB for live Viewer 3D")
     ap.add_argument("--tmp-dir", required=True, help="Temp directory for intermediate renders")
     ap.add_argument("--samples", type=int, default=64, help="Cycles samples per view")
+    ap.add_argument("--mode", choices=("hero", "feet-polish"), default="hero", help="Render camera suite")
     args = ap.parse_args(argv)
 
     t0 = time.time()
@@ -255,7 +256,8 @@ def main() -> None:
     assign_anatomical_material_slots(rooster, tex_dir)
     eyes = add_3d_eyeballs(rooster, tex_dir)
 
-    glb_out = showcase_dir / "rooster_hero_435k_baked.glb"
+    glb_name = "rooster_hero_45k_feet_polished.glb" if args.mode == "feet-polish" else "rooster_hero_435k_baked.glb"
+    glb_out = showcase_dir / glb_name
     bpy.ops.object.select_all(action="DESELECT")
     rooster.select_set(True)
     for eye in eyes:
@@ -286,29 +288,56 @@ def main() -> None:
     bpy.context.scene.camera = cam_obj
 
     prof_clean = tmp_dir / "rooster_435k_profile_clean.png"
-    _render_view(cam_obj, (0.02, -3.22, 1.12), (0.02, -0.02, 0.78), 52.0, prof_clean, 1024, 1024, dof_fstop=4.5)
-    _compose_side_by_side(Path(args.ref_photo), prof_clean, showcase_dir / "hero435k_01_ref_vs_rooster_side.png")
-    _render_view(
-        cam_obj, (1.76, -2.72, 1.12), (0.04, -0.02, 0.78), 52.0,
-        showcase_dir / "hero435k_02_34_golden_hour.png", 1280, 960, dof_fstop=4.5,
-    )
-    _render_view(
-        cam_obj, (0.64, -1.24, 1.44), (0.45, -0.04, 1.38), 76.0,
-        showcase_dir / "hero435k_03_macro_head_eye_comb.png", 1280, 960, dof_fstop=11.0,
-    )
-    _render_view(
-        cam_obj, (-0.14, -1.92, 0.88), (-0.08, -0.02, 0.80), 62.0,
-        showcase_dir / "hero435k_04_macro_wing_saddle_tail.png", 1280, 960, dof_fstop=8.0,
-    )
-    _render_view(
-        cam_obj, (0.38, -1.16, 0.25), (0.18, 0.00, 0.19), 74.0,
-        showcase_dir / "hero435k_05_macro_legs_podotheca.png", 1280, 960, dof_fstop=11.0,
-    )
-    front_tmp = tmp_dir / "rooster_front_tmp.png"
-    rear_tmp = tmp_dir / "rooster_rear_tmp.png"
-    _render_view(cam_obj, (3.18, -0.22, 0.86), (0.04, -0.02, 0.78), 52.0, front_tmp, 640, 960, dof_fstop=6.3)
-    _render_view(cam_obj, (-3.18, 0.22, 0.88), (-0.04, -0.02, 0.78), 52.0, rear_tmp, 640, 960, dof_fstop=6.3)
-    _compose_side_by_side(front_tmp, rear_tmp, showcase_dir / "hero435k_06_360_front_rear.png")
+    if args.mode == "feet-polish":
+        # 6 dedicated macro + full-body views for feet anatomical & podotheca 4K verification
+        _render_view(
+            cam_obj, (0.68, -0.78, 0.24), (0.22, 0.01, 0.11), 65.0,
+            showcase_dir / "feet_macro_34.png", 1280, 960, dof_fstop=22.0,
+        )
+        _render_view(
+            cam_obj, (0.20, -1.02, 0.17), (0.19, -0.02, 0.12), 72.0,
+            showcase_dir / "feet_macro_side.png", 1280, 960, dof_fstop=22.0,
+        )
+        _render_view(
+            cam_obj, (1.06, 0.02, 0.22), (0.20, 0.01, 0.10), 68.0,
+            showcase_dir / "feet_macro_front.png", 1280, 960, dof_fstop=22.0,
+        )
+        _render_view(
+            cam_obj, (-0.52, -0.58, 0.42), (0.20, 0.01, 0.09), 64.0,
+            showcase_dir / "feet_macro_top_back.png", 1280, 960, dof_fstop=22.0,
+        )
+        _render_view(
+            cam_obj, (1.76, -2.72, 1.12), (0.04, -0.02, 0.78), 52.0,
+            showcase_dir / "rooster_full_34.png", 1280, 960, dof_fstop=5.6,
+        )
+        _render_view(
+            cam_obj, (0.02, -3.22, 1.05), (0.02, -0.02, 0.76), 52.0,
+            showcase_dir / "rooster_full_side.png", 1280, 960, dof_fstop=5.6,
+        )
+    else:
+        _render_view(cam_obj, (0.02, -3.22, 1.12), (0.02, -0.02, 0.78), 52.0, prof_clean, 1024, 1024, dof_fstop=4.5)
+        _compose_side_by_side(Path(args.ref_photo), prof_clean, showcase_dir / "hero435k_01_ref_vs_rooster_side.png")
+        _render_view(
+            cam_obj, (1.76, -2.72, 1.12), (0.04, -0.02, 0.78), 52.0,
+            showcase_dir / "hero435k_02_34_golden_hour.png", 1280, 960, dof_fstop=4.5,
+        )
+        _render_view(
+            cam_obj, (0.64, -1.24, 1.44), (0.45, -0.04, 1.38), 76.0,
+            showcase_dir / "hero435k_03_macro_head_eye_comb.png", 1280, 960, dof_fstop=11.0,
+        )
+        _render_view(
+            cam_obj, (-0.14, -1.92, 0.88), (-0.08, -0.02, 0.80), 62.0,
+            showcase_dir / "hero435k_04_macro_wing_saddle_tail.png", 1280, 960, dof_fstop=8.0,
+        )
+        _render_view(
+            cam_obj, (0.38, -1.16, 0.25), (0.18, 0.00, 0.19), 74.0,
+            showcase_dir / "hero435k_05_macro_legs_podotheca.png", 1280, 960, dof_fstop=11.0,
+        )
+        front_tmp = tmp_dir / "rooster_front_tmp.png"
+        rear_tmp = tmp_dir / "rooster_rear_tmp.png"
+        _render_view(cam_obj, (3.18, -0.22, 0.86), (0.04, -0.02, 0.78), 52.0, front_tmp, 640, 960, dof_fstop=6.3)
+        _render_view(cam_obj, (-3.18, 0.22, 0.88), (-0.04, -0.02, 0.78), 52.0, rear_tmp, 640, 960, dof_fstop=6.3)
+        _compose_side_by_side(front_tmp, rear_tmp, showcase_dir / "hero435k_06_360_front_rear.png")
 
     report = {
         "device": dev,
