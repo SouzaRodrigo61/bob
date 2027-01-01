@@ -28,7 +28,7 @@ static constexpr uint32_t kShotH = 960u;
 static constexpr uint32_t kSceneMagic = 0x46465343u; // "FFSC"
 
 struct CanonicalVertGPU {
-    simd::float4 pos_u, nrm_v, zone_prim;
+    simd::float4 pos_u, nrm_v, zone_prim, region_mask;
     simd::uint4  joints;
     simd::float4 weights;
 };
@@ -52,7 +52,7 @@ struct RenderUniformsGPU {
     simd::float4   mat_tint_scale;
     simd::float4   optics_params;
     simd::float4   viz_params;
-    simd::float4   shadow0, shadow1, shadow2;
+    simd::float4   shadow0, shadow1, shadow2, shadow3;
 };
 
 struct SpeciesSceneSpec {
@@ -145,8 +145,8 @@ static std::vector<uint8_t> render_buffer(
         [ce setBuffer:rc.w_buf offset:0 atIndex:2];
         [ce setBuffer:(dr.enable_skinning ? rc.s_atk : rc.s_idl) offset:0 atIndex:3];
         [ce setBuffer:def_bufs[i] offset:0 atIndex:4];
-        MTLSize tg = MTLSizeMake(64, 1, 1);
-        MTLSize grid = MTLSizeMake(((rc.num_verts + 63u) / 64u) * 64u, 1, 1);
+        MTLSize tg = MTLSizeMake(128, 1, 1);
+        MTLSize grid = MTLSizeMake(((rc.num_verts + 127u) / 128u) * 128u, 1, 1);
         [ce dispatchThreads:grid threadsPerThreadgroup:tg];
     }
     [ce endEncoding];
@@ -167,10 +167,11 @@ static std::vector<uint8_t> render_buffer(
         make_look_at(cam_pos, cam_target, simd::make_float3(0.0f, 1.0f, 0.0f))
     );
     simd::float4x4 ivp = simd_inverse(vp);
-    simd::float4 sh[3] = {
-        simd::make_float4(0,0,0,0), simd::make_float4(0,0,0,0), simd::make_float4(0,0,0,0)
+    simd::float4 sh[4] = {
+        simd::make_float4(0,0,0,0), simd::make_float4(0,0,0,0),
+        simd::make_float4(0,0,0,0), simd::make_float4(0,0,0,0)
     };
-    for (size_t i = 0; i < draws.size() && i < 3u; ++i) {
+    for (size_t i = 0; i < draws.size() && i < 4u; ++i) {
         sh[i] = simd::make_float4(draws[i].world_x, 0.0f, 0.05f, draws[i].shadow_radius);
     }
 
@@ -180,7 +181,7 @@ static std::vector<uint8_t> render_buffer(
     bg_u.view_proj = vp; bg_u.inv_view_proj = ivp;
     bg_u.cam_pos_exp = simd::make_float4(cam_pos.x, cam_pos.y, cam_pos.z, exposure);
     bg_u.viz_params = simd::make_float4(0.0f, ground_y, 0.0f, 0.0f);
-    bg_u.shadow0 = sh[0]; bg_u.shadow1 = sh[1]; bg_u.shadow2 = sh[2];
+    bg_u.shadow0 = sh[0]; bg_u.shadow1 = sh[1]; bg_u.shadow2 = sh[2]; bg_u.shadow3 = sh[3];
     [re setVertexBytes:&bg_u length:sizeof(bg_u) atIndex:0];
     [re setVertexBuffer:def_bufs[0] offset:0 atIndex:1];
     [re setFragmentBytes:&bg_u length:sizeof(bg_u) atIndex:0];
@@ -320,8 +321,8 @@ int main(int argc, const char** argv) {
         [ce setBuffer:w_b offset:0 atIndex:2];
         [ce setBuffer:s_atk offset:0 atIndex:3];
         [ce setBuffer:b_out offset:0 atIndex:4];
-        MTLSize tg = MTLSizeMake(64, 1, 1);
-        MTLSize grid = MTLSizeMake(((hdr.num_verts + 63u) / 64u) * 64u, 1, 1);
+        MTLSize tg = MTLSizeMake(128, 1, 1);
+        MTLSize grid = MTLSizeMake(((hdr.num_verts + 127u) / 128u) * 128u, 1, 1);
         for (int k = 0; k < iters; ++k) [ce dispatchThreads:grid threadsPerThreadgroup:tg];
         [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];
         return ([cb GPUEndTime] - [cb GPUStartTime]) * 1000.0 / (double)iters;
@@ -339,15 +340,16 @@ int main(int argc, const char** argv) {
     simd::float4 pa1 = simd::make_float4(0.85f, 0.90f, 0.88f, 0.92f);
     simd::float4 pa2 = simd::make_float4(0.85f, 1.00f, 1.15f, 0.0f);
 
-    // Shot 1: Trio (Rooster + Hen + Chick) on warm studio floor with soft contact shadows
+    // Shot 1: Continuous Growth Progression (Chick 3d -> Juvenile -> Hen -> Rooster, same 22K mesh!)
     auto s1 = render_buffer(rc, kShotW, kShotH,
         {
-            {0u, 1u, 1u, 0u, -0.82f, 0.0f, 0.42f, pi0, pi1, pi2},
-            {1u, 1u, 1u, 0u,  0.10f, 0.0f, 0.36f, pi0, pi1, pi2},
-            {2u, 1u, 1u, 0u,  0.80f, 0.0f, 0.18f, pi0, pi1, pi2},
+            {2u, 1u, 1u, 0u, -1.14f, 0.0f, 0.16f, pi0, pi1, pi2},
+            {3u, 1u, 1u, 0u, -0.54f, 0.0f, 0.26f, pi0, pi1, pi2},
+            {1u, 1u, 1u, 0u,  0.22f, 0.0f, 0.36f, pi0, pi1, pi2},
+            {0u, 1u, 1u, 0u,  1.06f, 0.0f, 0.42f, pi0, pi1, pi2},
         },
-        simd::make_float3(1.92f, 0.98f, 2.78f), simd::make_float3(-0.04f, 0.64f, 0.02f), 36.0f, 1.24f, 0.0f);
-    draw_label_badge(s1, kShotW, kShotH, 24u, 22u, "FAUNAFORM-DL TRIO: SAME 22K MESH - PURE SLANG ZERO-PNG", 2u);
+        simd::make_float3(2.65f, 1.05f, 3.15f), simd::make_float3(0.02f, 0.62f, 0.02f), 36.0f, 1.24f, 0.0f);
+    draw_label_badge(s1, kShotW, kShotH, 24u, 22u, "CHICK 3D - JUVENILE - HEN - ROOSTER: SAME 22K MESH ZERO-PNG", 2u);
     save_rgba_png((fs::path(outDir) / "faunaform_01_trio_dna_zero_png.png").string(), s1.data(), kShotW, kShotH);
 
     // Shot 2: Attack Jump-Flap — Left: LBS Pure vs Right: LBS + PSD-MLP (clean PBR + <18% rim + corner delta inset!)
@@ -369,22 +371,22 @@ int main(int argc, const char** argv) {
     // Shot 3: Rooster Hero Close-Up (100% Slang + .mat.pipe, studio IBL + ground contact shadow)
     auto s3 = render_buffer(rc, kShotW, kShotH,
         {{0u, 1u, 1u, 0u, 0.0f, 0.0f, 0.44f, pi0, pi1, pi2}},
-        simd::make_float3(2.02f, 0.96f, 1.48f), simd::make_float3(0.0f, 0.74f, 0.02f), 38.0f, 1.26f, 0.0f);
+        simd::make_float3(2.12f, 0.96f, 1.56f), simd::make_float3(0.0f, 0.78f, 0.02f), 38.0f, 1.26f, 0.0f);
     draw_label_badge(s3, kShotW, kShotH, 24u, 22u, "ROOSTER HERO: PURE SLANG + MAT.PIPE - ZERO PNG", 2u);
     save_rgba_png((fs::path(outDir) / "faunaform_03_rooster_slang_closeup.png").string(), s3.data(), kShotW, kShotH);
 
-    // Shot 4: Split 2-panel Studio Close-Up — Left: Hen (640x960) | Right: Chick (640x960)
+    // Shot 4: Split 2-panel Studio Close-Up — Left: 3-Day Chick (640x960) | Right: Adult Hen (640x960)
+    auto s4_chk = render_buffer(rc, kShotW / 2u, kShotH,
+        {{2u, 1u, 1u, 0u, 0.0f, 0.0f, 0.16f, pi0, pi1, pi2}},
+        simd::make_float3(0.78f, 0.30f, 0.68f), simd::make_float3(0.0f, 0.21f, 0.02f), 38.0f, 1.22f, 0.0f);
     auto s4_hen = render_buffer(rc, kShotW / 2u, kShotH,
         {{1u, 1u, 1u, 0u, 0.0f, 0.0f, 0.38f, pi0, pi1, pi2}},
-        simd::make_float3(1.58f, 0.78f, 1.28f), simd::make_float3(0.0f, 0.62f, 0.04f), 40.0f, 1.26f, 0.0f);
-    auto s4_chk = render_buffer(rc, kShotW / 2u, kShotH,
-        {{2u, 1u, 1u, 0u, 0.0f, 0.0f, 0.18f, pi0, pi1, pi2}},
-        simd::make_float3(0.68f, 0.34f, 0.62f), simd::make_float3(0.0f, 0.24f, 0.02f), 40.0f, 1.28f, 0.0f);
+        simd::make_float3(1.82f, 0.80f, 1.48f), simd::make_float3(0.0f, 0.64f, 0.02f), 40.0f, 1.26f, 0.0f);
     std::vector<uint8_t> s4((size_t)kShotW * kShotH * 4u, 255u);
-    blit_rgba(s4, kShotW, kShotH, s4_hen, kShotW / 2u, kShotH, 0u, 0u, false);
-    blit_rgba(s4, kShotW, kShotH, s4_chk, kShotW / 2u, kShotH, kShotW / 2u, 0u, false);
-    draw_label_badge(s4, kShotW, kShotH, 24u, 22u, "HEN: SHAPEDNA-MLP + PURE SLANG", 2u);
-    draw_label_badge(s4, kShotW, kShotH, kShotW / 2u + 24u, 22u, "CHICK: SHAPEDNA-MLP + PURE SLANG", 2u);
+    blit_rgba(s4, kShotW, kShotH, s4_chk, kShotW / 2u, kShotH, 0u, 0u, false);
+    blit_rgba(s4, kShotW, kShotH, s4_hen, kShotW / 2u, kShotH, kShotW / 2u, 0u, false);
+    draw_label_badge(s4, kShotW, kShotH, 24u, 22u, "CHICK 3D: ZERO COMB - ROUND BODY - PURE SLANG", 2u);
+    draw_label_badge(s4, kShotW, kShotH, kShotW / 2u + 24u, 22u, "ADULT HEN: SHAPEDNA-MLP + PURE SLANG", 2u);
     save_rgba_png((fs::path(outDir) / "faunaform_04_hen_chick_closeup.png").string(), s4.data(), kShotW, kShotH);
 
     if (!metricsPath.empty()) {

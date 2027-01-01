@@ -27,6 +27,7 @@ from glb_zero_png import (
 from neural_models import (
     apply_shape_dna,
     build_shape_features,
+    compute_region_masks,
     compute_zone_hints,
     save_weights_pack,
     train_faunaform_networks,
@@ -47,6 +48,7 @@ def _write_scene_bin(
     mesh: MotherMesh,
     recipes: List[FaunaRecipe],
     zone_hints: np.ndarray,
+    region_masks: np.ndarray,
     flat_weights: np.ndarray,
     skin_idle: np.ndarray,
     skin_atk: np.ndarray,
@@ -93,12 +95,13 @@ def _write_scene_bin(
                     float(r.style_id),
                 )
             )
-        # CanonicalVertGPU: pos_u(4f), nrm_v(4f), zone_prim(4f), joints(4u), weights(4f) = 80 bytes
+        # CanonicalVertGPU: pos_u(4f), nrm_v(4f), zone_prim(4f), region_mask(4f), joints(4u), weights(4f) = 96 bytes
         v_dtype = np.dtype(
             [
                 ("pos_u", "<f4", 4),
                 ("nrm_v", "<f4", 4),
                 ("zone_prim", "<f4", 4),
+                ("region_mask", "<f4", 4),
                 ("joints", "<u4", 4),
                 ("weights", "<f4", 4),
             ]
@@ -110,6 +113,7 @@ def _write_scene_bin(
         v_arr["nrm_v"][:, 3] = mesh.uvs[:, 1]
         v_arr["zone_prim"][:, :3] = zone_hints
         v_arr["zone_prim"][:, 3] = mesh.prim_ids.astype(np.float32)
+        v_arr["region_mask"] = region_masks
         v_arr["joints"] = mesh.joints.astype(np.uint32)
         v_arr["weights"] = mesh.weights.astype(np.float32)
         f.write(v_arr.tobytes())
@@ -190,15 +194,18 @@ def main() -> int:
 
     mesh = load_mother_glb(args.source_glb)
     zone_hints = compute_zone_hints(mesh.positions, mesh.prim_ids)
+    region_masks = compute_region_masks(
+        mesh.positions, mesh.prim_ids, mesh.joints, mesh.weights, mesh.joint_names
+    )
     dna_list = [np.array(r.dna, dtype=np.float32) for r in recipes]
 
     shape_net, psd_net, train_stats = train_faunaform_networks(
-        mesh.positions, mesh.normals, mesh.prim_ids, dna_list, steps=args.train_steps
+        mesh.positions, mesh.normals, mesh.prim_ids, region_masks, dna_list, steps=args.train_steps
     )
     weights_path = args.out_dir / "faunaform_weights.bin"
     weights_bytes = save_weights_pack(shape_net, psd_net, weights_path)
 
-    # Export 3 ZERO-PNG GLBs derived from the SAME 22K mother mesh (48 bones, 5 clips)
+    # Export ZERO-PNG GLBs derived from the SAME 22K mother mesh (48 bones, 5 clips)
     glb_reports: Dict[str, Dict[str, object]] = {}
     attack_pose = np.array([0.96, 0.96, 0.92, 0.78, 0.85, 0.90, 0.88, 0.92, 0.85, 1.00], dtype=np.float32)
     pose_b = np.broadcast_to(attack_pose.reshape(1, 10), (len(mesh.positions), 10))
@@ -206,7 +213,7 @@ def main() -> int:
     color0_base = np.clip(psd_out[:, 3:6], 0.0, 1.0)
 
     for r in recipes:
-        x_s = build_shape_features(mesh.positions, np.array(r.dna, dtype=np.float32))
+        x_s = build_shape_features(mesh.positions, region_masks, np.array(r.dna, dtype=np.float32))
         s_out = shape_net.forward(x_s)
         def_pos = apply_shape_dna(mesh.positions, s_out[:, :3], r.dna[0])
         def_nrm = recompute_vertex_normals(def_pos, mesh.indices)
@@ -225,7 +232,7 @@ def main() -> int:
         skin_atk = evaluate_clip_skin_matrices(mesh, "attack_jump_flap", 0.42)
         flat_w = np.concatenate([shape_net.flatten_f32(), psd_net.flatten_f32()], axis=0)
         scene_bin = args.out_dir / "faunaform_scene.bin"
-        _write_scene_bin(mesh, recipes, zone_hints, flat_w, skin_idle, skin_atk, scene_bin)
+        _write_scene_bin(mesh, recipes, zone_hints, region_masks, flat_w, skin_idle, skin_atk, scene_bin)
 
         built = compile_shaders_and_host(args.out_dir / "build")
         gpu_metrics_path = args.out_dir / "gpu_metrics.json"

@@ -35,6 +35,7 @@ struct RenderUniforms {
     float4   shadow0;          // xyz = bird0 ground center, w = shadow radius (0 = disabled)
     float4   shadow1;          // xyz = bird1 ground center, w = shadow radius
     float4   shadow2;          // xyz = bird2 ground center, w = shadow radius
+    float4   shadow3;          // xyz = bird3 ground center, w = shadow radius
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<RenderUniforms>   u_ren;
@@ -125,7 +126,8 @@ float4 fs_studio_bg(BgVSOut i) : SV_Target0 {
             floor_col *= (0.76f + 0.32f * pool);
             float sh = soft_contact_shadow(gp.xz, u_ren.shadow0)
                      * soft_contact_shadow(gp.xz, u_ren.shadow1)
-                     * soft_contact_shadow(gp.xz, u_ren.shadow2);
+                     * soft_contact_shadow(gp.xz, u_ren.shadow2)
+                     * soft_contact_shadow(gp.xz, u_ren.shadow3);
             floor_col *= sh;
 
             float fog = smoothstep(3.5f, 15.0f, t);
@@ -148,13 +150,14 @@ static MaterialEvalOut eval_avian_mat_pipe(
     float2 uvs = uv * u_ren.mat_tint_scale.w;
     uint seed = 420u + style_id * 37u;
 
-    // Eye 3D (prim 3): glossy amber-gold iris + dark pupil
+    // Eye 3D (prim 3): glossy amber-gold iris + dark pupil (chick has big dark glossy baby eyes!)
     if (prim_id == 3u) {
         MaterialEvalOut o = mk_zero_eval_out();
         float d_pupil = length(canon_p.yz - float2(1.394f, 0.515f));
-        float pupil = 1.0f - smoothstep(0.0055f, 0.0095f, d_pupil);
-        out_albedo = lerp(float3(0.46f, 0.22f, 0.03f), float3(0.010f, 0.010f, 0.012f), pupil);
-        o.roughness = 0.07f;
+        float pupil = 1.0f - smoothstep((style_id == 2u) ? 0.011f : 0.0055f, (style_id == 2u) ? 0.015f : 0.0095f, d_pupil);
+        float3 iris = (style_id == 2u) ? float3(0.06f, 0.03f, 0.015f) : float3(0.46f, 0.22f, 0.03f);
+        out_albedo = lerp(iris, float3(0.006f, 0.006f, 0.008f), pupil);
+        o.roughness = 0.05f;
         out_ao = 1.0f;
         bump_gain = 0.01f;
         return o;
@@ -162,37 +165,46 @@ static MaterialEvalOut eval_avian_mat_pipe(
 
     // Skin / Beak / Legs (prim 2)
     if (prim_id == 2u) {
-        // Legs & feet (y < 0.56): dusty natural straw-beige podotheca (desaturated, NO cartoon black lines!)
+        // Legs & feet (y < 0.56): delicate peach-straw for chick, dusty straw-beige for adults
         if (canon_p.y < 0.56f) {
+            if (style_id == 2u) {
+                MaterialEvalOut o = evalAvianPodothecaZones(uvs * 5.0f, 0.20f, 0.12f, seed + 11u);
+                out_albedo = lerp(float3(0.56f, 0.36f, 0.18f), float3(0.68f, 0.46f, 0.24f), o.ao);
+                out_ao = lerp(0.84f, 1.0f, o.ao);
+                o.roughness = 0.56f;
+                bump_gain = 0.05f;
+                return o;
+            }
             MaterialEvalOut o = evalAvianPodothecaZones(uvs * 4.5f, 0.70f, 0.22f, seed + 11u);
             float lum = dot(o.albedo, float3(0.299f, 0.587f, 0.114f));
             float3 desat = lerp(o.albedo, float3(lum), 0.62f);
-            float3 straw = (style_id == 2u) ? float3(0.76f, 0.62f, 0.44f) : float3(0.68f, 0.59f, 0.43f);
-            out_albedo = saturate(desat * straw * 1.45f);
-            out_ao = lerp(0.66f, 1.0f, o.ao); // soften scale crevices so zero cartoon outlines!
+            out_albedo = saturate(desat * float3(0.68f, 0.59f, 0.43f) * 1.45f);
+            out_ao = lerp(0.66f, 1.0f, o.ao);
             o.roughness = clamp(o.roughness + 0.14f, 0.46f, 0.78f);
             bump_gain = 0.20f;
             return o;
         }
         // Beak (z > 0.558 and y in 1.30..1.42): solid striated beta-keratin horn
         if (canon_p.z > 0.558f && canon_p.y > 1.30f && canon_p.y < 1.42f) {
-            MaterialEvalOut o = evalAvianBeakWear(uvs * 3.2f, (style_id == 2u) ? 0.12f : 0.35f, seed + 19u);
-            out_albedo = saturate(o.albedo * ((style_id == 2u) ? float3(0.95f, 0.74f, 0.46f) : float3(0.86f, 0.76f, 0.58f)));
-            out_ao = lerp(0.55f, 1.0f, o.ao);
-            bump_gain = 0.22f;
+            MaterialEvalOut o = evalAvianBeakWear(uvs * 3.2f, (style_id == 2u) ? 0.08f : 0.35f, seed + 19u);
+            out_albedo = saturate(o.albedo * ((style_id == 2u) ? float3(0.92f, 0.68f, 0.42f) : float3(0.86f, 0.76f, 0.58f)));
+            out_ao = lerp(0.60f, 1.0f, o.ao);
+            bump_gain = (style_id == 2u) ? 0.10f : 0.22f;
             return o;
         }
-        // Comb & wattles: vascular crimson skin (rooster/hen) or soft down (chick)
+        // Comb & wattles: 100% soft golden down on chick (ZERO red skin!), rose-pink bud on juvenile, vascular crimson on adults
         if (style_id == 2u) {
-            MaterialEvalOut o = evalDownPlumageFlow(uvs * 10.5f, float2(0.0f, 1.0f), seed + 23u, 0.94f);
-            out_albedo = saturate(lerp(float3(0.82f, 0.62f, 0.20f), float3(0.95f, 0.80f, 0.36f), o.ao));
-            out_ao = lerp(0.62f, 1.0f, o.ao);
-            sss_amt = 0.28f;
-            bump_gain = 0.18f;
+            MaterialEvalOut o = evalDownPlumageFlow(uvs * 12.0f, float2(0.0f, 1.0f), seed + 23u, 0.96f);
+            out_albedo = saturate(lerp(float3(0.76f, 0.52f, 0.10f), float3(0.98f, 0.76f, 0.18f), o.ao));
+            out_ao = lerp(0.65f, 1.0f, o.ao);
+            o.roughness = 0.72f;
+            sss_amt = 0.30f;
+            bump_gain = 0.14f;
             return o;
         }
         MaterialEvalOut o = evalOrganicSkinPoresMode(uvs * 5.2f, 0.82f, seed + 29u);
-        float3 vasc = (style_id == 0u) ? float3(0.80f, 0.050f, 0.042f) : float3(0.64f, 0.11f, 0.09f);
+        float3 vasc = (style_id == 0u) ? float3(0.80f, 0.050f, 0.042f)
+                    : (style_id == 3u) ? float3(0.62f, 0.22f, 0.18f) : float3(0.64f, 0.11f, 0.09f);
         out_albedo = saturate(vasc * (0.72f + 0.55f * o.albedo.x));
         out_ao = lerp(0.52f, 1.0f, o.ao);
         sss_amt = (style_id == 0u) ? 0.62f : 0.42f;
@@ -200,16 +212,28 @@ static MaterialEvalOut eval_avian_mat_pipe(
         return o;
     }
 
-    // Chick (style_id == 2): ultra-soft golden-yellow natal down plumage
+    // Chick (style_id == 2): 100% velvety golden-yellow natal down plumage
     if (style_id == 2u) {
-        MaterialEvalOut o = evalDownPlumageFlow(uvs * 11.0f, float2(0.0f, 1.0f), seed + 5u, 0.95f);
-        float crown_warm = smoothstep(0.65f, 1.32f, canon_p.y);
-        float3 base_gold = lerp(float3(0.76f, 0.50f, 0.09f), float3(0.98f, 0.74f, 0.16f), crown_warm * 0.65f + o.ao * 0.35f);
-        out_albedo = saturate(base_gold * lerp(0.84f, 1.08f, o.albedo.x));
-        out_ao = lerp(0.58f, 1.0f, o.ao);
-        o.roughness = clamp(o.roughness + 0.12f, 0.58f, 0.88f);
-        sss_amt = 0.30f;
-        bump_gain = 0.16f;
+        MaterialEvalOut o = evalDownPlumageFlow(uvs * 12.0f, float2(0.0f, 1.0f), seed + 5u, 0.96f);
+        float crown_warm = smoothstep(0.55f, 1.32f, canon_p.y);
+        float3 base_gold = lerp(float3(0.76f, 0.50f, 0.09f), float3(0.98f, 0.76f, 0.18f), crown_warm * 0.55f + o.ao * 0.45f);
+        out_albedo = saturate(base_gold * lerp(0.86f, 1.06f, o.albedo.x));
+        out_ao = lerp(0.62f, 1.0f, o.ao);
+        o.roughness = clamp(o.roughness + 0.14f, 0.62f, 0.90f);
+        sss_amt = 0.32f;
+        bump_gain = 0.14f;
+        return o;
+    }
+
+    // Juvenile (style_id == 3, age=0.5): transitional warm buff-ginger speckled adolescent plumage
+    if (style_id == 3u) {
+        MaterialEvalOut o = evalFeatherLayeredFlow(uvs * 11.0f, float2(0.0f, 1.0f), seed + 17u, 0.03f);
+        float back_warm = smoothstep(0.65f, 1.25f, canon_p.y);
+        float3 juv_col = lerp(float3(0.36f, 0.22f, 0.10f), float3(0.74f, 0.48f, 0.20f), saturate(o.albedo.x * 1.45f) * 0.65f + back_warm * 0.35f);
+        out_albedo = juv_col;
+        out_ao = lerp(0.52f, 1.0f, o.ao);
+        o.roughness = clamp(o.roughness + 0.06f, 0.48f, 0.84f);
+        bump_gain = 0.18f;
         return o;
     }
 

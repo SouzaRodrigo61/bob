@@ -1,44 +1,45 @@
 // =============================================================================
-// FaunaForm-DL v1 — Register-Resident Cross-Platform Slang GPU Neural Compute
-// Evaluates BOTH Fauna-ShapeDNA-MLP (3,206 params, 12.5 KB) AND
-// Fauna-PSD-Correctives-MLP (2,854 params, 11.1 KB) + 4-Bone LBS in < 0.30 ms
-// at 21,528 verts on Apple M4 Pro GPU.
+// FaunaForm-DL v1 R3 — Fast Register-Resident Cross-Platform Slang GPU Compute
+// Evaluates BOTH Fauna-ShapeDNA-MLP 3x48 (6,246 params, 24.4 KB fp32) AND
+// Fauna-PSD-Correctives-MLP 3x32 (2,854 params, 11.1 KB fp32) + 4-Bone LBS
+// in < 0.30 ms @ 21,528 verts on Apple M4 Pro.
 // Targets: Metal MSL/AIR, Vulkan SPIR-V 1.5, D3D12 HLSL SM 6.0 (0 errors).
 // License: MIT / Apache-2.0 (100% clean-room, zero PNGs).
 // =============================================================================
 
-static const uint kShapeIn  = 27u;
-static const uint kShapeH   = 32u;
+static const uint kShapeIn  = 24u;
+static const uint kShapeH   = 48u;
 static const uint kShapeOut = 6u;
 
 static const uint kPsdIn    = 16u;
 static const uint kPsdH     = 32u;
 static const uint kPsdOut   = 6u;
 
-// Flat fp32 weight buffer offsets matching neural_models.py
+// Flat fp32 weight offsets matching neural_models.py v3
 static const uint kShapeW0 = 0u;
-static const uint kShapeB0 = kShapeW0 + kShapeH * kShapeIn;   // 864
-static const uint kShapeW1 = kShapeB0 + kShapeH;              // 896
-static const uint kShapeB1 = kShapeW1 + kShapeH * kShapeH;    // 1920
-static const uint kShapeW2 = kShapeB1 + kShapeH;              // 1952
-static const uint kShapeB2 = kShapeW2 + kShapeH * kShapeH;    // 2976
-static const uint kShapeW3 = kShapeB2 + kShapeH;              // 3008
-static const uint kShapeB3 = kShapeW3 + kShapeOut * kShapeH;  // 3200
-static const uint kShapeTotal = kShapeB3 + kShapeOut;         // 3206
+static const uint kShapeB0 = kShapeW0 + kShapeH * kShapeIn;   // 1152
+static const uint kShapeW1 = kShapeB0 + kShapeH;              // 1200
+static const uint kShapeB1 = kShapeW1 + kShapeH * kShapeH;    // 3504
+static const uint kShapeW2 = kShapeB1 + kShapeH;              // 3552
+static const uint kShapeB2 = kShapeW2 + kShapeH * kShapeH;    // 5856
+static const uint kShapeW3 = kShapeB2 + kShapeH;              // 5904
+static const uint kShapeB3 = kShapeW3 + kShapeOut * kShapeH;  // 6240
+static const uint kShapeTotal = kShapeB3 + kShapeOut;         // 6246
 
 static const uint kPsdW0 = kShapeTotal;
-static const uint kPsdB0 = kPsdW0 + kPsdH * kPsdIn;           // 3718
-static const uint kPsdW1 = kPsdB0 + kPsdH;                    // 3750
-static const uint kPsdB1 = kPsdW1 + kPsdH * kPsdH;            // 4774
-static const uint kPsdW2 = kPsdB1 + kPsdH;                    // 4806
-static const uint kPsdB2 = kPsdW2 + kPsdH * kPsdH;            // 5830
-static const uint kPsdW3 = kPsdB2 + kPsdH;                    // 5862
-static const uint kPsdB3 = kPsdW3 + kPsdOut * kPsdH;          // 6054
+static const uint kPsdB0 = kPsdW0 + kPsdH * kPsdIn;           // 6758
+static const uint kPsdW1 = kPsdB0 + kPsdH;                    // 6790
+static const uint kPsdB1 = kPsdW1 + kPsdH * kPsdH;            // 7814
+static const uint kPsdW2 = kPsdB1 + kPsdH;                    // 7846
+static const uint kPsdB2 = kPsdW2 + kPsdH * kPsdH;            // 8870
+static const uint kPsdW3 = kPsdB2 + kPsdH;                    // 8902
+static const uint kPsdB3 = kPsdW3 + kPsdOut * kPsdH;          // 9094
 
 struct CanonicalVert {
     float4 pos_u;
     float4 nrm_v;
     float4 zone_prim;
+    float4 region_mask;  // comb, wattle, eye, tail
     uint4  joints;
     float4 weights;
 };
@@ -75,88 +76,123 @@ static float silu(float x) {
     return xc / (1.0f + exp(-xc));
 }
 
-static float3 eval_shape_dna(float3 p, float dna[12]) {
-    float inp[kShapeIn];
-    float3 p1 = p * 3.14159265f;
-    float3 p2 = p * 6.28318530f;
-    inp[0] = p.x; inp[1] = p.y; inp[2] = p.z;
-    inp[3] = sin(p1.x); inp[4] = sin(p1.y); inp[5] = sin(p1.z);
-    inp[6] = cos(p1.x); inp[7] = cos(p1.y); inp[8] = cos(p1.z);
-    inp[9]  = sin(p2.x); inp[10] = sin(p2.y); inp[11] = sin(p2.z);
-    inp[12] = cos(p2.x); inp[13] = cos(p2.y); inp[14] = cos(p2.z);
-    [unroll] for (uint k = 0u; k < 12u; ++k) inp[15u + k] = dna[k];
+static float dot4_row(uint base, float4 a) {
+    return g_weights[base] * a.x + g_weights[base + 1u] * a.y
+         + g_weights[base + 2u] * a.z + g_weights[base + 3u] * a.w;
+}
 
-    float h0[kShapeH];
-    for (uint o = 0u; o < kShapeH; ++o) {
-        float acc = g_weights[kShapeB0 + o];
-        uint row = kShapeW0 + o * kShapeIn;
-        for (uint i = 0u; i < kShapeIn; ++i) acc += g_weights[row + i] * inp[i];
-        h0[o] = silu(acc);
+static float3 eval_shape_dna(float3 p, float4 reg, float4 d0, float4 d1, float4 d2) {
+    float3 p1 = p * 1.57079632f;
+    float3 s1 = sin(p1);
+    float2 c1 = cos(p1.yz);
+    float4 inp[6];
+    inp[0] = float4(p.x,  p.y,  p.z,  s1.x);
+    inp[1] = float4(s1.y, s1.z, c1.x, c1.y);
+    inp[2] = reg;
+    inp[3] = d0;
+    inp[4] = d1;
+    inp[5] = d2;
+
+    half4 h0[12];
+    for (uint q = 0u; q < 12u; ++q) {
+        half4 v;
+        [unroll] for (uint c = 0u; c < 4u; ++c) {
+            uint o = q * 4u + c;
+            float acc = g_weights[kShapeB0 + o];
+            uint row = kShapeW0 + o * kShapeIn;
+            [unroll] for (uint i = 0u; i < 6u; ++i) acc += dot4_row(row + i * 4u, inp[i]);
+            v[c] = half(silu(acc));
+        }
+        h0[q] = v;
     }
 
-    float h1[kShapeH];
-    for (uint o = 0u; o < kShapeH; ++o) {
-        float acc = g_weights[kShapeB1 + o];
-        uint row = kShapeW1 + o * kShapeH;
-        for (uint i = 0u; i < kShapeH; ++i) acc += g_weights[row + i] * h0[i];
-        h1[o] = silu(acc) + h0[o];
+    half4 h1[12];
+    for (uint q = 0u; q < 12u; ++q) {
+        half4 v;
+        [unroll] for (uint c = 0u; c < 4u; ++c) {
+            uint o = q * 4u + c;
+            float acc = g_weights[kShapeB1 + o];
+            uint row = kShapeW1 + o * kShapeH;
+            [unroll] for (uint i = 0u; i < 12u; ++i) acc += dot4_row(row + i * 4u, float4(h0[i]));
+            v[c] = half(silu(acc));
+        }
+        h1[q] = v + h0[q];
     }
 
-    float h2[kShapeH];
-    for (uint o = 0u; o < kShapeH; ++o) {
-        float acc = g_weights[kShapeB2 + o];
-        uint row = kShapeW2 + o * kShapeH;
-        for (uint i = 0u; i < kShapeH; ++i) acc += g_weights[row + i] * h1[i];
-        h2[o] = silu(acc) + h1[o];
+    for (uint q = 0u; q < 12u; ++q) {
+        half4 v;
+        [unroll] for (uint c = 0u; c < 4u; ++c) {
+            uint o = q * 4u + c;
+            float acc = g_weights[kShapeB2 + o];
+            uint row = kShapeW2 + o * kShapeH;
+            [unroll] for (uint i = 0u; i < 12u; ++i) acc += dot4_row(row + i * 4u, float4(h1[i]));
+            v[c] = half(silu(acc));
+        }
+        h0[q] = v + h1[q];
     }
 
     float3 dxyz;
     [unroll] for (uint o = 0u; o < 3u; ++o) {
         float acc = g_weights[kShapeB3 + o];
         uint row = kShapeW3 + o * kShapeH;
-        for (uint i = 0u; i < kShapeH; ++i) acc += g_weights[row + i] * h2[i];
+        [unroll] for (uint i = 0u; i < 12u; ++i) acc += dot4_row(row + i * 4u, float4(h0[i]));
         dxyz[o] = acc;
     }
     return dxyz;
 }
 
 static void eval_psd_correctives(
-    float3 p, float3 hints, float pose[10], out float3 psd_delta, out float3 col0
+    float3 p, float3 hints, float4 p0, float4 p1, float2 p2, out float3 psd_delta, out float3 col0
 ) {
-    float inp[kPsdIn];
-    inp[0] = p.x; inp[1] = p.y; inp[2] = p.z;
-    inp[3] = hints.x; inp[4] = hints.y; inp[5] = hints.z;
-    [unroll] for (uint k = 0u; k < 10u; ++k) inp[6u + k] = pose[k];
+    float4 inp[4];
+    inp[0] = float4(p.x, p.y, p.z, hints.x);
+    inp[1] = float4(hints.y, hints.z, p0.x, p0.y);
+    inp[2] = float4(p0.z, p0.w, p1.x, p1.y);
+    inp[3] = float4(p1.z, p1.w, p2.x, p2.y);
 
-    float h0[kPsdH];
-    for (uint o = 0u; o < kPsdH; ++o) {
-        float acc = g_weights[kPsdB0 + o];
-        uint row = kPsdW0 + o * kPsdIn;
-        for (uint i = 0u; i < kPsdIn; ++i) acc += g_weights[row + i] * inp[i];
-        h0[o] = silu(acc);
+    float4 h0[8];
+    for (uint q = 0u; q < 8u; ++q) {
+        float4 v;
+        [unroll] for (uint c = 0u; c < 4u; ++c) {
+            uint o = q * 4u + c;
+            float acc = g_weights[kPsdB0 + o];
+            uint row = kPsdW0 + o * kPsdIn;
+            [unroll] for (uint i = 0u; i < 4u; ++i) acc += dot4_row(row + i * 4u, inp[i]);
+            v[c] = silu(acc);
+        }
+        h0[q] = v;
     }
 
-    float h1[kPsdH];
-    for (uint o = 0u; o < kPsdH; ++o) {
-        float acc = g_weights[kPsdB1 + o];
-        uint row = kPsdW1 + o * kPsdH;
-        for (uint i = 0u; i < kPsdH; ++i) acc += g_weights[row + i] * h0[i];
-        h1[o] = silu(acc) + h0[o];
+    float4 h1[8];
+    for (uint q = 0u; q < 8u; ++q) {
+        float4 v;
+        [unroll] for (uint c = 0u; c < 4u; ++c) {
+            uint o = q * 4u + c;
+            float acc = g_weights[kPsdB1 + o];
+            uint row = kPsdW1 + o * kPsdH;
+            [unroll] for (uint i = 0u; i < 8u; ++i) acc += dot4_row(row + i * 4u, h0[i]);
+            v[c] = silu(acc);
+        }
+        h1[q] = v + h0[q];
     }
 
-    float h2[kPsdH];
-    for (uint o = 0u; o < kPsdH; ++o) {
-        float acc = g_weights[kPsdB2 + o];
-        uint row = kPsdW2 + o * kPsdH;
-        for (uint i = 0u; i < kPsdH; ++i) acc += g_weights[row + i] * h1[i];
-        h2[o] = silu(acc) + h1[o];
+    for (uint q = 0u; q < 8u; ++q) {
+        float4 v;
+        [unroll] for (uint c = 0u; c < 4u; ++c) {
+            uint o = q * 4u + c;
+            float acc = g_weights[kPsdB2 + o];
+            uint row = kPsdW2 + o * kPsdH;
+            [unroll] for (uint i = 0u; i < 8u; ++i) acc += dot4_row(row + i * 4u, h1[i]);
+            v[c] = silu(acc);
+        }
+        h0[q] = v + h1[q];
     }
 
     float out6[kPsdOut];
     [unroll] for (uint o = 0u; o < kPsdOut; ++o) {
         float acc = g_weights[kPsdB3 + o];
         uint row = kPsdW3 + o * kPsdH;
-        for (uint i = 0u; i < kPsdH; ++i) acc += g_weights[row + i] * h2[i];
+        [unroll] for (uint i = 0u; i < 8u; ++i) acc += dot4_row(row + i * 4u, h0[i]);
         out6[o] = acc;
     }
     psd_delta = float3(out6[0], out6[1], out6[2]);
@@ -168,7 +204,7 @@ static float3x3 skin_rot3(float4x4 m) {
 }
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(128, 1, 1)]
 void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
     uint vid = tid.x;
     if (vid >= u_eval.num_verts) return;
@@ -177,19 +213,12 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
     float3 p_canon = v.pos_u.xyz;
     float3 n_canon = normalize(v.nrm_v.xyz + float3(0.0f, 1e-6f, 0.0f));
 
-    // 1. Fauna-ShapeDNA-MLP (canonical morph delta + analytic species scale dna[0])
     float3 p_shaped = p_canon;
     float sp_scale = max(u_eval.dna0.x, 0.05f);
     if (u_eval.enable_shape_dna != 0u) {
-        float dna[12] = {
-            u_eval.dna0.x, u_eval.dna0.y, u_eval.dna0.z, u_eval.dna0.w,
-            u_eval.dna1.x, u_eval.dna1.y, u_eval.dna1.z, u_eval.dna1.w,
-            u_eval.dna2.x, u_eval.dna2.y, u_eval.dna2.z, u_eval.dna2.w
-        };
-        p_shaped = p_canon + eval_shape_dna(p_canon, dna);
+        p_shaped = p_canon + eval_shape_dna(p_canon, v.region_mask, u_eval.dna0, u_eval.dna1, u_eval.dna2);
     }
 
-    // 2. 4-Bone Linear Blend Skinning (48-bone skeleton in canonical space, then species scale)
     float3 p_pose = p_shaped;
     float3 n_pose = n_canon;
     if (u_eval.enable_skinning != 0u) {
@@ -202,18 +231,11 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
         n_pose = normalize(mul(skin_rot3(m_lbs), n_canon) + float3(0.0f, 1e-6f, 0.0f));
     }
 
-    // 3. Fauna-PSD-Correctives-MLP (axilla volume + muscle + jiggle + hackle piloerection)
     float3 col0 = float3(0.0f, 0.0f, 0.0f);
     float psd_mag = 0.0f;
     if (u_eval.enable_psd != 0u) {
-        float pose[10] = {
-            u_eval.pose0.x, u_eval.pose0.y, u_eval.pose0.z, u_eval.pose0.w,
-            u_eval.pose1.x, u_eval.pose1.y, u_eval.pose1.z, u_eval.pose1.w,
-            u_eval.pose2.x, u_eval.pose2.y
-        };
-        float3 d_psd;
-        float3 c_raw;
-        eval_psd_correctives(p_canon, v.zone_prim.xyz, pose, d_psd, c_raw);
+        float3 d_psd, c_raw;
+        eval_psd_correctives(p_canon, v.zone_prim.xyz, u_eval.pose0, u_eval.pose1, u_eval.pose2.xy, d_psd, c_raw);
         float p_scale = u_eval.pose2.z * u_eval.psd_gains.x;
         float3 d_scaled = d_psd * p_scale;
         p_pose += d_scaled;

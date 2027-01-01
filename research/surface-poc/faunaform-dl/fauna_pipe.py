@@ -29,6 +29,7 @@ STYLE_TO_ID: Dict[str, int] = {
     "rooster_hero": 0,
     "hen_barred": 1,
     "chick_down": 2,
+    "juvenile_buff": 3,
 }
 
 _KV_RE = re.compile(
@@ -214,8 +215,13 @@ def parse_fauna_pipe(path: Path, mat_catalog_root: Path | None = None) -> FaunaR
 
 
 def load_all_recipes(recipes_dir: Path, mat_catalog_root: Path | None = None) -> List[FaunaRecipe]:
-    """Load rooster, hen, and chick recipes in deterministic order."""
-    order = ("rooster.fauna.pipe", "hen.fauna.pipe", "chick.fauna.pipe")
+    """Load rooster, hen, chick, and juvenile recipes in deterministic order."""
+    order = (
+        "rooster.fauna.pipe",
+        "hen.fauna.pipe",
+        "chick.fauna.pipe",
+        "juvenile.fauna.pipe",
+    )
     out: List[FaunaRecipe] = []
     for name in order:
         p = recipes_dir / name
