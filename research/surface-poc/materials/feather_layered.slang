@@ -108,32 +108,32 @@ static FlSample fl_eval_single_feather(float2 p_iso, int2 cell_id, uint seed) {
     float barb_slope = lerp(1.55f, 2.05f, r0.y) + 0.20f * u_n;
     float barb_s     = v_c * f_len - au * barb_slope;
 
-    // Ultra-fine aperiodic silky micro-barbs (smooth 1D noise -> zero stepped border artifacts!)
+    // Ultra-fine aperiodic silky micro-barbs (broad frequency spread crushes directional FFT peaks)
     int   b_key     = cell_id.x * 37 + cell_id.y * 13 + ((sgn_u > 0.0f) ? 5 : 0);
-    float barb_freq = lerp(34.0f, 64.0f, r2.y);
+    float barb_freq = lerp(24.0f, 74.0f, r2.y);
     float b_coord   = barb_s * barb_freq + r1.x * 19.0f;
     float b_n1      = fl_barb_noise1d(b_coord, b_key, seed + 251u);
     float b_n2      = fl_barb_noise1d(b_coord * 1.93f + 4.7f, b_key, seed + 283u);
     float b_n3      = fl_barb_noise1d(b_coord * 3.31f + 9.3f, b_key, seed + 331u);
-    float clump_v   = fl_barb_noise1d(barb_s * lerp(6.0f, 13.0f, r0.y) + r2.x * 7.0f, cell_id.x * 19 + cell_id.y, seed + 307u);
+    float clump_v   = fl_barb_noise1d(barb_s * lerp(5.0f, 15.0f, r0.y) + r2.x * 7.0f, cell_id.x * 19 + cell_id.y, seed + 307u);
     float barb_ridge = saturate(b_n1 * 0.44f + b_n2 * 0.26f + b_n3 * 0.14f + clump_v * 0.16f);
 
-    // Progressive silky micro-barb dissolution at margins & tips (kills paper-leaf cutout & spikes!)
-    float margin_env = smoothstep(0.44f, 0.98f, u_n);
-    float tip_env    = smoothstep(0.38f, 0.95f, v_c);
-    float fringe_w   = saturate(margin_env * 0.62f + tip_env * 0.52f);
-    float barb_len_j = (b_n1 * 0.54f + clump_v * 0.30f + b_n2 * 0.16f - 0.48f) * 0.068f * fringe_w;
-    float barb_gap   = smoothstep(0.44f, 0.14f, b_n1 * 0.56f + clump_v * 0.44f) * margin_env * smoothstep(0.24f, 0.86f, v_c);
+    // Progressive silky micro-barb dissolution at margins & tips (integrated, zero spiky cutouts)
+    float margin_env = smoothstep(0.48f, 0.98f, u_n);
+    float tip_env    = smoothstep(0.42f, 0.95f, v_c);
+    float fringe_w   = saturate(margin_env * 0.58f + tip_env * 0.50f);
+    float barb_len_j = (b_n1 * 0.54f + clump_v * 0.30f + b_n2 * 0.16f - 0.48f) * 0.038f * fringe_w;
+    float barb_gap   = smoothstep(0.40f, 0.12f, b_n1 * 0.56f + clump_v * 0.44f) * margin_env * smoothstep(0.28f, 0.88f, v_c);
 
-    float eff_w   = max(0.006f, half_w * (1.0f - barb_gap * 0.24f) + barb_len_j);
+    float eff_w   = max(0.007f, half_w * (1.0f - barb_gap * 0.18f) + barb_len_j);
     float sdf_lat = au - eff_w;
     float sdf_tip = max(-v, v - 1.0f) * f_len * 0.50f;
     float sdf     = max(sdf_lat, sdf_tip);
 
     // Smooth feathery alpha falloff so edges melt organically into lower layers
-    float aa_w = lerp(0.022f, 0.048f, fringe_w);
-    float mask = 1.0f - smoothstep(-aa_w, aa_w * 0.78f, sdf);
-    mask *= saturate(1.0f - barb_gap * smoothstep(0.56f, 0.98f, u_n) * 0.44f);
+    float aa_w = lerp(0.026f, 0.056f, fringe_w);
+    float mask = 1.0f - smoothstep(-aa_w, aa_w * 0.82f, sdf);
+    mask *= saturate(1.0f - barb_gap * smoothstep(0.60f, 0.98f, u_n) * 0.32f);
     o.sdf_edge = sdf;
     o.mask = mask;
     if (mask <= 1e-4f) return o;
@@ -217,29 +217,31 @@ static MaterialEvalOut fl_eval_core(float2 uv01, float2 flow_dir, MaterialEcoTra
 
             FlSample cand = fl_eval_single_feather(p_iso, cid, seed);
 
-            // Soft Contact AO cast onto lower layers tucked under this feather's overhang
+            // Rich 3D Contact AO cast onto lower layers tucked under this feather's overhang
             if (cand.sdf_edge > -0.03f && cand.sdf_edge < 0.26f) {
                 float prox  = 1.0f - smoothstep(-0.01f, 0.24f, cand.sdf_edge);
                 float dir_w = saturate(0.54f + 0.46f * saturate(p_iso.y * 0.58f));
-                float sh    = prox * dir_w * 0.86f;
-                acc_ao    *= (1.0f - sh * 0.78f);
-                acc_cav    = max(acc_cav, sh * 0.88f);
-                acc_alb   *= (1.0f - sh * 0.44f);
-                acc_rough  = lerp(acc_rough, 0.91f, sh * 0.52f);
+                float sh    = prox * dir_w * 0.82f;
+                acc_ao    *= (1.0f - sh * 0.76f);
+                acc_cav    = max(acc_cav, sh * 0.86f);
+                acc_alb   *= (1.0f - sh * 0.38f);
+                acc_rough  = lerp(acc_rough, 0.91f, sh * 0.50f);
             }
 
             if (cand.mask > 1e-3f) {
-                // Natural deep auburn / mahogany / copper melanin (ZERO neon-orange / yellow border!)
-                float tone_mix = saturate(cand.tone_id * 0.62f + patch_n * 0.38f);
+                // Natural multi-tone plumage: deep mahogany base, warm tawny mid-vane, pale buff-gold barbs & dark barring
+                float tone_mix = saturate(cand.tone_id * 0.60f + patch_n * 0.40f);
                 float v_g      = cand.v_norm;
+                float bar_band = smoothstep(0.35f, 0.78f, sin(v_g * 14.0f + cand.tone_id * 6.28f) * 0.5f + 0.5f);
 
-                float3 base_dark  = float3(0.018f, 0.006f, 0.003f);
-                float3 mid_auburn = lerp(float3(0.110f, 0.026f, 0.006f), float3(0.245f, 0.070f, 0.012f), tone_mix);
-                float3 tip_copper = lerp(float3(0.240f, 0.088f, 0.015f), float3(0.455f, 0.190f, 0.030f), tone_mix);
-                float3 quill_col  = lerp(float3(0.032f, 0.012f, 0.004f), float3(0.310f, 0.140f, 0.028f), smoothstep(0.14f, 0.86f, v_g));
+                float3 base_dark  = float3(0.018f, 0.008f, 0.004f);
+                float3 mid_auburn = lerp(float3(0.095f, 0.034f, 0.011f), float3(0.265f, 0.115f, 0.032f), tone_mix);
+                float3 tip_copper = lerp(float3(0.255f, 0.125f, 0.038f), float3(0.510f, 0.295f, 0.095f), tone_mix);
+                float3 quill_col  = lerp(float3(0.030f, 0.014f, 0.006f), float3(0.360f, 0.215f, 0.075f), smoothstep(0.14f, 0.86f, v_g));
 
                 float3 f_col = lerp(base_dark, mid_auburn, smoothstep(0.06f, 0.52f, v_g));
-                f_col = lerp(f_col, tip_copper, smoothstep(0.50f, 0.95f, v_g) * lerp(0.55f, 1.0f, cand.barb_ridge));
+                f_col = lerp(f_col, tip_copper, smoothstep(0.48f, 0.95f, v_g) * lerp(0.55f, 1.0f, cand.barb_ridge));
+                f_col *= lerp(0.68f, 1.12f, bar_band);
 
                 // Glossy obsidian-emerald dark covert accents (~14% of feathers)
                 float dark_mix = smoothstep(0.84f, 0.96f, cand.dark_id);
