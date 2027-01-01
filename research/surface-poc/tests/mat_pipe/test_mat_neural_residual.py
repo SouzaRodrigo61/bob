@@ -63,7 +63,7 @@ class _Result(ctypes.Structure):
 class _EvalEP(ctypes.Structure):
     _fields_ = [
         ("args", ctypes.c_void_p),
-        ("nn_cb", ctypes.c_void_p),
+        ("nn_buf", _StructuredBuffer),
         ("queries", _StructuredBuffer),
         ("results", _StructuredBuffer),
     ]
@@ -137,7 +137,7 @@ class TestMatNeuralResidual(unittest.TestCase):
             wood_path = MAT_NEURAL_DIR / "weights" / "wood_oak_detail.mat.nn"
             blob = wood_path.read_bytes()
             bundle = mnf.unpack_mat_nn(blob)
-            cb_buf = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
+            cb_buf = (ctypes.c_uint32 * (len(blob) // 4)).from_buffer_copy(blob)
             qs = (_Query * 3)(
                 _Query(_Float4(0.25, 0.35, 0.1, 0.0), _Float4(0.35, 0.65, 0.2, 0.55)),
                 _Query(_Float4(0.25, 0.35, 0.1, 4.0), _Float4(0.35, 0.65, 0.2, 0.55)),
@@ -147,7 +147,7 @@ class TestMatNeuralResidual(unittest.TestCase):
             args = _EvalArgs(3, 0.85, 0.45, 0.15, 0.35, 0.0, 0.0, 0.0)
             ep = _EvalEP(
                 ctypes.cast(ctypes.byref(args), ctypes.c_void_p),
-                ctypes.cast(cb_buf, ctypes.c_void_p),
+                _StructuredBuffer(ctypes.cast(cb_buf, ctypes.c_void_p), len(blob) // 4),
                 _StructuredBuffer(ctypes.cast(qs, ctypes.c_void_p), 3),
                 _StructuredBuffer(ctypes.cast(rs, ctypes.c_void_p), 3),
             )

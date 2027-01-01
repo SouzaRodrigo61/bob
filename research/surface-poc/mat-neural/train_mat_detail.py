@@ -94,27 +94,35 @@ def _build_relief_dataset(
             ux, uy = u + py * (0.25 - py * py) * 0.32, v - px * (0.25 - px * px) * 0.32
             br, bg, bb, brough, bh, _ = base[idx]
             rr, rg, rb = ref_rgb[idx]
-            # Multiplicative non-periodic albedo residual (preserves dark crevice contrast, breaks FFT tiling)
+            # Expressive multi-scale DSLR residual: warm plank/brick tonal variation + organic pore/grit normal depth + micro-roughness breakup
             nb = (ref_rgb[y * grid_n + xm], ref_rgb[y * grid_n + xp], ref_rgb[ym * grid_n + x], ref_rgb[yp * grid_n + x])
             hp = tuple(ref_rgb[idx][c] - 0.25 * sum(p[c] for p in nb) for c in range(3))
-            da = tuple(max(-0.20, min(0.20, (hp[c] * 1.10 + (ref_rgb[idx][c] - (br, bg, bb)[c] - dc[c]) * 0.22) / max((br, bg, bb)[c], 0.12))) for c in range(3))
-            rgx, rgy = (ref_lum[y * grid_n + xp] - ref_lum[y * grid_n + xm]) * 2.8, (ref_lum[yp * grid_n + x] - ref_lum[ym * grid_n + x]) * 2.8
-            bgx, bgy = (base_lum[y * grid_n + xp] - base_lum[y * grid_n + xm]) * 1.6, (base_lum[yp * grid_n + x] - base_lum[ym * grid_n + x]) * 1.6
-            dnx, dny = max(-0.38, min(0.38, (rgx - bgx) * 0.65)), max(-0.38, min(0.38, (rgy - bgy) * 0.65))
+            is_brick = archetype == "brick"
+            da = tuple(max(-0.24, min(0.24, (hp[c] * (0.95 if is_brick else 1.45) + (ref_rgb[idx][c] - (br, bg, bb)[c] - dc[c]) * (0.18 if is_brick else 0.35)) / max((br, bg, bb)[c], 0.12))) for c in range(3))
+            rgx, rgy = (ref_lum[y * grid_n + xp] - ref_lum[y * grid_n + xm]) * 3.6, (ref_lum[yp * grid_n + x] - ref_lum[ym * grid_n + x]) * 3.6
+            bgx, bgy = (base_lum[y * grid_n + xp] - base_lum[y * grid_n + xm]) * 1.5, (base_lum[yp * grid_n + x] - base_lum[ym * grid_n + x]) * 1.5
+            g_sc = 0.28 if is_brick else 0.95
+            dnx, dny = max(-0.78, min(0.78, (rgx - bgx) * g_sc)), max(-0.78, min(0.78, (rgy - bgy) * g_sc))
             crevice = ref_lum[idx] - 0.25 * (ref_lum[y * grid_n + xm] + ref_lum[y * grid_n + xp] + ref_lum[ym * grid_n + x] + ref_lum[yp * grid_n + x])
-            d_rough = max(-0.12, min(0.12, (math.sqrt(rgx * rgx + rgy * rgy) * 0.18 - 0.03) - 0.12 * crevice))
-            d_ao = max(-0.16, min(0.16, crevice * 1.45))
+            if is_brick: crevice = max(-0.05, min(0.05, crevice))
+            d_rough = max(-0.19, min(0.19, (math.sqrt(rgx * rgx + rgy * rgy) * (0.12 if is_brick else 0.24) - 0.04) - 0.18 * crevice))
+            d_ao = max(-0.24, min(0.24, crevice * (1.10 if is_brick else 1.95)))
             mip = 0.0 if rng.random() < 0.72 else rng.uniform(0.5, 4.0)
-            md, ipe, ipe_hi = math.exp(-mip * 0.45), 1.0 / (1.0 + mip * 0.45), 1.0 / (1.0 + mip * 0.90)
+            md = math.exp(-mip * 0.45)
+            ipe1, ipe2, ipe3 = 1.0 / (1.0 + mip * 0.35), 1.0 / (1.0 + mip * 0.65), 1.0 / (1.0 + mip * 1.05)
             xs.append([
-                math.sin(TWO_PI * 1.37 * (ux + 0.31 * uy)) * ipe, math.cos(TWO_PI * 1.37 * (ux + 0.31 * uy)) * ipe,
-                math.sin(TWO_PI * 3.73 * (uy - 0.27 * ux)) * ipe, math.cos(TWO_PI * 3.73 * (uy - 0.27 * ux)) * ipe,
-                math.sin(TWO_PI * 13.19 * (ux + 0.618 * uy)) * ipe_hi, math.cos(TWO_PI * 17.41 * (uy - 0.382 * ux)) * ipe_hi, bh, mat_id,
+                (ux - math.floor(ux)) * 2.0 - 1.0, (uy - math.floor(uy)) * 2.0 - 1.0,
+                math.sin(TWO_PI * 1.0 * ux) * ipe1, math.cos(TWO_PI * 1.0 * uy) * ipe1,
+                math.sin(TWO_PI * 2.0 * ux) * ipe1, math.cos(TWO_PI * 2.0 * uy) * ipe1,
+                math.sin(TWO_PI * 3.73 * (ux + 0.31 * uy)) * ipe2, math.cos(TWO_PI * 3.73 * (uy - 0.27 * ux)) * ipe2,
+                math.sin(TWO_PI * 7.19 * ux) * ipe2, math.cos(TWO_PI * 7.19 * uy) * ipe2,
+                math.sin(TWO_PI * 13.73 * (ux + 0.618 * uy)) * ipe3, math.cos(TWO_PI * 17.41 * (uy - 0.382 * ux)) * ipe3,
+                bh, min(2.0, mip * 0.25), mat_id, brough,
             ])
             ys.append([
-                _atanh_safe(da[0] * md / 0.22), _atanh_safe(da[1] * md / 0.22), _atanh_safe(da[2] * md / 0.22),
-                _atanh_safe(dnx * md / 0.42), _atanh_safe(dny * md / 0.42),
-                _atanh_safe(d_rough * md / 0.14), _atanh_safe(d_ao * md / 0.18),
+                _atanh_safe(da[0] * md / 0.28), _atanh_safe(da[1] * md / 0.28), _atanh_safe(da[2] * md / 0.28),
+                _atanh_safe(dnx * md / 0.85), _atanh_safe(dny * md / 0.85),
+                _atanh_safe(d_rough * md / 0.22), _atanh_safe(d_ao * md / 0.28),
             ])
     return xs, ys
 
@@ -270,9 +278,9 @@ def train_mat_detail(
         w_rel, l_rel0, l_rel1 = _train_mlp_numpy(rx, ry, RELIEF_SPEC, "siren", steps, lr, seed, siren_w0=siren_w0)
         w_opt, l_opt0, l_opt1 = _train_mlp_numpy(ox, oy, OPTICS_SPEC, "lrelu", steps, lr * 1.2, seed + 55)
     except ModuleNotFoundError:
-        backend, py_steps = "pure-python-adam", min(steps, 40)
-        w_rel, l_rel0, l_rel1 = _train_mlp_pure_python(rx, ry, RELIEF_SPEC, "siren", py_steps, lr, seed, siren_w0=siren_w0)
-        w_opt, l_opt0, l_opt1 = _train_mlp_pure_python(ox, oy, OPTICS_SPEC, "lrelu", py_steps, lr * 1.2, seed + 55)
+        backend, py_steps = "pure-python-adam", min(steps, 12)
+        w_rel, l_rel0, l_rel1 = _train_mlp_pure_python(rx[:256], ry[:256], RELIEF_SPEC, "siren", py_steps, lr, seed, siren_w0=siren_w0)
+        w_opt, l_opt0, l_opt1 = _train_mlp_pure_python(ox[:256], oy[:256], OPTICS_SPEC, "lrelu", py_steps, lr * 1.2, seed + 55)
     blob = pack_mat_nn(w_rel, w_opt, siren_w0=siren_w0, default_strength=default_strength, default_mip_fade=default_mip_fade, mat_id=mat_id)
     info = save_mat_nn(out_path, blob)
     info.update({
