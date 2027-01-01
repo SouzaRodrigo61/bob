@@ -216,14 +216,19 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
     float3 p_shaped = p_canon;
     float sp_scale = max(u_eval.dna0.x, 0.05f);
     if (u_eval.enable_shape_dna != 0u) {
-        float head_dy = (u_eval.dna0.w - 1.0f) * 0.22f + (u_eval.dna2.w - 1.0f) * 0.18f;
-        float3 d_rigid = float3(0.0f, head_dy, 0.0f);
+        float hen_p = saturate((1.0f - u_eval.dna2.y) * (1.0f - u_eval.dna2.z));
+        float head_dy = (u_eval.dna0.w - 1.0f) * 0.22f + (u_eval.dna2.w - 1.0f) * 0.18f - hen_p * 0.085f;
+        float head_dz = hen_p * 0.075f;
+        float3 d_rigid = float3(0.0f, head_dy, head_dz);
         if (v.region_mask.z > 0.5f) {
             p_shaped = p_canon + d_rigid;
+        } else if (v.region_mask.y > 0.08f) {
+            float w_ret = saturate(v.region_mask.y * (1.0f - u_eval.dna1.w) * 0.92f);
+            float3 wat_in = float3(0.0f, 1.265f, 0.435f) + d_rigid;
+            p_shaped = lerp(p_canon + d_rigid, wat_in, w_ret);
         } else {
             float3 d_mlp = eval_shape_dna(p_canon, v.region_mask, u_eval.dna0, u_eval.dna1, u_eval.dna2);
-            // Smooth blend into rigid head_dy on the face/socket so zero triangle step or pinch!
-            float face_w = smoothstep(1.24f, 1.33f, p_canon.y) * smoothstep(0.32f, 0.44f, p_canon.z)
+            float face_w = smoothstep(1.26f, 1.33f, p_canon.y) * smoothstep(0.34f, 0.44f, p_canon.z)
                          * (1.0f - saturate(v.region_mask.x + v.region_mask.y));
             p_shaped = p_canon + lerp(d_mlp, d_rigid, face_w);
         }

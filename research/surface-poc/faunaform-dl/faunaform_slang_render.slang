@@ -77,16 +77,10 @@ BgVSOut vs_studio_bg(uint vid : SV_VertexID) {
     return o;
 }
 
-// AgX-inspired filmic curve (smooth highlight rolloff, preserves natural feather saturation)
+// Filmic tone map preserving rich vascular crimson, burnished copper, and golden down chroma
 static float3 agx_tonemap(float3 x) {
-    float3 v = max(x, float3(0.0f));
-    // Soft AgX inset matrix to avoid neon clipping
-    float3 m = float3(
-        0.842479f * v.x + 0.078434f * v.y + 0.079224f * v.z,
-        0.042328f * v.x + 0.878469f * v.y + 0.079166f * v.z,
-        0.042376f * v.x + 0.078434f * v.y + 0.879143f * v.z
-    );
-    float3 c = (m * (2.51f * m + 0.03f)) / (m * (2.43f * m + 0.59f) + 0.14f);
+    float3 m = max(x, float3(0.0f));
+    float3 c = (m * (2.51f * m + 0.025f)) / (m * (2.43f * m + 0.55f) + 0.12f);
     return saturate(c);
 }
 
@@ -203,75 +197,73 @@ static MaterialEvalOut eval_avian_mat_pipe(
             return o;
         }
         MaterialEvalOut o = evalOrganicSkinPoresMode(uvs * 5.2f, 0.82f, seed + 29u);
-        float3 vasc = (style_id == 0u) ? float3(0.80f, 0.050f, 0.042f)
-                    : (style_id == 3u) ? float3(0.62f, 0.22f, 0.18f) : float3(0.64f, 0.11f, 0.09f);
-        out_albedo = saturate(vasc * (0.72f + 0.55f * o.albedo.x));
-        out_ao = lerp(0.52f, 1.0f, o.ao);
-        sss_amt = (style_id == 0u) ? 0.62f : 0.42f;
-        bump_gain = 0.32f;
+        float3 vasc = (style_id == 0u) ? float3(0.58f, 0.018f, 0.016f)
+                    : (style_id == 3u) ? float3(0.46f, 0.095f, 0.080f) : float3(0.50f, 0.045f, 0.038f);
+        out_albedo = saturate(vasc * (0.70f + 0.55f * o.albedo.x));
+        out_ao = lerp(0.44f, 1.0f, o.ao);
+        sss_amt = (style_id == 0u) ? 0.72f : 0.48f;
+        bump_gain = 0.34f;
         return o;
     }
 
-    // Chick (style_id == 2): 100% velvety golden-yellow natal down plumage
+    // Chick (style_id == 2): rich warm golden-sunshine natal down plumage
     if (style_id == 2u) {
-        MaterialEvalOut o = evalDownPlumageFlow(uvs * 12.0f, float2(0.0f, 1.0f), seed + 5u, 0.96f);
-        float crown_warm = smoothstep(0.55f, 1.32f, canon_p.y);
-        float3 base_gold = lerp(float3(0.76f, 0.50f, 0.09f), float3(0.98f, 0.76f, 0.18f), crown_warm * 0.55f + o.ao * 0.45f);
-        out_albedo = saturate(base_gold * lerp(0.86f, 1.06f, o.albedo.x));
-        out_ao = lerp(0.62f, 1.0f, o.ao);
+        MaterialEvalOut o = evalDownPlumageFlow(uvs * 14.0f, float2(0.0f, 1.0f), seed + 5u, 0.96f);
+        float crown_warm = smoothstep(0.45f, 1.32f, canon_p.y);
+        float3 base_gold = lerp(float3(0.68f, 0.39f, 0.04f), float3(0.98f, 0.70f, 0.09f), crown_warm * 0.55f + o.ao * 0.45f);
+        out_albedo = saturate(base_gold * lerp(0.84f, 1.08f, o.albedo.x));
+        out_ao = lerp(0.56f, 1.0f, o.ao);
         o.roughness = clamp(o.roughness + 0.14f, 0.62f, 0.90f);
-        sss_amt = 0.32f;
-        bump_gain = 0.14f;
+        sss_amt = 0.42f;
+        bump_gain = 0.18f;
         return o;
     }
 
-    // Juvenile (style_id == 3, age=0.5): transitional warm buff-ginger speckled adolescent plumage
+    // Juvenile (style_id == 3, age=0.5): warm buff-ginger speckled adolescent plumage
     if (style_id == 3u) {
         MaterialEvalOut o = evalFeatherLayeredFlow(uvs * 11.0f, float2(0.0f, 1.0f), seed + 17u, 0.03f);
         float back_warm = smoothstep(0.65f, 1.25f, canon_p.y);
-        float3 juv_col = lerp(float3(0.36f, 0.22f, 0.10f), float3(0.74f, 0.48f, 0.20f), saturate(o.albedo.x * 1.45f) * 0.65f + back_warm * 0.35f);
+        float3 juv_col = lerp(float3(0.24f, 0.13f, 0.05f), float3(0.64f, 0.38f, 0.13f), saturate(o.albedo.x * 1.45f) * 0.65f + back_warm * 0.35f);
         out_albedo = juv_col;
-        out_ao = lerp(0.52f, 1.0f, o.ao);
+        out_ao = lerp(0.48f, 1.0f, o.ao);
         o.roughness = clamp(o.roughness + 0.06f, 0.48f, 0.84f);
         bump_gain = 0.18f;
         return o;
     }
 
-    // Hen (style_id == 1): fine dense chestnut-hazelnut caipira hen plumage (NO giant triangles!)
+    // Hen (style_id == 1): rich mahogany-chestnut & hazelnut caipira hen plumage
     if (style_id == 1u) {
         if (prim_id == 1u || prim_id == 4u) {
             MaterialEvalOut o = evalAvianFlightStyle(uvs * 7.5f, float2(0.0f, 1.0f), 0u, seed + 7u);
-            float3 warm_brn = lerp(float3(0.14f, 0.07f, 0.035f), float3(0.42f, 0.21f, 0.10f), saturate(o.albedo.x * 1.45f));
+            float3 warm_brn = lerp(float3(0.09f, 0.038f, 0.016f), float3(0.36f, 0.15f, 0.055f), saturate(o.albedo.x * 1.45f));
             out_albedo = warm_brn;
-            out_ao = lerp(0.45f, 1.0f, o.ao);
-            bump_gain = 0.22f;
+            out_ao = lerp(0.40f, 1.0f, o.ao);
+            bump_gain = 0.24f;
             return o;
         }
         MaterialEvalOut o = evalFeatherLayeredFlow(uvs * 10.5f, float2(0.0f, 1.0f), seed + 13u, 0.05f);
-        float neck_gold = smoothstep(0.98f, 1.30f, canon_p.y);
-        float3 hen_body = lerp(float3(0.18f, 0.085f, 0.040f), float3(0.44f, 0.21f, 0.095f), saturate(o.albedo.x * 1.6f));
-        float3 hen_neck = lerp(float3(0.38f, 0.18f, 0.065f), float3(0.64f, 0.34f, 0.13f), saturate(o.albedo.x * 1.5f));
+        float neck_gold = smoothstep(0.96f, 1.28f, canon_p.y);
+        float3 hen_body = lerp(float3(0.11f, 0.042f, 0.016f), float3(0.38f, 0.155f, 0.055f), saturate(o.albedo.x * 1.6f));
+        float3 hen_neck = lerp(float3(0.28f, 0.11f, 0.032f), float3(0.58f, 0.28f, 0.082f), saturate(o.albedo.x * 1.5f));
         out_albedo = lerp(hen_body, hen_neck, neck_gold);
-        out_ao = lerp(0.48f, 1.0f, o.ao);
-        bump_gain = 0.20f;
-        return o;
-    }
-
-    // Adult Rooster (style_id == 0): 1:1 Rooster Hero palette (fine silky micro-barbs, NO tiger stripes!)
-    if (prim_id == 1u || prim_id == 4u) {
-        bool is_tail = (canon_p.z < -0.14f);
-        MaterialEvalOut o = evalAvianFlightStyle(uvs * 8.0f, float2(0.0f, 1.0f), 1u, seed + 3u);
-        // Deep obsidian-black melanin base + subtle emerald-green (tail) / petrol-blue (wing bar) sheen
-        float barb_l = saturate(dot(o.albedo, float3(0.33f)) * 2.2f);
-        out_albedo = is_tail
-            ? lerp(float3(0.015f, 0.022f, 0.020f), float3(0.040f, 0.085f, 0.068f), barb_l)
-            : lerp(float3(0.018f, 0.026f, 0.042f), float3(0.048f, 0.088f, 0.128f), barb_l);
-        irid_amt = is_tail ? 0.36f : 0.28f;
-        out_ao = lerp(0.42f, 1.0f, o.ao);
+        out_ao = lerp(0.44f, 1.0f, o.ao);
         bump_gain = 0.22f;
         return o;
     }
-    // Neck hackles, mantle & saddle vs velvety obsidian-black chest/thighs (organic smooth transition!)
+
+    // Adult Rooster (style_id == 0): deep obsidian chest + rich burnished copper-amber hackles
+    if (prim_id == 1u || prim_id == 4u) {
+        bool is_tail = (canon_p.z < -0.14f);
+        MaterialEvalOut o = evalAvianFlightStyle(uvs * 8.0f, float2(0.0f, 1.0f), 1u, seed + 3u);
+        float barb_l = saturate(dot(o.albedo, float3(0.33f)) * 2.2f);
+        out_albedo = is_tail
+            ? lerp(float3(0.010f, 0.016f, 0.015f), float3(0.032f, 0.075f, 0.058f), barb_l)
+            : lerp(float3(0.012f, 0.018f, 0.034f), float3(0.038f, 0.076f, 0.118f), barb_l);
+        irid_amt = is_tail ? 0.42f : 0.32f;
+        out_ao = lerp(0.38f, 1.0f, o.ao);
+        bump_gain = 0.24f;
+        return o;
+    }
     MaterialEvalOut o = evalAvianHackleState(uvs * 11.5f, float2(0.0f, 1.0f), pilo, seed);
     float org_n = (mk_fbm_tile(frac(canon_p.yz * 2.8f), int2(6, 6), 3, 0.55f, 77u) - 0.5f) * 0.14f;
     float hackle_zone = smoothstep(0.94f, 1.18f, canon_p.y + org_n);
@@ -279,10 +271,10 @@ static MaterialEvalOut eval_avian_mat_pipe(
     float copper_mask = saturate(max(hackle_zone, saddle_zone * 0.85f));
 
     float micro_v = saturate(dot(o.albedo, float3(0.45f, 0.35f, 0.20f)) * 1.65f);
-    float3 obsidian_chest = lerp(float3(0.020f, 0.018f, 0.019f), float3(0.068f, 0.052f, 0.042f), micro_v);
-    float3 copper_hackle  = lerp(float3(0.28f, 0.095f, 0.022f), float3(0.82f, 0.42f, 0.12f), micro_v);
+    float3 obsidian_chest = lerp(float3(0.012f, 0.011f, 0.012f), float3(0.048f, 0.035f, 0.026f), micro_v);
+    float3 copper_hackle  = lerp(float3(0.18f, 0.046f, 0.008f), float3(0.76f, 0.32f, 0.055f), micro_v);
     out_albedo = lerp(obsidian_chest, copper_hackle, copper_mask);
-    out_ao = lerp(0.46f, 1.0f, o.ao);
+    out_ao = lerp(0.42f, 1.0f, o.ao);
     bump_gain = 0.24f;
     return o;
 }
@@ -354,19 +346,23 @@ float4 fs_fauna_slang(VSOut i) : SV_Target0 {
         ? aft_iridescence_sheen(ndv, T_barb, H_k, rough, irid_amt) * (0.42f + 0.58f * ndl_k)
         : float3(0.0f);
 
+    // GroomLight Residual multi-scattering bounce (enriches keratin/feather chroma in midtones)
+    float3 groom_ms = albedo * albedo * float3(1.18f, 0.92f, 0.65f) * (0.35f + 0.65f * ndl_k) * 0.55f;
     float wrap_l = saturate((dot(Np, L_key) + 0.45f) / 1.45f);
-    float3 sss_col = albedo * float3(1.05f, 0.28f, 0.16f) * wrap_l * sss_amt * 0.50f;
+    float3 sss_tint = (prim_id == 2u) ? float3(1.05f, 0.10f, 0.06f) : float3(1.08f, 0.68f, 0.18f);
+    float3 sss_col = albedo * sss_tint * wrap_l * sss_amt * 0.58f;
 
-    float rim = pow(1.0f - ndv, 3.0f) * saturate(dot(Np, L_rim) * 0.55f + 0.45f);
-    float3 sky_ibl = lerp(float3(0.24f, 0.20f, 0.16f), float3(0.32f, 0.34f, 0.38f), Np.y * 0.5f + 0.5f)
+    float rim = pow(1.0f - ndv, 2.8f) * saturate(dot(Np, L_rim) * 0.55f + 0.45f);
+    float3 sky_ibl = lerp(float3(0.18f, 0.15f, 0.12f), float3(0.26f, 0.28f, 0.32f), Np.y * 0.5f + 0.5f)
                    * u_ren.fill_dir_amb.w;
 
-    float3 lit = albedo * (float3(1.10f, 1.02f, 0.90f) * ndl_k * u_ren.light_dir_sun.w
-                         + float3(0.72f, 0.78f, 0.88f) * ndl_f * 0.40f
+    float3 lit = albedo * (float3(1.12f, 1.02f, 0.88f) * ndl_k * u_ren.light_dir_sun.w
+                         + float3(0.68f, 0.74f, 0.84f) * ndl_f * 0.34f
                          + sky_ibl) * ao
+               + groom_ms * ao
                + spec_k * u_ren.light_dir_sun.w
                + sheen_col + irid_col + sss_col
-               + (albedo * 0.35f + float3(0.22f, 0.20f, 0.17f)) * rim * 0.38f;
+               + (albedo * 0.45f + float3(0.20f, 0.17f, 0.12f)) * rim * 0.36f;
 
     // Viz mode 1: subtle (<18% opacity) PSD contour tint so full realistic plumage stays 100% visible!
     if (u_ren.viz_params.x > 0.5f && u_ren.viz_params.x < 1.5f) {
@@ -380,4 +376,57 @@ float4 fs_fauna_slang(VSOut i) : SV_Target0 {
     }
 
     return float4(pow(agx_tonemap(lit * u_ren.cam_pos_exp.w), 1.0f / 2.2f), 1.0f);
+}
+
+// =============================================================================
+// Volumetric Down Shells (20-layer instanced soft fuzz for avian_chick_base, 0 PNG!)
+// =============================================================================
+struct ShellVSOut {
+    float4 sv_pos   : SV_Position;
+    float3 world_p  : TEXCOORD0;
+    float3 world_n  : TEXCOORD1;
+    float2 uv       : TEXCOORD2;
+    float  layer_t  : TEXCOORD3;
+    float  prim_id  : TEXCOORD4;
+};
+
+[shader("vertex")]
+ShellVSOut vs_down_shell(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    DeformedVert v = g_verts[vid];
+    float t = (float(iid) + 1.0f) / 20.0f;
+    float is_down = (v.color0_prim.w < 0.5f) ? 1.0f : 0.0f;
+    float3 n = normalize(v.nrm_v.xyz + float3(0.0f, 1e-6f, 0.0f));
+    float3 p = v.pos_u.xyz + n * (t * 0.0115f * is_down) + float3(0.0f, -0.0022f * t * t * is_down, 0.0f);
+    ShellVSOut o;
+    o.sv_pos  = mul(u_ren.view_proj, float4(p, 1.0f));
+    o.world_p = p;
+    o.world_n = n;
+    o.uv      = float2(v.pos_u.w, v.nrm_v.w);
+    o.layer_t = t;
+    o.prim_id = v.color0_prim.w;
+    return o;
+}
+
+[shader("fragment")]
+float4 fs_down_shell(ShellVSOut i) : SV_Target0 {
+    if (i.prim_id > 0.5f) discard;
+    float t = i.layer_t;
+    float2 uv_f = frac(i.uv * float2(26.0f, 22.0f) + float2(t * 0.08f, -t * 0.14f));
+    float n1 = mk_fbm_tile(uv_f, int2(10, 10), 3, 0.58f, 311u);
+    float n2 = mk_vnoise_tile(frac(i.uv * 68.0f), int2(16, 16), 509u);
+    float tuft = saturate(n1 * 0.65f + n2 * 0.35f);
+    float alpha = smoothstep(t * 0.78f, t * 0.78f + 0.24f, tuft) * (1.0f - t * 0.62f) * 0.52f;
+    if (alpha < 0.02f) discard;
+
+    float3 N = normalize(i.world_n);
+    float3 V = normalize(u_ren.cam_pos_exp.xyz - i.world_p);
+    float3 L = normalize(u_ren.light_dir_sun.xyz);
+    float ndl = saturate(dot(N, L) * 0.65f + 0.35f);
+    float rim = pow(1.0f - saturate(dot(N, V)), 2.2f);
+    float3 root_c = float3(0.72f, 0.44f, 0.05f);
+    float3 tip_c  = float3(1.00f, 0.80f, 0.18f);
+    float3 col = lerp(root_c, tip_c, t * 0.75f + tuft * 0.25f)
+               * (ndl * 1.15f + 0.32f)
+               + float3(1.00f, 0.78f, 0.22f) * rim * (0.45f + 0.55f * t);
+    return float4(pow(agx_tonemap(col * u_ren.cam_pos_exp.w), 1.0f / 2.2f), alpha);
 }

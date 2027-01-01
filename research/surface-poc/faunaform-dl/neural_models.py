@@ -83,8 +83,8 @@ def compute_region_masks(
     m_comb = np.clip(np.maximum(comb_b * 3.0, comb_g), 0.0, 1.0)
 
     wat_b = _bone_w(("wattle_l", "wattle_r"))
-    wat_g = _smoothstep(1.13, 1.19, y) * _smoothstep(1.305, 1.265, y) * _smoothstep(0.45, 0.50, z) * _smoothstep(0.575, 0.545, z) * (prim_ids == 2)
-    m_wattle = np.clip(np.maximum(wat_b * 2.0 * _smoothstep(1.315, 1.285, y), wat_g), 0.0, 1.0)
+    wat_g = _smoothstep(1.14, 1.18, y) * _smoothstep(1.330, 1.295, y) * _smoothstep(0.46, 0.51, z) * (prim_ids == 2)
+    m_wattle = np.clip(np.maximum(wat_b * 2.5 * _smoothstep(1.335, 1.305, y), wat_g), 0.0, 1.0)
 
     eye_b = _bone_w(("eye_l", "eye_r"))
     m_eye = np.clip(np.maximum(eye_b, (prim_ids == 3).astype(np.float32)), 0.0, 1.0)
@@ -142,15 +142,17 @@ def shape_dna_ground_truth(
 
     # 1. Clean vertical comb retraction toward crown base (ZERO stretched triangles on Hen/Juvenile!)
     comb_drop = np.clip(y - 1.445, 0.0, 0.20)
-    p[:, 1] -= m_comb * (1.0 - comb_s) * comb_drop * 0.72
-    p[:, 0] -= m_comb * (1.0 - comb_s) * x * 0.30
+    p[:, 1] -= m_comb * (1.0 - comb_s) * comb_drop * 0.78
+    p[:, 0] -= m_comb * (1.0 - comb_s) * x * 0.35
 
-    # 2. Clean wattle shrinking gently back/inward under the jaw (NEVER crosses beak!)
-    wat_root = np.array([0.0, 1.285, 0.485], dtype=np.float32)
-    p = p + m_wattle[:, None] * (1.0 - wattle_s) * (wat_root - p) * np.array([0.45, 0.48, 0.52], dtype=np.float32)
+    # 2. Clean inward/backward wattle retraction into inner throat core (ZERO red flap under beak!)
+    wat_core = np.array([0.0, 1.275, 0.450], dtype=np.float32)
+    p = p + m_wattle[:, None] * (1.0 - wattle_s) * (wat_core - p) * np.array([0.82, 0.75, 0.88], dtype=np.float32)
 
-    # 3. Rigid head + eye + beak translation (100% rigid eye spheres — NEVER drifts onto comb!)
-    head_dy = (neck_l - 1.0) * 0.22 + (leg_l - 1.0) * 0.18
+    # 3. Authentic horizontal hen/juvenile posture (lower rounded back, soft lower chest, slender S-neck)
+    hen_posture = float(np.clip((1.0 - tail_a) * (1.0 - spur_s), 0.0, 1.0))
+    head_dy = (neck_l - 1.0) * 0.22 + (leg_l - 1.0) * 0.18 - hen_posture * 0.085
+    head_dz = hen_posture * 0.075
     face_rigid = np.clip(np.maximum(m_eye, _smoothstep(1.26, 1.32, y) * _smoothstep(0.36, 0.44, z) * (1.0 - m_comb) * (1.0 - m_wattle)), 0.0, 1.0)
 
     # 4. Compact tail retraction (compact fan for Hen & Juvenile, ZERO rooster sickles!)
@@ -162,17 +164,22 @@ def shape_dna_ground_truth(
     spur_m = _smoothstep(0.11, 0.16, y) * _smoothstep(0.35, 0.28, y) * _smoothstep(0.20, 0.12, z) * (prim_ids == 2)
     p[:, 2] += spur_m * (1.0 - spur_s) * np.clip(0.14 - z, 0.0, 0.10) * 0.90
 
-    # 6. Rounded hen/juvenile torso (smooth horizontal back & fuller belly)
+    # 6. Rounded horizontal hen torso (lower fuller belly, slightly slender S-curved neck)
     body_m = _smoothstep(0.38, 0.60, y) * _smoothstep(1.22, 1.04, y) * (1.0 - m_tail * 0.8)
-    p[:, 0] += body_m * compact * (0.28 * x)
-    p[:, 2] += body_m * compact * (-0.10 * (z - 0.14))
-    p[:, 1] += body_m * chest * (-0.055 * _smoothstep(0.94, 0.58, y))
+    p[:, 0] += body_m * compact * (0.30 * x)
+    p[:, 2] += body_m * compact * (-0.08 * (z - 0.14))
+    p[:, 1] += body_m * chest * (-0.075 * _smoothstep(0.96, 0.56, y))
+    # Slender S-curved neck (narrows thick rooster hackle collar into graceful hen neck)
+    neck_slender = _smoothstep(0.92, 1.08, y) * _smoothstep(1.30, 1.18, y) * (1.0 - m_tail)
+    p[:, 0] -= neck_slender * hen_posture * (0.16 * x)
 
-    # 7. Smooth neck & leg height shift (rigidly matched on eyes + beak + skull!)
-    neck_t = _smoothstep(0.88, 1.28, y)
+    # 7. Smooth posture pitch & height shift (rigidly matched on eyes + beak + skull!)
+    neck_t = _smoothstep(0.84, 1.28, y)
     leg_t = _smoothstep(0.07, 0.50, y)
-    body_dy = neck_t * (neck_l - 1.0) * 0.22 + leg_t * (leg_l - 1.0) * 0.18
+    body_dy = neck_t * ((neck_l - 1.0) * 0.22 - hen_posture * 0.085) + leg_t * (leg_l - 1.0) * 0.18
+    body_dz = _smoothstep(0.72, 1.26, y) * head_dz
     p[:, 1] += body_dy * (1.0 - face_rigid) + head_dy * face_rigid
+    p[:, 2] += body_dz * (1.0 - face_rigid) + head_dz * face_rigid
     p[:, 1] = np.maximum(p[:, 1], 0.0)
 
     delta_xyz = (p - pos).astype(np.float32)

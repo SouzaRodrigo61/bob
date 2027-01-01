@@ -100,8 +100,8 @@ struct RenderCtx {
     id<MTLDevice> dev;
     id<MTLCommandQueue> q;
     id<MTLComputePipelineState> cps;
-    id<MTLRenderPipelineState> bg_pso, mesh_pso;
-    id<MTLDepthStencilState> dss;
+    id<MTLRenderPipelineState> bg_pso, mesh_pso, shell_pso;
+    id<MTLDepthStencilState> dss, dss_ro;
     id<MTLBuffer> in_v, w_buf, s_idl, s_atk, idx_buf, chick_v, chick_idx;
     uint32_t num_verts, num_indices, chick_verts, chick_indices;
     const std::vector<SpeciesSceneSpec>* specs;
@@ -201,8 +201,8 @@ static std::vector<uint8_t> render_buffer(
         const auto& dr = draws[i];
         const auto& sp = (*rc.specs)[dr.species_idx];
         RenderUniformsGPU ru = bg_u;
-        ru.light_dir_sun  = simd::make_float4(0.62f, 0.74f, 0.44f, 1.80f);
-        ru.fill_dir_amb   = simd::make_float4(-0.62f, 0.36f, 0.54f, 0.92f);
+        ru.light_dir_sun  = simd::make_float4(0.62f, 0.74f, 0.44f, 1.95f);
+        ru.fill_dir_amb   = simd::make_float4(-0.62f, 0.36f, 0.54f, 0.56f);
         ru.mat_tint_scale = sp.mat_tint_scale;
         ru.optics_params  = sp.optics_params;
         ru.viz_params     = simd::make_float4(dr.viz_mode, ground_y, dr.world_x, 0.5f);
@@ -215,6 +215,19 @@ static std::vector<uint8_t> render_buffer(
                         indexType:MTLIndexTypeUInt32
                       indexBuffer:(dr.use_chick_base ? rc.chick_idx : rc.idx_buf)
                 indexBufferOffset:0];
+        // 20-layer Volumetric Down Shells pass for avian_chick_base (100% .slang, 0 PNG!)
+        if (dr.use_chick_base) {
+            [re setRenderPipelineState:rc.shell_pso];
+            [re setDepthStencilState:rc.dss_ro];
+            [re drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                           indexCount:rc.chick_indices
+                            indexType:MTLIndexTypeUInt32
+                          indexBuffer:rc.chick_idx
+                    indexBufferOffset:0
+                        instanceCount:20];
+            [re setRenderPipelineState:rc.mesh_pso];
+            [re setDepthStencilState:rc.dss];
+        }
     }
     [re endEncoding];
     [cb commit];
@@ -291,23 +304,33 @@ int main(int argc, const char** argv) {
     if (!nLib || !rLib) return 4;
 
     id<MTLComputePipelineState> cps = [dev newComputePipelineStateWithFunction:[nLib newFunctionWithName:@"cs_faunaform_neural_eval"] error:&err];
-    auto mkR = [&](NSString* vs, NSString* fs) {
+    auto mkR = [&](NSString* vs, NSString* fs, bool alpha_blend) {
         MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
         d.vertexFunction = [rLib newFunctionWithName:vs];
         d.fragmentFunction = [rLib newFunctionWithName:fs];
         d.rasterSampleCount = 4;
         d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        if (alpha_blend) {
+            d.colorAttachments[0].blendingEnabled = YES;
+            d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            d.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+            d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        }
         d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
         return [dev newRenderPipelineStateWithDescriptor:d error:&err];
     };
-    id<MTLRenderPipelineState> bg_pso = mkR(@"vs_studio_bg", @"fs_studio_bg");
-    id<MTLRenderPipelineState> mesh_pso = mkR(@"vs_fauna_mesh", @"fs_fauna_slang");
-    if (!cps || !bg_pso || !mesh_pso) return 5;
+    id<MTLRenderPipelineState> bg_pso    = mkR(@"vs_studio_bg", @"fs_studio_bg", false);
+    id<MTLRenderPipelineState> mesh_pso  = mkR(@"vs_fauna_mesh", @"fs_fauna_slang", false);
+    id<MTLRenderPipelineState> shell_pso = mkR(@"vs_down_shell", @"fs_down_shell", true);
+    if (!cps || !bg_pso || !mesh_pso || !shell_pso) return 5;
 
     MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
     dd.depthCompareFunction = MTLCompareFunctionLessEqual;
     dd.depthWriteEnabled = YES;
     id<MTLDepthStencilState> dss = [dev newDepthStencilStateWithDescriptor:dd];
+    dd.depthWriteEnabled = NO;
+    id<MTLDepthStencilState> dss_ro = [dev newDepthStencilStateWithDescriptor:dd];
 
     id<MTLBuffer> in_v  = [dev newBufferWithBytes:verts.data() length:verts.size() * sizeof(CanonicalVertGPU) options:MTLResourceStorageModeShared];
     id<MTLBuffer> idx_b = [dev newBufferWithBytes:indices.data() length:indices.size() * sizeof(uint32_t) options:MTLResourceStorageModeShared];
@@ -347,7 +370,7 @@ int main(int argc, const char** argv) {
     std::cout << "GPU Neural Eval (" << dev.name.UTF8String << ", " << hdr.num_verts
               << " verts): " << std::fixed << std::setprecision(4) << gpu_ms << " ms\n";
 
-    RenderCtx rc{dev, q, cps, bg_pso, mesh_pso, dss, in_v, w_b, s_idl, s_atk, idx_b, ch_v, ch_i, hdr.num_verts, hdr.num_indices, hdr.chick_verts, hdr.chick_indices, &specs};
+    RenderCtx rc{dev, q, cps, bg_pso, mesh_pso, shell_pso, dss, dss_ro, in_v, w_b, s_idl, s_atk, idx_b, ch_v, ch_i, hdr.num_verts, hdr.num_indices, hdr.chick_verts, hdr.chick_indices, &specs};
     simd::float4 pi0 = simd::make_float4(0.05f, 0.05f, 0.0f, 0.05f);
     simd::float4 pi1 = simd::make_float4(0.05f, 0.0f, 0.05f, 0.05f);
     simd::float4 pi2 = simd::make_float4(0.0f, 0.0f, 0.25f, 0.0f);

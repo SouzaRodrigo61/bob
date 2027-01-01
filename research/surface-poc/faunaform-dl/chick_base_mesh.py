@@ -1,8 +1,8 @@
 """Dedicated watertight 3-day-old Chick base mesh (avian_chick_base, 100% procedural, ZERO PNG).
 
-Generates a single continuous, seamless organic baby-chick body+neck+head+tail shell
-(zero stacked-sphere snowman seams!) with rigid 3D sphere eyes, delicate conical baby
-beak, snug baby wings, and short delicate grounded legs (0 comb, 0 wattles, 0 spurs).
+Generates a single seamless, organically sculpted baby-chick body+neck+head+tail+wings+thighs
+shell (ZERO glued-on wing/thigh spheres!), rigid 3D sphere eyes in recessed sockets,
+delicate conical baby beak, and articulated 2-segment baby legs grounded at y = 0.
 
 License: MIT / Apache-2.0.
 """
@@ -26,24 +26,24 @@ class ChickMesh:
     positions: np.ndarray   # (V, 3) float32 — world/object meters (~0.24 m tall)
     normals: np.ndarray     # (V, 3) float32
     uvs: np.ndarray         # (V, 2) float32
-    prim_ids: np.ndarray    # (V,) uint32 (0=down, 2=beak/legs, 3=eyes, 4=wings)
+    prim_ids: np.ndarray    # (V,) uint32 (0=down, 2=beak/legs, 3=eyes)
     canon_pos: np.ndarray   # (V, 3) float32 — canonical zone coords for fs_fauna_slang
     indices: np.ndarray     # (I,) uint32
 
 
-def _smooth_chick_torso_head(rings: int = 44, segs: int = 36) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Single continuous organic loft from rear tail nub -> plump body -> smooth neck -> round head."""
-    # Spine profile t in [0, 1]: (cy, cz, rx, ry) smoothly interpolated via cubic Catmull-like Hermite
+def _smooth_chick_body_shell(rings: int = 48, segs: int = 40) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Single seamless organic baby-chick loft with integrated wing folds & thigh fullness."""
+    # Spine profile t in [0, 1]: (t, cy, cz, rx, ry)
     ctrl = np.array([
-        [0.00, 0.168, -0.102, 0.002, 0.002],  # tiny rounded tail nub tip
-        [0.08, 0.164, -0.084, 0.028, 0.025],  # tail nub base
-        [0.24, 0.148, -0.044, 0.060, 0.056],  # rear rump
-        [0.44, 0.140,  0.002, 0.072, 0.066],  # plump round belly / chest max
-        [0.62, 0.156,  0.036, 0.062, 0.056],  # plump upper breast
-        [0.74, 0.188,  0.048, 0.046, 0.044],  # soft continuous neck-collar (zero crease!)
-        [0.86, 0.224,  0.054, 0.049, 0.047],  # round baby cheeks / head center
-        [0.95, 0.254,  0.048, 0.034, 0.034],  # round smooth baby crown
-        [1.00, 0.268,  0.042, 0.002, 0.002],  # crown pole (ZERO comb!)
+        [0.00, 0.162, -0.098, 0.002, 0.002],  # tiny rounded tail nub tip
+        [0.08, 0.158, -0.080, 0.030, 0.026],  # tail nub base
+        [0.24, 0.142, -0.040, 0.062, 0.056],  # rear rump
+        [0.44, 0.136,  0.004, 0.074, 0.066],  # plump round belly / chest max
+        [0.62, 0.154,  0.038, 0.062, 0.055],  # plump upper breast
+        [0.74, 0.186,  0.049, 0.046, 0.044],  # soft continuous neck-collar
+        [0.86, 0.222,  0.054, 0.048, 0.046],  # round baby cheeks / head center
+        [0.95, 0.252,  0.048, 0.033, 0.033],  # smooth round baby crown
+        [1.00, 0.265,  0.042, 0.002, 0.002],  # crown pole (ZERO comb!)
     ], dtype=np.float32)
 
     ts = np.linspace(0.0, 1.0, rings + 1, dtype=np.float32)
@@ -51,7 +51,6 @@ def _smooth_chick_torso_head(rings: int = 44, segs: int = 36) -> Tuple[np.ndarra
     cz = np.interp(ts, ctrl[:, 0], ctrl[:, 2])
     rx = np.interp(ts, ctrl[:, 0], ctrl[:, 3])
     ry = np.interp(ts, ctrl[:, 0], ctrl[:, 4])
-    # 2-pass Gaussian smoothing along spine for 100% C2 organic silhouette
     k = np.array([0.2, 0.6, 0.2], dtype=np.float32)
     for _ in range(3):
         cy[1:-1] = np.convolve(cy, k, mode="valid")
@@ -62,22 +61,27 @@ def _smooth_chick_torso_head(rings: int = 44, segs: int = 36) -> Tuple[np.ndarra
     verts: List[List[float]] = []
     uvs: List[List[float]] = []
     for i in range(rings + 1):
-        # Local tangent along spine (in YZ plane) to orient cross-section perpendicular to spine
+        t = float(ts[i])
         i0, i1 = max(i - 1, 0), min(i + 1, rings)
-        ty = float(cy[i1] - cy[i0])
-        tz = float(cz[i1] - cz[i0])
+        ty, tz = float(cy[i1] - cy[i0]), float(cz[i1] - cz[i0])
         tlen = max(float(np.hypot(ty, tz)), 1e-6)
-        # Normal in YZ plane pointing roughly +Y / -Z
         ny, nz = tz / tlen, -ty / tlen
+        # Integrated soft wing shoulder lobe (t in 0.25..0.58) & lower thigh fullness (t in 0.30..0.54)
+        wing_env = float(np.exp(-((t - 0.42) / 0.14) ** 2))
+        thigh_env = float(np.exp(-((t - 0.44) / 0.11) ** 2))
         for j in range(segs + 1):
             u = j / segs
             th = u * 2.0 * np.pi
             sx, cx = float(np.sin(th)), float(np.cos(th))
-            px = sx * float(rx[i])
-            py = float(cy[i]) + cx * float(ry[i]) * ny
-            pz = float(cz[i]) + cx * float(ry[i]) * nz
+            # Soft anatomical wing fold bulge on lateral flanks (zero glued-on ball seam!)
+            wing_bulge = 0.011 * wing_env * (abs(sx) ** 3) * (0.6 + 0.4 * max(cx, -0.3))
+            # Soft lower fluffy belly/thigh contour on underside
+            belly_drop = 0.010 * thigh_env * max(-cx, 0.0) ** 2
+            px = sx * (float(rx[i]) + wing_bulge)
+            py = float(cy[i]) + cx * (float(ry[i]) + belly_drop) * ny
+            pz = float(cz[i]) + cx * (float(ry[i]) + belly_drop) * nz
             verts.append([px, py, pz])
-            uvs.append([u, float(ts[i])])
+            uvs.append([u, t])
 
     idx: List[int] = []
     row = segs + 1
@@ -85,7 +89,7 @@ def _smooth_chick_torso_head(rings: int = 44, segs: int = 36) -> Tuple[np.ndarra
         for j in range(segs):
             a = i * row + j
             b = a + row
-            idx.extend([a, a + 1, b, a + 1, b + 1, b])
+            idx.extend([a, b, a + 1, a + 1, b, b + 1])
     return (
         np.array(verts, dtype=np.float32),
         np.array(uvs, dtype=np.float32),
@@ -98,8 +102,6 @@ def _uv_sphere(
     radii: Tuple[float, float, float],
     rings: int,
     segs: int,
-    tilt_x: float = 0.0,
-    z_taper: float = 0.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     verts, uvs = [], []
     for i in range(rings + 1):
@@ -109,16 +111,11 @@ def _uv_sphere(
         for j in range(segs + 1):
             u = j / segs
             th = u * 2.0 * np.pi
-            x, y, z = sp * np.sin(th) * radii[0], cp * radii[1], sp * np.cos(th) * radii[2]
-            if z_taper != 0.0 and z < 0.0:
-                t = min(-z / max(radii[2], 1e-5), 1.0)
-                s = 1.0 - z_taper * (t * t)
-                x *= s
-                y = y * s + 0.010 * t * t
-            if tilt_x != 0.0:
-                ct, st = np.cos(tilt_x), np.sin(tilt_x)
-                y, z = y * ct - z * st, y * st + z * ct
-            verts.append([x + center[0], y + center[1], z + center[2]])
+            verts.append([
+                sp * np.sin(th) * radii[0] + center[0],
+                cp * radii[1] + center[1],
+                sp * np.cos(th) * radii[2] + center[2],
+            ])
             uvs.append([u, v])
     idx: List[int] = []
     row = segs + 1
@@ -143,7 +140,7 @@ def _cone_beak(
     for i in range(rings + 1):
         t = i / rings
         r_s = max((1.0 - t) ** 0.78, 0.04)
-        droop = -0.006 * (t * t)
+        droop = -0.005 * (t * t)
         for j in range(segs + 1):
             u = j / segs
             th = u * 2.0 * np.pi
@@ -200,35 +197,36 @@ def build_chick_base_mesh(scale: float = 1.0) -> ChickMesh:
     """Build a dedicated watertight seamless 3-day-old chick mesh (~0.26 m tall at scale=1.0)."""
     parts: List[Tuple[np.ndarray, np.ndarray, np.ndarray, int, Tuple[float, float, float]]] = []
 
-    # 1. Single seamless continuous body + neck + round head + tail nub (ZERO snowman seams!)
-    bv, buv, bi = _smooth_chick_torso_head(rings=44, segs=36)
+    # 1. Single seamless body + integrated wing folds + thighs + neck + round head + tail nub
+    bv, buv, bi = _smooth_chick_body_shell(rings=48, segs=40)
     parts.append((bv, buv, bi, 0, (0.0, 0.90, 0.08)))
 
-    # 2. Two small snug rounded baby wings hugging the plump sides
+    # 2. Two glossy dark 3D sphere eyes tucked naturally into upper-front sides of round head
     for sgn in (-1.0, 1.0):
-        wv, wuv, wi = _uv_sphere((sgn * 0.062, 0.145, -0.012), (0.016, 0.032, 0.048), rings=14, segs=20, tilt_x=0.22, z_taper=0.30)
-        parts.append((wv, wuv, wi, 4, (sgn * 0.18, 0.80, -0.05)))
-
-    # 3. Two glossy dark 3D sphere eyes tucked naturally into upper-front sides of round head
-    for sgn in (-1.0, 1.0):
-        ev, euv, ei = _uv_sphere((sgn * 0.035, 0.232, 0.078), (0.0092, 0.0092, 0.0092), rings=12, segs=16)
+        ev, euv, ei = _uv_sphere((sgn * 0.034, 0.230, 0.077), (0.0088, 0.0088, 0.0088), rings=12, segs=16)
         parts.append((ev, euv, ei, 3, (sgn * 0.048, 1.394, 0.515)))
 
-    # 4. Short delicate conical baby beak pointing forward from front of round head
-    kv, kuv, ki = _cone_beak((0.0, 0.224, 0.095), length=0.026, rx=0.0115, ry_up=0.0105, ry_lo=0.0080)
+    # 3. Short delicate conical baby beak
+    kv, kuv, ki = _cone_beak((0.0, 0.222, 0.094), length=0.024, rx=0.011, ry_up=0.010, ry_lo=0.0075)
     parts.append((kv, kuv, ki, 2, (0.0, 1.36, 0.59)))
 
-    # 5. Two short delicate baby legs + 4-toed grounded feet (0 spurs, y=0.0 grounded!)
+    # 4. Articulated 2-segment baby legs (tibia -> ankle joint -> slender tarsus -> 4 delicate toes)
     for sgn in (-1.0, 1.0):
-        lx = sgn * 0.027
-        fv, fuv, fi = _uv_sphere((lx, 0.086, 0.002), (0.017, 0.021, 0.018), rings=10, segs=14)
-        parts.append((fv, fuv, fi, 0, (lx, 0.55, 0.05)))
-        lv, luv, li = _tube((lx, 0.076, -0.002), (lx, 0.009, 0.006), 0.0070, 0.0054)
-        parts.append((lv, luv, li, 2, (lx, 0.25, 0.12)))
-        for ang, tlen in ((-0.42, 0.030), (0.0, 0.038), (0.42, 0.030), (np.pi, 0.016)):
+        lx = sgn * 0.025
+        # Upper tibia emerging cleanly from fluffy belly down to rear-angled ankle joint
+        tv, tuv, ti = _tube((lx, 0.084, 0.004), (lx, 0.046, -0.008), 0.0082, 0.0052, segs=10, rings=4)
+        parts.append((tv, tuv, ti, 2, (lx, 0.35, 0.12)))
+        # Subtle ankle joint sphere
+        av, auv, ai = _uv_sphere((lx, 0.046, -0.008), (0.0056, 0.0054, 0.0056), rings=8, segs=10)
+        parts.append((av, auv, ai, 2, (lx, 0.28, 0.12)))
+        # Slender forward-angled tarsus down to foot pad
+        lv, luv, li = _tube((lx, 0.046, -0.008), (lx, 0.007, 0.005), 0.0052, 0.0042, segs=10, rings=5)
+        parts.append((lv, luv, li, 2, (lx, 0.18, 0.12)))
+        # 3 delicate splayed forward toes + 1 rear hallux grounded cleanly at y = 0.003
+        for ang, tlen in ((-0.44, 0.028), (0.0, 0.036), (0.44, 0.028), (np.pi, 0.015)):
             tx = lx + float(np.sin(ang)) * tlen
-            tz = 0.006 + float(np.cos(ang)) * tlen
-            ov, ouv, oi = _tube((lx, 0.007, 0.006), (tx, 0.004, tz), 0.0038, 0.0020, segs=8, rings=4)
+            tz = 0.005 + float(np.cos(ang)) * tlen
+            ov, ouv, oi = _tube((lx, 0.006, 0.005), (tx, 0.003, tz), 0.0032, 0.0014, segs=8, rings=4)
             parts.append((ov, ouv, oi, 2, (lx, 0.05, 0.15)))
 
     pos_l, uv_l, idx_l, pid_l, canon_l = [], [], [], [], []
@@ -240,7 +238,7 @@ def build_chick_base_mesh(scale: float = 1.0) -> ChickMesh:
         pid_l.append(np.full(len(pv), pid, dtype=np.uint32))
         c_arr = np.broadcast_to(np.array(c_hint, dtype=np.float32).reshape(1, 3), (len(pv), 3)).copy()
         if pid == 0:
-            c_arr[:, 1] = np.clip((pv[:, 1] / 0.28) * 1.35, 0.40, 1.38)
+            c_arr[:, 1] = np.clip((pv[:, 1] / 0.27) * 1.35, 0.40, 1.38)
         canon_l.append(c_arr)
         v_off += len(pv)
 
@@ -268,9 +266,9 @@ def export_chick_zero_png_glb(mesh: ChickMesh, recipe: FaunaRecipe, out_path: Pa
     gltf = {
         "asset": {
             "version": "2.0",
-            "generator": "FaunaForm-DL v1 R4 (chick_base Zero-PNG)",
+            "generator": "FaunaForm-DL v1 R5 (chick_base Zero-PNG + Volumetric Down Shells)",
             "extras": {
-                "faunaform_dl": "v1_r4",
+                "faunaform_dl": "v1_r5",
                 "base_mesh": "avian_chick_base",
                 "species": recipe.species,
                 "material_recipe": recipe.material_recipe,
