@@ -1,9 +1,9 @@
 fauna("chick")
 |> template("avian_lod0_22k", skeleton="avian_48_bones", clips=5)
 |> dna(
-  scale=0.22, body_compact=0.92, chest_depth=0.55, neck_len=0.52,
-  head_ratio=1.52, beak_len=0.62, comb_size=0.00, wattle_size=0.00,
-  tail_len=0.20, tail_arch=0.05, spur_size=0.00, leg_len=0.68
+  scale=0.34, body_compact=0.95, chest_depth=0.72, neck_len=0.82,
+  head_ratio=1.46, beak_len=0.58, comb_size=0.00, wattle_size=0.00,
+  tail_len=0.15, tail_arch=0.05, spur_size=0.00, leg_len=0.72
 )
 |> material_recipe("catalog/fauna/pintinho_penugem_natal.mat.pipe", style="chick_down")
 |> psd(axilla_bulge=0.45, muscle_gain=0.30, jiggle_gain=0.15, hackle_pilo=0.05)

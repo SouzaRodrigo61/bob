@@ -54,7 +54,10 @@ def _silu(x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
 
 
 def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
-    t = np.clip((x - e0) / max(e1 - e0, 1e-6), 0.0, 1.0)
+    if e1 < e0:
+        t = np.clip((e0 - x) / max(e0 - e1, 1e-6), 0.0, 1.0)
+    else:
+        t = np.clip((x - e0) / max(e1 - e0, 1e-6), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -143,11 +146,11 @@ def shape_dna_ground_truth(
     beak_m = _smoothstep(0.54, 0.59, z) * _smoothstep(1.29, 1.33, y) * (1.0 - _smoothstep(1.41, 1.46, y))
     p[:, 2] += beak_m * (beak_l - 1.0) * (z - 0.54) * 0.70
 
-    # 4. Tail length & sickle arch reduction (z < -0.14)
-    tail_m = _smoothstep(-0.12, -0.30, z) * _smoothstep(0.48, 0.68, y)
-    p[:, 2] += tail_m * (tail_l - 1.0) * (z + 0.12) * 0.88
-    p[:, 1] += tail_m * (tail_a - 1.0) * (y - 0.86) * 0.48
-    p[:, 0] += tail_m * (1.0 - tail_a) * (-0.16 * x)
+    # 4. Tail length & sickle arch reduction (compact retracted hen/chick tail, no long sickles!)
+    tail_m = _smoothstep(-0.08, -0.24, z) * _smoothstep(0.45, 0.66, y)
+    p[:, 2] += tail_m * (tail_l - 1.0) * (z + 0.08) * 0.96
+    p[:, 1] += tail_m * (tail_a - 1.0) * (y - 0.78) * 0.68
+    p[:, 0] += tail_m * (1.0 - tail_a) * (-0.22 * x)
 
     # 5. Leg spur suppression (y in 0.12..0.34, z < 0.14, prim 2)
     spur_m = (
@@ -158,24 +161,24 @@ def shape_dna_ground_truth(
     )
     p[:, 2] += spur_m * (1.0 - spur_s) * np.clip(0.14 - z, 0.0, 0.10) * 0.85
 
-    # 6. Body compactness & chest fullness (rounder hen / fluffy oval chick)
-    body_m = _smoothstep(0.42, 0.64, y) * (1.0 - _smoothstep(1.06, 1.24, y)) * (1.0 - tail_m * 0.75)
-    p[:, 0] += body_m * compact * (0.18 * x)
-    p[:, 2] += body_m * compact * (-0.10 * (z - 0.12))
-    p[:, 1] += body_m * chest * (-0.045 * (1.0 - _smoothstep(0.65, 0.95, y)))
+    # 6. Body compactness & plump rounded chest/belly (hen & chubby round chick ball)
+    body_m = _smoothstep(0.38, 0.62, y) * (1.0 - _smoothstep(1.08, 1.26, y)) * (1.0 - tail_m * 0.75)
+    p[:, 0] += body_m * compact * (0.34 * x)
+    p[:, 2] += body_m * compact * (-0.14 * (z - 0.14))
+    p[:, 1] += body_m * chest * (-0.065 * (1.0 - _smoothstep(0.62, 0.96, y)))
 
-    # 7. Head + neck coherent allometry (head, eyes, beak move smoothly together!)
-    head_m = _smoothstep(1.20, 1.32, y) * _smoothstep(0.24, 0.38, z)
-    head_ctr = np.array([0.0, 1.37, 0.48], dtype=np.float32)
-    p += head_m[:, None] * (head_r - 1.0) * (p - head_ctr) * 0.38
+    # 7. Head + neck coherent allometry (smooth slender hen neck, plump round chick head — zero fold!)
+    head_m = _smoothstep(1.22, 1.34, y) * _smoothstep(0.26, 0.40, z)
+    head_ctr = np.array([0.0, 1.37, 0.47], dtype=np.float32)
+    p += head_m[:, None] * (head_r - 1.0) * (p - head_ctr) * 0.42
 
-    # Gentle neck shortening (strictly bounded so head never sinks into torso)
-    neck_m = _smoothstep(1.02, 1.32, y)
-    p[:, 1] += neck_m * (neck_l - 1.0) * 0.14
+    # Smooth linear neck compression across full neck span (never crushes jaw into chest!)
+    neck_t = np.clip((y - 0.88) / 0.52, 0.0, 1.0)
+    p[:, 1] += neck_t * (neck_l - 1.0) * 0.22
 
     # 8. Leg length adjustment (feet anchored at y = 0)
-    upper_m = _smoothstep(0.08, 0.56, y)
-    p[:, 1] += upper_m * (leg_l - 1.0) * 0.12
+    upper_m = _smoothstep(0.08, 0.54, y)
+    p[:, 1] += upper_m * (leg_l - 1.0) * 0.14
     p[:, 1] = np.maximum(p[:, 1], 0.0)
 
     delta_xyz = (p - pos).astype(np.float32)
