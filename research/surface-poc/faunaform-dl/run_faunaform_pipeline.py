@@ -16,6 +16,7 @@ from typing import Dict, List
 
 import numpy as np
 
+from chick_base_mesh import ChickMesh, build_chick_base_mesh, export_chick_zero_png_glb
 from fauna_pipe import FaunaRecipe, load_all_recipes
 from glb_zero_png import (
     MotherMesh,
@@ -46,6 +47,7 @@ def _run(cmd: List[str], cwd: Path | None = None) -> None:
 
 def _write_scene_bin(
     mesh: MotherMesh,
+    chick_mesh: ChickMesh,
     recipes: List[FaunaRecipe],
     zone_hints: np.ndarray,
     region_masks: np.ndarray,
@@ -62,7 +64,7 @@ def _write_scene_bin(
     with out_path.open("wb") as f:
         f.write(
             struct.pack(
-                "<IIIIIIII",
+                "<IIIIIIIIIIII",
                 SCENE_MAGIC,
                 1,
                 n_verts,
@@ -70,6 +72,10 @@ def _write_scene_bin(
                 len(flat_weights),
                 n_bones,
                 len(recipes),
+                len(chick_mesh.positions),
+                len(chick_mesh.indices),
+                0,
+                0,
                 0,
             )
         )
@@ -122,6 +128,17 @@ def _write_scene_bin(
         # simd::float4x4 is column-major -> transpose row-major (48,4,4) to column-major
         f.write(skin_idle.transpose(0, 2, 1).astype("<f4").tobytes())
         f.write(skin_atk.transpose(0, 2, 1).astype("<f4").tobytes())
+        # Append dedicated watertight chick_base mesh (using canon_pos in region_mask for zone shading!)
+        c_arr = np.zeros(len(chick_mesh.positions), dtype=v_dtype)
+        c_arr["pos_u"][:, :3] = chick_mesh.positions
+        c_arr["pos_u"][:, 3] = chick_mesh.uvs[:, 0]
+        c_arr["nrm_v"][:, :3] = chick_mesh.normals
+        c_arr["nrm_v"][:, 3] = chick_mesh.uvs[:, 1]
+        c_arr["zone_prim"][:, :3] = chick_mesh.canon_pos
+        c_arr["zone_prim"][:, 3] = chick_mesh.prim_ids.astype(np.float32)
+        c_arr["weights"][:, 0] = 1.0
+        f.write(c_arr.tobytes())
+        f.write(chick_mesh.indices.astype("<u4").tobytes())
 
 
 def compile_shaders_and_host(build_dir: Path) -> Dict[str, Path]:
@@ -193,19 +210,21 @@ def main() -> int:
         raise RuntimeError("Expected 3 recipes (rooster, hen, chick) in recipes/")
 
     mesh = load_mother_glb(args.source_glb)
+    chick_mesh = build_chick_base_mesh(scale=1.0)
     zone_hints = compute_zone_hints(mesh.positions, mesh.prim_ids)
     region_masks = compute_region_masks(
         mesh.positions, mesh.prim_ids, mesh.joints, mesh.weights, mesh.joint_names
     )
-    dna_list = [np.array(r.dna, dtype=np.float32) for r in recipes]
+    # Train ShapeDNA-MLP strictly on the adult family (Rooster <-> Hen <-> Juvenile) for razor-sharp faces!
+    adult_dnas = [np.array(r.dna, dtype=np.float32) for r in recipes if r.template != "avian_chick_base"]
 
     shape_net, psd_net, train_stats = train_faunaform_networks(
-        mesh.positions, mesh.normals, mesh.prim_ids, region_masks, dna_list, steps=args.train_steps
+        mesh.positions, mesh.normals, mesh.prim_ids, region_masks, adult_dnas, steps=args.train_steps
     )
     weights_path = args.out_dir / "faunaform_weights.bin"
     weights_bytes = save_weights_pack(shape_net, psd_net, weights_path)
 
-    # Export ZERO-PNG GLBs derived from the SAME 22K mother mesh (48 bones, 5 clips)
+    # Export ZERO-PNG GLBs (dedicated chick_base + ShapeDNA adult family)
     glb_reports: Dict[str, Dict[str, object]] = {}
     attack_pose = np.array([0.96, 0.96, 0.92, 0.78, 0.85, 0.90, 0.88, 0.92, 0.85, 1.00], dtype=np.float32)
     pose_b = np.broadcast_to(attack_pose.reshape(1, 10), (len(mesh.positions), 10))
@@ -213,6 +232,11 @@ def main() -> int:
     color0_base = np.clip(psd_out[:, 3:6], 0.0, 1.0)
 
     for r in recipes:
+        if r.template == "avian_chick_base":
+            glb_reports[r.species] = export_chick_zero_png_glb(
+                chick_mesh, r, args.out_dir / f"{r.species}_zero_png.glb"
+            )
+            continue
         x_s = build_shape_features(mesh.positions, region_masks, np.array(r.dna, dtype=np.float32))
         s_out = shape_net.forward(x_s)
         def_pos = apply_shape_dna(mesh.positions, s_out[:, :3], r.dna[0])
@@ -232,7 +256,7 @@ def main() -> int:
         skin_atk = evaluate_clip_skin_matrices(mesh, "attack_jump_flap", 0.42)
         flat_w = np.concatenate([shape_net.flatten_f32(), psd_net.flatten_f32()], axis=0)
         scene_bin = args.out_dir / "faunaform_scene.bin"
-        _write_scene_bin(mesh, recipes, zone_hints, region_masks, flat_w, skin_idle, skin_atk, scene_bin)
+        _write_scene_bin(mesh, chick_mesh, recipes, zone_hints, region_masks, flat_w, skin_idle, skin_atk, scene_bin)
 
         built = compile_shaders_and_host(args.out_dir / "build")
         gpu_metrics_path = args.out_dir / "gpu_metrics.json"

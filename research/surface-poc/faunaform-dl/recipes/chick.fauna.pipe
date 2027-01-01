@@ -1,7 +1,7 @@
 fauna("chick")
-|> template("avian_lod0_22k", skeleton="avian_48_bones", clips=5)
+|> template("avian_chick_base", skeleton="avian_chick_rig", clips=5)
 |> dna(
-  scale=0.30, body_compact=1.00, chest_depth=0.92, neck_len=0.36,
+  scale=1.00, body_compact=1.00, chest_depth=0.92, neck_len=0.36,
   head_ratio=1.62, beak_len=0.46, comb_size=0.00, wattle_size=0.00,
   tail_len=0.10, tail_arch=0.00, spur_size=0.00, leg_len=0.54
 )

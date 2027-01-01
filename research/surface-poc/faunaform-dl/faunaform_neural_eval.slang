@@ -216,7 +216,17 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
     float3 p_shaped = p_canon;
     float sp_scale = max(u_eval.dna0.x, 0.05f);
     if (u_eval.enable_shape_dna != 0u) {
-        p_shaped = p_canon + eval_shape_dna(p_canon, v.region_mask, u_eval.dna0, u_eval.dna1, u_eval.dna2);
+        float head_dy = (u_eval.dna0.w - 1.0f) * 0.22f + (u_eval.dna2.w - 1.0f) * 0.18f;
+        float3 d_rigid = float3(0.0f, head_dy, 0.0f);
+        if (v.region_mask.z > 0.5f) {
+            p_shaped = p_canon + d_rigid;
+        } else {
+            float3 d_mlp = eval_shape_dna(p_canon, v.region_mask, u_eval.dna0, u_eval.dna1, u_eval.dna2);
+            // Smooth blend into rigid head_dy on the face/socket so zero triangle step or pinch!
+            float face_w = smoothstep(1.24f, 1.33f, p_canon.y) * smoothstep(0.32f, 0.44f, p_canon.z)
+                         * (1.0f - saturate(v.region_mask.x + v.region_mask.y));
+            p_shaped = p_canon + lerp(d_mlp, d_rigid, face_w);
+        }
     }
 
     float3 p_pose = p_shaped;
@@ -236,7 +246,7 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
     if (u_eval.enable_psd != 0u) {
         float3 d_psd, c_raw;
         eval_psd_correctives(p_canon, v.zone_prim.xyz, u_eval.pose0, u_eval.pose1, u_eval.pose2.xy, d_psd, c_raw);
-        float p_scale = u_eval.pose2.z * u_eval.psd_gains.x;
+        float p_scale = u_eval.pose2.z * u_eval.psd_gains.x * ((v.region_mask.z > 0.5f) ? 0.0f : 1.0f);
         float3 d_scaled = d_psd * p_scale;
         p_pose += d_scaled;
         psd_mag = length(d_scaled);
@@ -252,10 +262,13 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
     p_pose.y = max(p_pose.y, 0.0f);
     p_pose.x += u_eval.pose2.w;
 
+    float3 canon_out = (u_eval.enable_shape_dna == 0u && u_eval.enable_psd == 0u && u_eval.enable_skinning == 0u)
+                     ? v.zone_prim.xyz : p_canon;
+
     DeformedVert o;
     o.pos_u        = float4(p_pose, v.pos_u.w);
     o.nrm_v        = float4(n_pose, v.nrm_v.w);
     o.color0_prim  = float4(col0, v.zone_prim.w);
-    o.canon_psdmag = float4(p_canon, psd_mag);
+    o.canon_psdmag = float4(canon_out, psd_mag);
     g_out_verts[vid] = o;
 }

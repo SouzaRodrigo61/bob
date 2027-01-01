@@ -83,8 +83,8 @@ def compute_region_masks(
     m_comb = np.clip(np.maximum(comb_b * 3.0, comb_g), 0.0, 1.0)
 
     wat_b = _bone_w(("wattle_l", "wattle_r"))
-    wat_g = _smoothstep(1.13, 1.19, y) * _smoothstep(1.355, 1.295, y) * _smoothstep(0.45, 0.51, z) * (prim_ids == 2)
-    m_wattle = np.clip(np.maximum(wat_b * 3.0, wat_g), 0.0, 1.0)
+    wat_g = _smoothstep(1.13, 1.19, y) * _smoothstep(1.305, 1.265, y) * _smoothstep(0.45, 0.50, z) * _smoothstep(0.575, 0.545, z) * (prim_ids == 2)
+    m_wattle = np.clip(np.maximum(wat_b * 2.0 * _smoothstep(1.315, 1.285, y), wat_g), 0.0, 1.0)
 
     eye_b = _bone_w(("eye_l", "eye_r"))
     m_eye = np.clip(np.maximum(eye_b, (prim_ids == 3).astype(np.float32)), 0.0, 1.0)
@@ -140,54 +140,39 @@ def shape_dna_ground_truth(
     p = pos.copy().astype(np.float32)
     baby = float(np.clip((1.0 - neck_l) / 0.64, 0.0, 1.0))
 
-    # 1. 100% Comb collapse smoothly inside round skull (ZERO spikes when comb_s=0!)
-    skull_in = np.array([0.0, 1.375, 0.470], dtype=np.float32)
-    p = p + m_comb[:, None] * (1.0 - comb_s) * (skull_in - p) * np.array([0.92, 1.00, 0.90], dtype=np.float32)
+    # 1. Clean vertical comb retraction toward crown base (ZERO stretched triangles on Hen/Juvenile!)
+    comb_drop = np.clip(y - 1.445, 0.0, 0.20)
+    p[:, 1] -= m_comb * (1.0 - comb_s) * comb_drop * 0.72
+    p[:, 0] -= m_comb * (1.0 - comb_s) * x * 0.30
 
-    # 2. 100% Wattle collapse smoothly inside throat (ZERO wattles when wattle_s=0!)
-    throat_in = np.array([0.0, 1.335, 0.465], dtype=np.float32)
-    p = p + m_wattle[:, None] * (1.0 - wattle_s) * (throat_in - p) * np.array([0.92, 1.00, 0.90], dtype=np.float32)
+    # 2. Clean wattle shrinking gently back/inward under the jaw (NEVER crosses beak!)
+    wat_root = np.array([0.0, 1.285, 0.485], dtype=np.float32)
+    p = p + m_wattle[:, None] * (1.0 - wattle_s) * (wat_root - p) * np.array([0.45, 0.48, 0.52], dtype=np.float32)
 
-    # 3. Delicate short baby beak
-    beak_m = _smoothstep(0.545, 0.59, z) * _smoothstep(1.29, 1.33, y) * _smoothstep(1.45, 1.41, y)
-    p[:, 2] += beak_m * (beak_l - 1.0) * (z - 0.545) * 0.78
-    p[:, 1] += beak_m * (1.0 - beak_l) * (1.375 - y) * 0.25
+    # 3. Rigid head + eye + beak translation (100% rigid eye spheres — NEVER drifts onto comb!)
+    head_dy = (neck_l - 1.0) * 0.22 + (leg_l - 1.0) * 0.18
+    face_rigid = np.clip(np.maximum(m_eye, _smoothstep(1.26, 1.32, y) * _smoothstep(0.36, 0.44, z) * (1.0 - m_comb) * (1.0 - m_wattle)), 0.0, 1.0)
 
-    # 4. Compact tail retraction (10% tiny nub for chick, compact fan for hen)
-    p[:, 2] += m_tail * (tail_l - 1.0) * (z + 0.08) * 0.95
-    p[:, 1] += m_tail * (tail_a - 1.0) * (y - 0.76) * 0.74
-    p[:, 0] += m_tail * (1.0 - tail_a) * (-0.28 * x)
+    # 4. Compact tail retraction (compact fan for Hen & Juvenile, ZERO rooster sickles!)
+    p[:, 2] += m_tail * (tail_l - 1.0) * (z + 0.08) * 0.94
+    p[:, 1] += m_tail * (tail_a - 1.0) * (y - 0.76) * 0.72
+    p[:, 0] += m_tail * (1.0 - tail_a) * (-0.26 * x)
 
     # 5. Leg spur suppression
     spur_m = _smoothstep(0.11, 0.16, y) * _smoothstep(0.35, 0.28, y) * _smoothstep(0.20, 0.12, z) * (prim_ids == 2)
     p[:, 2] += spur_m * (1.0 - spur_s) * np.clip(0.14 - z, 0.0, 0.10) * 0.90
 
-    # 6. Plump spherical-oval chick body & rounded hen torso + snug baby wings
+    # 6. Rounded hen/juvenile torso (smooth horizontal back & fuller belly)
     body_m = _smoothstep(0.38, 0.60, y) * _smoothstep(1.22, 1.04, y) * (1.0 - m_tail * 0.8)
-    p[:, 0] += body_m * compact * (0.44 * x)
-    p[:, 2] += body_m * compact * (-0.15 * (z - 0.14))
-    p[:, 1] += body_m * chest * (-0.075 * _smoothstep(0.94, 0.58, y))
-    wing_m = (prim_ids == 4).astype(np.float32)
-    p[:, 0] += wing_m * baby * (-0.26 * x)
-    p[:, 2] += wing_m * baby * (-0.20 * (z - 0.06))
+    p[:, 0] += body_m * compact * (0.28 * x)
+    p[:, 2] += body_m * compact * (-0.10 * (z - 0.14))
+    p[:, 1] += body_m * chest * (-0.055 * _smoothstep(0.94, 0.58, y))
 
-    # 7. Juvenile head allometry: big round cute head + large glossy eyes
-    head_m = _smoothstep(1.22, 1.33, y) * _smoothstep(0.24, 0.38, z) * (1.0 - m_comb * (1.0 - comb_s)) * (1.0 - m_wattle * (1.0 - wattle_s))
-    head_ctr = np.array([0.0, 1.37, 0.47], dtype=np.float32)
-    p += head_m[:, None] * (head_r - 1.0) * (p - head_ctr) * np.array([0.56, 0.52, 0.48], dtype=np.float32)
-
-    eye_ctr = np.where(x[:, None] >= 0.0, np.array([0.048, 1.394, 0.515], dtype=np.float32), np.array([-0.048, 1.394, 0.515], dtype=np.float32))
-    p += m_eye[:, None] * max(head_r - 1.0, 0.0) * 0.72 * (p - eye_ctr)
-    p[:, 0] += m_eye * np.sign(x + 1e-5) * baby * 0.015
-
-    # 8. Smooth neck integration (chick head sits snugly on round body, hen stays slender)
-    neck_t = _smoothstep(0.84, 1.32, y)
-    p[:, 1] += neck_t * (neck_l - 1.0) * 0.34
-    p[:, 2] += neck_t * baby * (-0.10)
-
-    # 9. Short delicate legs (preserve toes cleanly at y < 0.07!)
+    # 7. Smooth neck & leg height shift (rigidly matched on eyes + beak + skull!)
+    neck_t = _smoothstep(0.88, 1.28, y)
     leg_t = _smoothstep(0.07, 0.50, y)
-    p[:, 1] += leg_t * (leg_l - 1.0) * 0.36
+    body_dy = neck_t * (neck_l - 1.0) * 0.22 + leg_t * (leg_l - 1.0) * 0.18
+    p[:, 1] += body_dy * (1.0 - face_rigid) + head_dy * face_rigid
     p[:, 1] = np.maximum(p[:, 1], 0.0)
 
     delta_xyz = (p - pos).astype(np.float32)
