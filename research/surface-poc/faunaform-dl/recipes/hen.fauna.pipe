@@ -1,0 +1,9 @@
+fauna("hen")
+|> template("avian_lod0_22k", skeleton="avian_48_bones", clips=5)
+|> dna(
+  scale=0.84, body_compact=0.65, chest_depth=0.35, neck_len=0.82,
+  head_ratio=0.92, beak_len=0.86, comb_size=0.22, wattle_size=0.18,
+  tail_len=0.52, tail_arch=0.25, spur_size=0.00, leg_len=0.86
+)
+|> material_recipe("catalog/fauna/galinha_asa_barrada.mat.pipe", style="hen_barred")
+|> psd(axilla_bulge=0.85, muscle_gain=0.72, jiggle_gain=0.35, hackle_pilo=0.25)
