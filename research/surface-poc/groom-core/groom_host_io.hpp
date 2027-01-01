@@ -25,6 +25,8 @@ static constexpr uint32_t kMaxIndices = 6000000u;
 static constexpr uint32_t kMaxPrims = 1000000u;
 static constexpr uint32_t kMaxShots = 128u;
 static constexpr uint32_t kMaxProxyAnchors = 1000000u;
+static constexpr uint32_t kNeuralV3MinFloats = 11550u; // 16 hdr + 5575 field + 5476 dyn + 483 light
+static constexpr float    kNeuralV3Magic = 3003.0f;
 
 struct GroomMeshVertGPU {
     simd::float4 pos_u, nrm_v, tang_zone, albedo_mask;
@@ -126,6 +128,18 @@ static inline bool load_groom_scene_bin(const std::string& path, LoadedGroomScen
     if (out.hdr.num_mlp_floats) f.read(reinterpret_cast<char*>(out.mlp_weights.data()), out.hdr.num_mlp_floats * sizeof(float));
     if (out.hdr.num_proxy_anchors) f.read(reinterpret_cast<char*>(out.proxy_anchors.data()), out.proxy_anchors.size() * sizeof(GroomProxyAnchorGPU));
     if (!f) return false;
+    if (out.hdr.num_mlp_floats > 0u) {
+        for (uint32_t i = 0u; i < out.hdr.num_mlp_floats; ++i) {
+            if (!std::isfinite(out.mlp_weights[i])) {
+                std::cerr << "Non-finite float detected in MLP weights\n";
+                return false;
+            }
+        }
+        if (std::fabs(out.mlp_weights[0] - kNeuralV3Magic) < 0.5f && out.hdr.num_mlp_floats < kNeuralV3MinFloats) {
+            std::cerr << "Truncated Neural Groom v3 MLP weights buffer\n";
+            return false;
+        }
+    }
     for (uint32_t idx : out.indices) {
         if (idx >= out.hdr.num_verts) { std::cerr << "Vertex index out of bounds\n"; return false; }
     }
@@ -220,7 +234,7 @@ static inline GroomCoreUniformsGPU build_frame_uniforms(
                         : hdr.wind_params;
     u.dom_z_params = hdr.dom_z_params;
     uint32_t prim_cnt = (hdr.mode == 1u) ? hdr.num_tracts : ((hdr.mode == 2u) ? hdr.num_strands : 0u);
-    bool is_neural_v3 = (mlp_weights != nullptr && mlp_weights->size() >= 16u && std::fabs((*mlp_weights)[0] - 3003.0f) < 0.5f);
+    bool is_neural_v3 = (mlp_weights != nullptr && mlp_weights->size() >= kNeuralV3MinFloats && std::fabs((*mlp_weights)[0] - kNeuralV3Magic) < 0.5f);
     uint32_t flags = ((hdr.num_mlp_floats >= 64u && !is_neural_v3) ? 1u : 0u)
                    | ((hdr.num_proxy_anchors > 0u) ? 2u : 0u)
                    | (is_neural_v3 ? (4u | 8u | 16u | 32u | 64u) : 0u);

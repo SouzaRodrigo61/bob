@@ -6,6 +6,8 @@
 #import <Metal/Metal.h>
 #include "groom_host_io.hpp"
 #include <algorithm>
+#include <cerrno>
+#include <climits>
 #include <filesystem>
 #include <iomanip>
 #include <sstream>
@@ -70,7 +72,17 @@ int main(int argc, const char** argv) {
         else if (a == "--scene") scenePath = argv[++i];
         else if (a == "--out") outDir = argv[++i];
         else if (a == "--metrics") metricsPath = argv[++i];
-        else if (a == "--flags-mask") flagsMask = (uint32_t)std::strtoul(argv[++i], nullptr, 0);
+        else if (a == "--flags-mask") {
+            const char* raw = argv[++i];
+            errno = 0;
+            char* endp = nullptr;
+            unsigned long parsed = std::strtoul(raw, &endp, 0);
+            if (errno != 0 || !endp || endp == raw || *endp != '\0' || parsed > UINT32_MAX) {
+                std::cerr << "Invalid --flags-mask value\n";
+                return 2;
+            }
+            flagsMask = (uint32_t)parsed;
+        }
     }
     if (libPath.empty() || scenePath.empty() || outDir.empty()) {
         std::cerr << "Usage: groom_host_core --lib <metallib> --scene <scene.bin> --out <dir> [--metrics <json>]\n";
@@ -175,7 +187,7 @@ int main(int argc, const char** argv) {
     id<MTLCommandQueue> q = [dev newCommandQueue];
 
     auto encode_field = [&](id<MTLCommandBuffer> cb, const GroomCoreUniformsGPU& u) {
-        if ((u.counts.w & 8u) == 0u || sc.hdr.num_verts == 0u) return;
+        if ((u.counts.w & (8u | 32u)) == 0u || sc.hdr.num_verts == 0u) return;
         id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
         [ce setComputePipelineState:psoField];
         [ce setBytes:&u length:sizeof(u) atIndex:0];
