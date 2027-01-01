@@ -8,6 +8,7 @@
 
 #include "../arena/arena_geom.hpp"
 #include "../arena/arena_image.hpp"
+#include "nnet_host_io.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,19 +31,6 @@ struct NNetPbrOut { simd::float4 alb_rough, nxy_h_ao; };
 struct RenderUniforms { simd::float4x4 view_proj, light_view_proj, model; simd::float4 camera_pos, light_dir, light_color; simd::uint4 flags; simd::float4 disp_cfg; };
 struct BakeNNetParams { uint32_t tex_size, nn_w, nn_h, seed; float tile_m, h_min, inv_span, nn_strength; };
 struct BenchStats { double min_ms = 0.0, median_ms = 0.0, mean_ms = 0.0; size_t vram_bytes = 0; };
-
-static std::vector<uint8_t> read_binary_file(const std::string& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    if (!f) {
-        std::cerr << "ERROR: cannot open " << path << "\n";
-        std::exit(1);
-    }
-    auto sz = f.tellg();
-    std::vector<uint8_t> buf((size_t)sz);
-    f.seekg(0, std::ios::beg);
-    f.read(reinterpret_cast<char*>(buf.data()), sz);
-    return buf;
-}
 
 static BenchStats run_kernel_bench(
     id<MTLCommandQueue> queue,
@@ -122,7 +110,7 @@ int main(int argc, const char** argv) {
             if (a == "--work-dir" && i + 1 < argc) work_dir = argv[++i];
             else if (a == "--showcase-dir" && i + 1 < argc) showcase_dir = argv[++i];
             else if (a == "--model" && i + 1 < argc) model_name = argv[++i];
-            else if (a == "--iters" && i + 1 < argc) iters = std::max(5, std::atoi(argv[++i]));
+            else if (a == "--iters" && i + 1 < argc) iters = bob_nnet::parse_iters_arg(argv[++i]);
         }
         fs::create_directories(work_dir);
         fs::create_directories(showcase_dir);
@@ -150,11 +138,17 @@ int main(int argc, const char** argv) {
         id<MTLComputePipelineState> psoInt8 = makeCS(decLib, @"cs_nnet_eval_int8_dp4a");
         id<MTLComputePipelineState> psoFp32 = makeCS(decLib, @"cs_nnet_eval_fp32");
         id<MTLComputePipelineState> psoFp16 = makeCS(decLib, @"cs_nnet_eval_fp16");
-        id<MTLComputePipelineState> psoBake = makeCS(renLib, @"cs_bake_wood_nnet_cache");
+        id<MTLComputePipelineState> psoBake = makeCS(renLib, @"cs_bake_granite_nnet_cache");
 
-        auto rawNnet = read_binary_file(work_dir + "/" + model_name + ".nnet");
-        auto rawFp32 = read_binary_file(work_dir + "/" + model_name + ".fp32.bin");
-        auto rawFp16 = read_binary_file(work_dir + "/" + model_name + ".fp16.bin");
+        const std::string nnetPath = work_dir + "/" + model_name + ".nnet";
+        const std::string fp32Path = work_dir + "/" + model_name + ".fp32.bin";
+        const std::string fp16Path = work_dir + "/" + model_name + ".fp16.bin";
+        auto rawNnet = bob_nnet::read_binary_file(nnetPath);
+        auto rawFp32 = bob_nnet::read_binary_file(fp32Path);
+        auto rawFp16 = bob_nnet::read_binary_file(fp16Path);
+        bob_nnet::validate_nnet_blob(rawNnet, nnetPath);
+        bob_nnet::validate_fp32_weights(rawFp32, fp32Path);
+        bob_nnet::validate_fp16_weights(rawFp16, fp16Path);
 
         id<MTLBuffer> bufNnet = [dev newBufferWithBytes:rawNnet.data() length:rawNnet.size() options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufFp32 = [dev newBufferWithBytes:rawFp32.data() length:rawFp32.size() options:MTLResourceStorageModeShared];
@@ -394,7 +388,12 @@ int main(int argc, const char** argv) {
         draw_label_badge(cmp, kWidth, kHeight, split2 + 16, 16, "DIFF 12X RMSE " + fmt_f(gpuRmse, 4), 2);
         save_rgba_png(showcase_dir + "/nnet_02_fp32_vs_int8_diff.png", cmp.data(), kWidth, kHeight);
 
-        std::ofstream jf(work_dir + "/bench_m4_1080p.json");
+        const std::string jsonPath = work_dir + "/bench_m4_1080p.json";
+        std::ofstream jf(jsonPath);
+        if (!jf.is_open()) {
+            std::cerr << "ERROR: cannot open JSON output " << jsonPath << "\n";
+            return 1;
+        }
         jf << "{\n"
            << "  \"gpu\": \"" << dev.name.UTF8String << "\",\n"
            << "  \"resolution\": \"" << kWidth << "x" << kHeight << "\",\n"
@@ -417,6 +416,11 @@ int main(int argc, const char** argv) {
            << "  \"gpu_max_abs_err\": " << fmt_f(maxErr, 6) << ",\n"
            << "  \"nan_inf_count\": " << nanInf << "\n"
            << "}\n";
+        jf.flush();
+        if (!jf.good()) {
+            std::cerr << "ERROR: failed writing JSON output " << jsonPath << "\n";
+            return 1;
+        }
     }
     return 0;
 }

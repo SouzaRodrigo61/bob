@@ -1,5 +1,5 @@
 // Bob Neural Engine (.nnet v1) — Neural PBR Material Pilot Renderer (Slang)
-// Couples frozen analytic wood.slang + .nnet Block-16 INT8 dp4a residual buffer
+// Couples analytic materials/granite.slang + .nnet Block-16 INT8 dp4a residual buffer
 // into 2048px GPU-baked PBR cache + Physical Rayleigh/Mie Sky + AgX + IGN POM + Mikkelsen SG.
 // License: MIT / Apache-2.0. Zero PNGs on disk.
 
@@ -8,6 +8,11 @@ import procedural_pom;
 import materials.granite;
 
 static const float NNET_PI = 3.14159265358979323846f;
+
+float3 safe_normalize(float3 v, float3 fallback = float3(0.0f, 1.0f, 0.0f)) {
+    float len_sq = dot(v, v);
+    return (len_sq > 1e-10f) ? (v * rsqrt(len_sq)) : fallback;
+}
 
 struct NNetPbrOut {
     float4 alb_rough; // xyz = delta_albedo, w = delta_roughness
@@ -112,9 +117,9 @@ float3 nnet_agx(float3 c) {
 
 float3 nnet_ibl(float3 N, float3 V, float3 L, float3 alb, float rough, float sky_int, float ao) {
     float3 R = reflect(-V, N);
-    float3 up = nnet_sky_eval(normalize(float3(N.x * 0.45f, max(N.y, 0.15f), N.z * 0.45f)), L);
-    float3 hor = nnet_sky_eval(normalize(float3(N.x, 0.05f, N.z)), L);
-    float3 gnd = nnet_sky_eval(normalize(float3(N.x * 0.3f, -0.45f, N.z * 0.3f)), L);
+    float3 up = nnet_sky_eval(safe_normalize(float3(N.x * 0.45f, max(N.y, 0.15f), N.z * 0.45f), float3(0.0f, 1.0f, 0.0f)), L);
+    float3 hor = nnet_sky_eval(safe_normalize(float3(N.x, 0.05f, N.z), float3(1.0f, 0.0f, 0.0f)), L);
+    float3 gnd = nnet_sky_eval(safe_normalize(float3(N.x * 0.3f, -0.45f, N.z * 0.3f), float3(0.0f, -1.0f, 0.0f)), L);
     float3 diff_irrad = lerp(gnd, lerp(hor, up, saturate(N.y * 0.7f + 0.3f)), saturate(N.y * 0.5f + 0.5f));
     float3 env_spec = lerp(nnet_sky_eval(R, L), diff_irrad, rough * rough);
     float NdotV = saturate(dot(N, V));
@@ -122,10 +127,10 @@ float3 nnet_ibl(float3 N, float3 V, float3 L, float3 alb, float rough, float sky
     return ((1.0f - F) * alb * diff_irrad + F * env_spec * (1.0f - 0.55f * rough)) * (sky_int * ao);
 }
 
-// Bake 2048x2048 PBR cache coupling frozen analytic wood.slang + .nnet neural residual buffer
+// Bake 2048x2048 PBR cache coupling analytic materials/granite.slang + .nnet neural residual buffer
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_bake_wood_nnet_cache(
+void cs_bake_granite_nnet_cache(
     uint3 tid : SV_DispatchThreadID,
     ConstantBuffer<BakeNNetParams> bp,
     StructuredBuffer<NNetPbrOut> nn_field,
@@ -180,11 +185,12 @@ SkyVSOut vs_sky(uint vid : SV_VertexID) {
 
 [shader("fragment")]
 float4 fs_sky(SkyVSOut inp, ConstantBuffer<RenderUniforms> u) : SV_Target0 {
-    float3 fwd = normalize(float3(0.0f, 0.34f, -0.02f) - u.camera_pos.xyz);
-    float3 right = normalize(cross(fwd, float3(0.0f, 1.0f, 0.0f)));
-    float3 up = cross(right, fwd);
-    float3 ray = normalize(fwd + right * (inp.ndc.x * u.disp_cfg.w / u.disp_cfg.z) + up * (inp.ndc.y * u.disp_cfg.w));
-    return float4(nnet_agx(nnet_sky_eval(ray, normalize(u.light_dir.xyz)) * u.camera_pos.w), 1.0f);
+    float3 fwd = safe_normalize(float3(0.0f, 0.34f, -0.02f) - u.camera_pos.xyz, float3(0.0f, 0.0f, -1.0f));
+    float3 right = safe_normalize(cross(fwd, float3(0.0f, 1.0f, 0.0f)), float3(1.0f, 0.0f, 0.0f));
+    float3 up = safe_normalize(cross(right, fwd), float3(0.0f, 1.0f, 0.0f));
+    float inv_aspect = max(abs(u.disp_cfg.z), 1e-5f);
+    float3 ray = safe_normalize(fwd + right * (inp.ndc.x * u.disp_cfg.w / inv_aspect) + up * (inp.ndc.y * u.disp_cfg.w), fwd);
+    return float4(nnet_agx(nnet_sky_eval(ray, safe_normalize(u.light_dir.xyz, float3(0.0f, 1.0f, 0.0f))) * u.camera_pos.w), 1.0f);
 }
 
 [shader("vertex")]
@@ -200,9 +206,9 @@ VSOut vs_pbr(uint vid : SV_VertexID, ConstantBuffer<RenderUniforms> u, Structure
     VSOut o;
     o.clip_pos   = mul(u.view_proj, wp);
     o.world_pos  = wp.xyz;
-    o.world_n    = normalize(mul((float3x3)u.model, v.norm_v.xyz));
-    o.world_t    = normalize(mul((float3x3)u.model, v.tang_sign.xyz));
-    o.world_b    = normalize(cross(o.world_n, o.world_t) * v.tang_sign.w);
+    o.world_n    = safe_normalize(mul((float3x3)u.model, v.norm_v.xyz), float3(0.0f, 1.0f, 0.0f));
+    o.world_t    = safe_normalize(mul((float3x3)u.model, v.tang_sign.xyz), float3(1.0f, 0.0f, 0.0f));
+    o.world_b    = safe_normalize(cross(o.world_n, o.world_t) * v.tang_sign.w, float3(0.0f, 0.0f, 1.0f));
     o.uv_m       = float2(v.pos_u.w, v.norm_v.w);
     o.light_clip = mul(u.light_view_proj, wp);
     return o;
@@ -233,11 +239,13 @@ float4 fs_pbr(
     Texture2D<float>  shadow_map,
     SamplerState      shadow_s
 ) : SV_Target0 {
-    float3 N_geo = normalize(inp.world_n);
-    float3 T_geo = normalize(inp.world_t - dot(inp.world_t, N_geo) * N_geo);
-    float3 B_geo = normalize(cross(N_geo, T_geo));
-    float3 V = normalize(u.camera_pos.xyz - inp.world_pos);
-    float3 L = normalize(u.light_dir.xyz);
+    float3 N_geo = safe_normalize(inp.world_n, float3(0.0f, 1.0f, 0.0f));
+    float3 t_ref = (abs(N_geo.y) > 0.9f) ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 1.0f, 0.0f);
+    float3 t_fallback = safe_normalize(cross(t_ref, N_geo), float3(1.0f, 0.0f, 0.0f));
+    float3 T_geo = safe_normalize(inp.world_t - dot(inp.world_t, N_geo) * N_geo, t_fallback);
+    float3 B_geo = safe_normalize(cross(N_geo, T_geo), float3(0.0f, 0.0f, 1.0f));
+    float3 V = safe_normalize(u.camera_pos.xyz - inp.world_pos, float3(0.0f, 0.0f, 1.0f));
+    float3 L = safe_normalize(u.light_dir.xyz, float3(0.0f, 1.0f, 0.0f));
 
     if (u.flags.x != 0u) {
         float vis = (u.flags.y != 0u) ? nnet_shadow_pcf(shadow_map, shadow_s, inp.light_clip) : 1.0f;
@@ -249,8 +257,8 @@ float4 fs_pbr(
 
     float tile_m = max(u.disp_cfg.y, 0.1f);
     float h_span = 0.0180f;
-    float3 view_ts  = normalize(float3(dot(V, T_geo), dot(V, B_geo), max(dot(V, N_geo), 1e-4f)));
-    float3 light_ts = normalize(float3(dot(L, T_geo), dot(L, B_geo), dot(L, N_geo)));
+    float3 view_ts  = safe_normalize(float3(dot(V, T_geo), dot(V, B_geo), max(dot(V, N_geo), 1e-4f)), float3(0.0f, 0.0f, 1.0f));
+    float3 light_ts = safe_normalize(float3(dot(L, T_geo), dot(L, B_geo), dot(L, N_geo)), float3(0.0f, 0.0f, 1.0f));
     float2 uv01 = inp.uv_m / tile_m;
     float2 duv_dx = ddx(uv01), duv_dy = ddy(uv01);
     float ign = frac(52.9829189f * frac(dot(inp.clip_pos.xy, float2(0.06711056f, 0.00583715f))));
@@ -323,7 +331,7 @@ float4 fs_pbr(
     float rough = sg_kaplanyan_specular_aa(alb_r.a, ddx(N_sh), ddy(N_sh), 0.35f, 0.22f);
 
     float vis = ((u.flags.y != 0u) ? nnet_shadow_pcf(shadow_map, shadow_s, inp.light_clip) : 1.0f) * local_vis;
-    float3 H = normalize(V + L);
+    float3 H = safe_normalize(V + L, N_sh);
     float NdotL = saturate(dot(N_sh, L));
     float NdotV = max(dot(N_sh, V), 0.05f);
     float NdotH = saturate(dot(N_sh, H));
