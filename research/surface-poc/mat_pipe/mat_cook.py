@@ -6,14 +6,11 @@ import argparse, concurrent.futures, hashlib, json, os, shutil, subprocess, sys,
 from pathlib import Path
 from typing import Any
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-SURFACE_POC_DIR = SCRIPT_DIR.parent
+SCRIPT_DIR = Path(__file__).resolve().parent; SURFACE_POC_DIR = SCRIPT_DIR.parent
 ARENA_DIR, FV4_DIR = SURFACE_POC_DIR / "arena", SURFACE_POC_DIR / "fv4"
-CACHE_DIR = Path.home() / ".cache" / "bob-mat-cook"
-ZONES_CACHE = CACHE_DIR / "zones"
+CACHE_DIR = Path.home() / ".cache" / "bob-mat-cook"; ZONES_CACHE = CACHE_DIR / "zones"
 HOST_BIN, HOST_SRC, HOST_HASH = CACHE_DIR / "cook_host", CACHE_DIR / "cook_host.mm", CACHE_DIR / "cook_host.sha256"
-COMP_LIB, COMP_HASH = CACHE_DIR / "composite.metallib", CACHE_DIR / "composite.sha256"
-BC7_LIB, BC7_HASH = CACHE_DIR / "bc7.metallib", CACHE_DIR / "bc7.sha256"
+COMP_LIB, COMP_HASH, BC7_LIB, BC7_HASH = CACHE_DIR / "composite.metallib", CACHE_DIR / "composite.sha256", CACHE_DIR / "bc7.metallib", CACHE_DIR / "bc7.sha256"
 
 if str(SCRIPT_DIR) not in sys.path: sys.path.insert(0, str(SCRIPT_DIR))
 import mat_pipe  # noqa: E402
@@ -34,7 +31,9 @@ void cs_eval_zone(uint3 tid : SV_DispatchThreadID, ConstantBuffer<ZoneEvalParams
 """
 
 COMPOSITE_SLANG = r"""
+#define MAT_NEURAL_NO_ENTRY
 #include "material_kit.slang"
+#include "mat-neural/mat_neural_residual.slang"
 static const float ARENA_PI = 3.14159265358979323846f;
 struct CompParams { uint res, num_zones, seed, _p0; float tile_m, h_min_mm, inv_span_mm, tw_band, noise_amp, wetness, hao_strength, aniso_strength, aniso_rot_rad, _p1, _p2, _p3; };
 struct ArenaUniforms { float4x4 view_proj, light_view_proj, model; float4 camera_pos, light_dir, light_color; uint4 config, flags; float4 disp_cfg; };
@@ -128,19 +127,35 @@ void cs_displace_mesh(uint3 tid : SV_DispatchThreadID, ConstantBuffer<DisplacePa
     VSOut o = { mul(u.view_proj, wp), wp.xyz, v.base_pos_h.xyz, wn, wt, normalize(cross(wn, wt) * v.tang_sign.w), float2(v.pos_u.w, v.norm_v.w), mul(u.light_view_proj, wp) }; return o;
 }
 [shader("fragment")]
-float4 fs_arena(VSOut inp, ConstantBuffer<ArenaUniforms> u, Texture2D<float4> c_alb, Texture2D<float4> c_sg, Texture2D<float> c_h, SamplerState asamp) : SV_Target0 {
+float4 fs_arena(VSOut inp, ConstantBuffer<ArenaUniforms> u, ConstantBuffer<float4> nn_cfg, ConstantBuffer<MatOpticsCB> nn_opt, Texture2D<float4> c_alb, Texture2D<float4> c_sg, Texture2D<float4> c_nn_alb, Texture2D<float4> c_nn_nrm, SamplerState asamp) : SV_Target0 {
     float3 Ng = normalize(inp.world_n), Tg = normalize(inp.world_t - dot(inp.world_t, Ng) * Ng), Bg = normalize(cross(Ng, Tg)), V = normalize(u.camera_pos.xyz - inp.world_pos), L = normalize(u.light_dir.xyz);
     if (u.flags.z != 0u) { float3 fa = float3(0.24f,0.23f,0.21f); return float4(arena_agx(((fa * (1.0f / ARENA_PI)) * u.light_color.rgb * (u.light_dir.w * saturate(dot(Ng, L))) + eval_ibl(Ng, V, L, fa, 0.88f, 0.0f, u.light_color.w, 1.0f)) * u.camera_pos.w), 1.0f); }
     float2 uv01 = inp.uv_m / max(u.disp_cfg.y, 0.1f), dux = ddx(uv01), duy = ddy(uv01);
     float4 ar = c_alb.SampleGrad(asamp, uv01, dux, duy), sg = c_sg.SampleGrad(asamp, uv01, dux, duy);
-    float3 Nraw = Ng - (Tg * sg.x + Bg * sg.y), Ns = (dot(Nraw, Nraw) > 1e-10f) ? (Nraw * rsqrt(dot(Nraw, Nraw))) : Ng;
+    float3 alb = ar.rgb, nn_spec = float3(0.0f); float rough = clamp(ar.a, 0.04f, 0.99f), ao_v = sg.w, nn_sheen = 0.0f; float2 sxy = sg.xy;
+    if (nn_cfg.x > 1e-4f) {
+        float mip_lod = max(0.0f, log2(max(max(length(dux), length(duy)) * 1024.0f, 1e-4f))), att = saturate(nn_cfg.x) * exp(-mip_lod * max(nn_cfg.y, 0.0f));
+        float2 nuv = mn_warp_uv_nonperiodic(uv01); float4 na = c_nn_alb.SampleLevel(asamp, nuv, mip_lod), nn = c_nn_nrm.SampleLevel(asamp, nuv, mip_lod);
+        alb = clamp(alb * (float3(1.0f) + na.rgb * att), float3(0.015f), float3(0.96f)); sxy += nn.xy * (0.50f * att); rough = clamp(rough + na.a * att, 0.04f, 0.99f); ao_v = clamp(ao_v + nn.z * att, 0.12f, 1.0f);
+    }
+    float3 Nraw = Ng - (Tg * sxy.x + Bg * sxy.y), Ns = (dot(Nraw, Nraw) > 1e-10f) ? (Nraw * rsqrt(dot(Nraw, Nraw))) : Ng;
     if (dot(Ns, V) < 0.02f) Ns = normalize(lerp(Ns, Ng, 0.5f));
-    float3 H = normalize(V + L); float rough = clamp(ar.a, 0.04f, 0.99f), met = saturate(sg.z);
+    float3 H = normalize(V + L); float met = saturate(sg.z);
     float NL = saturate(dot(Ns, L)), NV = max(dot(Ns, V), 0.05f), NH = saturate(dot(Ns, H)), VH = saturate(dot(V, H)), a = max(rough * rough, 0.002f), a2 = a * a, d = (NH * NH) * (a2 - 1.0f) + 1.0f;
+    if (nn_cfg.x > 1e-4f) { MatOpticsResidualOut op = mn_eval_optics_brdf_cb(nn_opt, NV, NL, dot(H, Tg), rough, nn_cfg.w, nn_cfg.x); nn_spec = op.delta_spec; nn_sheen = op.delta_sheen; }
     float D = a2 / max(ARENA_PI * d * d, 1e-6f), Vis = 0.5f / max(NL * sqrt(NV * NV * (1.0f - a2) + a2) + NV * sqrt(NL * NL * (1.0f - a2) + a2), 1e-5f);
-    float3 F0 = lerp(float3(0.04f), ar.rgb, met), F = F0 + (float3(1.0f) - F0) * pow(saturate(1.0f - VH), 5.0f);
-    float3 dir = ((1.0f - F) * (1.0f - met) * ar.rgb * (1.0f / ARENA_PI) + D * Vis * F) * u.light_color.rgb * (u.light_dir.w * NL);
-    return float4(arena_agx((dir + eval_ibl(Ns, V, L, ar.rgb, rough, met, u.light_color.w, sg.w)) * u.camera_pos.w), 1.0f);
+    float3 F0 = lerp(float3(0.04f), alb, met), F = F0 + (float3(1.0f) - F0) * pow(saturate(1.0f - VH), 5.0f);
+    float3 dir = ((1.0f - F) * (1.0f - met) * alb * (1.0f / ARENA_PI) + D * Vis * F + max(nn_spec, float3(0.0f))) * u.light_color.rgb * (u.light_dir.w * NL);
+    return float4(arena_agx((dir + alb * (nn_sheen * (0.35f + 0.65f * NL)) * u.light_color.w + eval_ibl(Ns, V, L, alb, rough, met, u.light_color.w, ao_v)) * u.camera_pos.w), 1.0f);
+}
+[shader("compute")] [numthreads(8, 8, 1)]
+void cs_eval_micro_relief(uint3 tid : SV_DispatchThreadID, ConstantBuffer<float4> nn_cfg, StructuredBuffer<uint> nn_buf, Texture2D<float4> in_lin, Texture2D<float> in_h, RWTexture2D<float4> out_na, RWTexture2D<float4> out_nn) {
+    if (tid.x >= 1024u || tid.y >= 1024u) return;
+    float2 uv = (float2(tid.xy) + 0.5f) / 1024.0f;
+    uint tw, th; in_lin.GetDimensions(tw, th); int2 sxy = int2(uv * float2(float(tw), float(th)));
+    float4 ar = in_lin.Load(int3(sxy, 0)); float bh = in_h.Load(int3(sxy, 0)) * 2.0f - 1.0f;
+    MatMicroReliefOut mr = mn_eval_micro_relief_mlp(nn_buf, uv, bh, 0.0f, nn_cfg.z, ar.a, 1.0f, nn_cfg.y);
+    out_na[tid.xy] = float4(mr.delta_albedo, mr.delta_roughness); out_nn[tid.xy] = float4(mr.delta_normal_xy, mr.delta_ao, 0.0f);
 }
 [shader("compute")] [numthreads(8, 8, 1)]
 void cs_horizon_ao(uint3 tid : SV_DispatchThreadID, ConstantBuffer<CompParams> p,
@@ -210,27 +225,21 @@ static bool save_img(const std::string& path, const void* data, uint32_t w, uint
     bool ok = dst && img && (CGImageDestinationAddImage(dst, img, nullptr), CGImageDestinationFinalize(dst));
     if (dst) CFRelease(dst); if (img) CGImageRelease(img); CGContextRelease(ctx); CGColorSpaceRelease(cs); return ok;
 }
-static GpuMesh upload_mesh(id<MTLDevice> d, const CpuMesh& c) {
-    GpuMesh g; g.vc = (uint32_t)c.vertices.size(); g.ic = (uint32_t)c.indices.size();
-    g.src = [d newBufferWithBytes:c.vertices.data() length:g.vc * sizeof(VertexIn) options:MTLResourceStorageModeShared];
-    g.dst = [d newBufferWithLength:g.vc * sizeof(DisplacedVertex) options:MTLResourceStorageModePrivate];
-    g.idx = [d newBufferWithBytes:c.indices.data() length:g.ic * sizeof(uint32_t) options:MTLResourceStorageModeShared]; return g;
-}
+static GpuMesh upload_mesh(id<MTLDevice> d, const CpuMesh& c) { GpuMesh g; g.vc = (uint32_t)c.vertices.size(); g.ic = (uint32_t)c.indices.size(); g.src = [d newBufferWithBytes:c.vertices.data() length:g.vc * sizeof(VertexIn) options:MTLResourceStorageModeShared]; g.dst = [d newBufferWithLength:g.vc * sizeof(DisplacedVertex) options:MTLResourceStorageModePrivate]; g.idx = [d newBufferWithBytes:c.indices.data() length:g.ic * sizeof(uint32_t) options:MTLResourceStorageModeShared]; return g; }
 int main(int argc, const char** argv) {
 @autoreleasepool {
-    std::string compPath, bc7Path, zoneCsv, outDir; uint32_t res = 1024u, seed = 42u, doBc7 = 0u, doShow = 0u;
-    float tile_m = 0.90f, h_min = -12.0f, h_max = 8.0f, wet = 0.0f, tw_b = 0.4f, amp = 0.035f, hao_s = 1.0f, aniso_s = 0.0f, aniso_rot = 0.0f;
+    std::string compPath, bc7Path, zoneCsv, outDir, nnPath; uint32_t res = 1024u, seed = 42u, doBc7 = 0u, doShow = 0u;
+    float h_min = -12.0f, h_max = 8.0f, wet = 0.0f, tw_b = 0.4f, amp = 0.035f, hao_s = 1.0f, aniso_s = 0.0f, aniso_rot = 0.0f, tile_m = 0.90f, nn_str = 0.0f, nn_fade = 0.45f, nn_mid = 0.5f, nn_shid = 0.25f;
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string a = argv[i];
-        if (a == "--comp-lib") compPath = argv[i + 1]; else if (a == "--bc7-lib") bc7Path = argv[i + 1];
-        else if (a == "--zone-libs") zoneCsv = argv[i + 1]; else if (a == "--out") outDir = argv[i + 1];
-        else if (a == "--res") res = (uint32_t)std::stoul(argv[i + 1]); else if (a == "--seed") seed = (uint32_t)std::stoul(argv[i + 1]);
-        else if (a == "--tile-m") tile_m = std::stof(argv[i + 1]); else if (a == "--h-min-mm") h_min = std::stof(argv[i + 1]);
-        else if (a == "--h-max-mm") h_max = std::stof(argv[i + 1]); else if (a == "--wetness") wet = std::stof(argv[i + 1]);
-        else if (a == "--tw-band") tw_b = std::stof(argv[i + 1]); else if (a == "--amp") amp = std::stof(argv[i + 1]);
-        else if (a == "--hao-strength") hao_s = std::stof(argv[i + 1]); else if (a == "--aniso-strength") aniso_s = std::stof(argv[i + 1]);
-        else if (a == "--aniso-rot-deg") aniso_rot = std::stof(argv[i + 1]) * 0.0174532925f;
+        if (a == "--comp-lib") compPath = argv[i + 1]; else if (a == "--bc7-lib") bc7Path = argv[i + 1]; else if (a == "--zone-libs") zoneCsv = argv[i + 1]; else if (a == "--out") outDir = argv[i + 1];
+        else if (a == "--res") res = (uint32_t)std::stoul(argv[i + 1]); else if (a == "--seed") seed = (uint32_t)std::stoul(argv[i + 1]); else if (a == "--tile-m") tile_m = std::stof(argv[i + 1]);
+        else if (a == "--h-min-mm") h_min = std::stof(argv[i + 1]); else if (a == "--h-max-mm") h_max = std::stof(argv[i + 1]); else if (a == "--wetness") wet = std::stof(argv[i + 1]);
+        else if (a == "--tw-band") tw_b = std::stof(argv[i + 1]); else if (a == "--amp") amp = std::stof(argv[i + 1]); else if (a == "--hao-strength") hao_s = std::stof(argv[i + 1]);
+        else if (a == "--aniso-strength") aniso_s = std::stof(argv[i + 1]); else if (a == "--aniso-rot-deg") aniso_rot = std::stof(argv[i + 1]) * 0.0174532925f;
         else if (a == "--bc7") doBc7 = (uint32_t)std::stoul(argv[i + 1]); else if (a == "--showcase") doShow = (uint32_t)std::stoul(argv[i + 1]);
+        else if (a == "--nn-weights") nnPath = argv[i + 1]; else if (a == "--nn-strength") nn_str = std::stof(argv[i + 1]); else if (a == "--nn-mip-fade") nn_fade = std::stof(argv[i + 1]);
+        else if (a == "--nn-mat-id") nn_mid = std::stof(argv[i + 1]); else if (a == "--nn-sheen-id") nn_shid = std::stof(argv[i + 1]);
     }
     std::vector<std::string> zlibs; std::stringstream ss(zoneCsv); std::string tok;
     while (std::getline(ss, tok, ',')) if (!tok.empty()) zlibs.push_back(tok);
@@ -250,7 +259,7 @@ int main(int argc, const char** argv) {
     id<MTLTexture> tOrmRaw = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModePrivate), tOrm = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModeShared);
     id<MTLTexture> tAniso = mkT(MTLPixelFormatRGBA8Unorm, res, res, NO, rw, MTLStorageModeShared), tHmm = mkT(MTLPixelFormatR32Float, res, res, NO, rw, MTLStorageModePrivate);
     id<MTLTexture> tH = mkT(MTLPixelFormatR16Unorm, res, res, YES, rw, MTLStorageModeShared), tLin = mkT(MTLPixelFormatRGBA16Float, res, res, YES, rw, MTLStorageModePrivate), tSg = mkT(MTLPixelFormatRGBA16Float, res, res, YES, rw, MTLStorageModePrivate);
-    double bake_ms = 0.0, comp_ms = 0.0, bc7_ms = 0.0;
+    double bake_ms = 0.0, comp_ms = 0.0, bc7_ms = 0.0, arena_gpu_ms = 0.0;
     for (size_t zi = 0; zi < zlibs.size(); ++zi) {
         id<MTLComputePipelineState> psoZ = mkC(loadLib(zlibs[zi]), @"cs_eval_zone");
         id<MTLTexture> sAr = [zAr newTextureViewWithPixelFormat:MTLPixelFormatRGBA16Float textureType:MTLTextureType2D levels:NSMakeRange(0,1) slices:NSMakeRange(zi,1)];
@@ -265,29 +274,20 @@ int main(int argc, const char** argv) {
     {
         CompParams cp = { res, (uint32_t)zlibs.size(), seed, 0u, tile_m, h_min, 1.0f / h_span, tw_b, amp, wet, hao_s, aniso_s, aniso_rot, 0.0f, 0.0f, 0.0f };
         id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
-        [ce setComputePipelineState:psoComp]; [ce setBytes:&cp length:sizeof(cp) atIndex:0];
-        [ce setTexture:zAr atIndex:0]; [ce setTexture:zHm atIndex:1]; [ce setTexture:tAlb atIndex:2]; [ce setTexture:tOrmRaw atIndex:3]; [ce setTexture:tHmm atIndex:4]; [ce setTexture:tLin atIndex:5];
-        [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-        [ce setComputePipelineState:psoHao]; [ce setBytes:&cp length:sizeof(cp) atIndex:9];
-        [ce setTexture:tHmm atIndex:15]; [ce setTexture:tOrmRaw atIndex:16]; [ce setTexture:tOrm atIndex:17]; [ce setTexture:tAniso atIndex:18];
-        [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-        [ce setComputePipelineState:psoNrm]; [ce setBytes:&cp length:sizeof(cp) atIndex:1];
-        [ce setTexture:tHmm atIndex:6]; [ce setTexture:tOrm atIndex:7]; [ce setTexture:tNrm atIndex:8]; [ce setTexture:tH atIndex:9]; [ce setTexture:tSg atIndex:10];
-        [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; [ce endEncoding];
+        [ce setComputePipelineState:psoComp]; [ce setBytes:&cp length:sizeof(cp) atIndex:0]; [ce setTexture:zAr atIndex:0]; [ce setTexture:zHm atIndex:1]; [ce setTexture:tAlb atIndex:2]; [ce setTexture:tOrmRaw atIndex:3]; [ce setTexture:tHmm atIndex:4]; [ce setTexture:tLin atIndex:5]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [ce setComputePipelineState:psoHao]; [ce setBytes:&cp length:sizeof(cp) atIndex:13]; [ce setTexture:tHmm atIndex:20]; [ce setTexture:tOrmRaw atIndex:21]; [ce setTexture:tOrm atIndex:22]; [ce setTexture:tAniso atIndex:23]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [ce setComputePipelineState:psoNrm]; [ce setBytes:&cp length:sizeof(cp) atIndex:1]; [ce setTexture:tHmm atIndex:6]; [ce setTexture:tOrm atIndex:7]; [ce setTexture:tNrm atIndex:8]; [ce setTexture:tH atIndex:9]; [ce setTexture:tSg atIndex:10]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; [ce endEncoding];
         if (doShow) { id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder]; [be generateMipmapsForTexture:tLin]; [be generateMipmapsForTexture:tSg]; [be generateMipmapsForTexture:tH]; [be endEncoding]; }
         [cb commit]; [cb waitUntilCompleted]; comp_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
     }
     if (doBc7) {
         uint32_t bx = (res + 3u) / 4u, by = (res + 3u) / 4u; size_t bbytes = (size_t)bx * by * 16u;
         id<MTLBuffer> bAlb = [dev newBufferWithLength:bbytes options:MTLResourceStorageModeShared], bNrm = [dev newBufferWithLength:bbytes options:MTLResourceStorageModeShared];
-        Bc7MipParams bp = { res, res, bx, by, 0u, 0u, 0u, 0u };
-        id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
-        [ce setComputePipelineState:psoBc7];
-        [ce setBytes:&bp length:sizeof(bp) atIndex:0]; [ce setTexture:tAlb atIndex:0]; [ce setBuffer:bAlb offset:0 atIndex:1]; [ce dispatchThreads:MTLSizeMake(bx, by, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        Bc7MipParams bp = { res, res, bx, by, 0u, 0u, 0u, 0u }; id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+        [ce setComputePipelineState:psoBc7]; [ce setBytes:&bp length:sizeof(bp) atIndex:0]; [ce setTexture:tAlb atIndex:0]; [ce setBuffer:bAlb offset:0 atIndex:1]; [ce dispatchThreads:MTLSizeMake(bx, by, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         [ce setBytes:&bp length:sizeof(bp) atIndex:0]; [ce setTexture:tNrm atIndex:0]; [ce setBuffer:bNrm offset:0 atIndex:1]; [ce dispatchThreads:MTLSizeMake(bx, by, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         [ce endEncoding]; [cb commit]; [cb waitUntilCompleted]; bc7_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
-        std::ofstream(outDir + "/bc7_albedo_rough.bin", std::ios::binary).write((const char*)bAlb.contents, bbytes);
-        std::ofstream(outDir + "/bc7_normal_ao.bin", std::ios::binary).write((const char*)bNrm.contents, bbytes);
+        std::ofstream(outDir + "/bc7_albedo_rough.bin", std::ios::binary).write((const char*)bAlb.contents, bbytes); std::ofstream(outDir + "/bc7_normal_ao.bin", std::ios::binary).write((const char*)bNrm.contents, bbytes);
     }
     std::vector<uint8_t> rgba((size_t)res * res * 4u); std::vector<uint16_t> h16((size_t)res * res); MTLRegion reg = MTLRegionMake2D(0, 0, res, res);
     [tAlb getBytes:rgba.data() bytesPerRow:res * 4u fromRegion:reg mipmapLevel:0]; if (!save_img(outDir + "/albedo.png", rgba.data(), res, res, 0)) return 5;
@@ -304,30 +304,48 @@ int main(int argc, const char** argv) {
         id<MTLSamplerState> aniso = [dev newSamplerStateWithDescriptor:asd];
         id<MTLTexture> colTex = mkT(MTLPixelFormatRGBA8Unorm, kWidth, kHeight, NO, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModeShared), depTex = mkT(MTLPixelFormatDepth32Float, kWidth, kHeight, NO, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
         GpuMesh floorM = upload_mesh(dev, build_arena_floor()), sceneM = upload_mesh(dev, build_arena_scene(1)); float h_min_m = h_min * 0.001f, h_span_m = h_span * 0.001f;
-        auto disp = [&](id<MTLCommandBuffer> cb, const GpuMesh& gm, float sc) {
-            id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder]; DisplaceParams dp = { gm.vc, 0u, seed, 1u, sc, tile_m, h_min_m, h_span_m };
-            [e setComputePipelineState:psoDisp]; [e setBytes:&dp length:sizeof(dp) atIndex:2]; [e setBuffer:gm.src offset:0 atIndex:3]; [e setBuffer:gm.dst offset:0 atIndex:4]; [e setTexture:tH atIndex:11]; [e setSamplerState:aniso atIndex:0];
-            [e dispatchThreads:MTLSizeMake(gm.vc, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)]; [e endEncoding];
-        };
+        auto disp = [&](id<MTLCommandBuffer> cb, const GpuMesh& gm, float sc) { id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder]; DisplaceParams dp = { gm.vc, 0u, seed, 1u, sc, tile_m, h_min_m, h_span_m }; [e setComputePipelineState:psoDisp]; [e setBytes:&dp length:sizeof(dp) atIndex:2]; [e setBuffer:gm.src offset:0 atIndex:3]; [e setBuffer:gm.dst offset:0 atIndex:4]; [e setTexture:tH atIndex:11]; [e setSamplerState:aniso atIndex:0]; [e dispatchThreads:MTLSizeMake(gm.vc, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)]; [e endEncoding]; };
         { id<MTLCommandBuffer> cb = [q commandBuffer]; disp(cb, floorM, 0.0f); disp(cb, sceneM, 0.45f); [cb commit]; [cb waitUntilCompleted]; }
         simd::float3 L = simd::normalize(f3(0.62f, 0.56f, 0.54f));
+        std::vector<uint8_t> nnBytes(15648, 0u);
+        if (!nnPath.empty() && fs::is_regular_file(nnPath)) { std::ifstream nf(nnPath, std::ios::binary); nnBytes.assign((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>()); if (nnBytes.size() < 15648u) nnBytes.resize(15648u, 0u); }
+        std::vector<uint8_t> optBytes(128, 0u);
+        std::copy_n(nnBytes.data(), 16, optBytes.data()); std::copy_n(nnBytes.data() + 15536, 112, optBytes.data() + 16);
+        id<MTLBuffer> nnBuf = [dev newBufferWithBytes:nnBytes.data() length:nnBytes.size() options:MTLResourceStorageModeShared], nnOptBuf = [dev newBufferWithBytes:optBytes.data() length:128 options:MTLResourceStorageModeShared];
+        simd::float4 nnCfg = simd::make_float4((!nnPath.empty() && nn_str > 1e-4f) ? nn_str : 0.0f, nn_fade, nn_mid, nn_shid), nnOff = simd::make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+        id<MTLTexture> tNnAlb = mkT(MTLPixelFormatRGBA16Float, 1024, 1024, YES, rw, MTLStorageModePrivate), tNnNrm = mkT(MTLPixelFormatRGBA16Float, 1024, 1024, YES, rw, MTLStorageModePrivate);
+        if (nnCfg.x > 1e-4f) {
+            id<MTLComputePipelineState> psoMr = mkC(cLib, @"cs_eval_micro_relief"); id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+            [ce setComputePipelineState:psoMr]; [ce setBytes:&nnCfg length:sizeof(nnCfg) atIndex:11]; [ce setBuffer:nnBuf offset:0 atIndex:12];
+            [ce setTexture:tLin atIndex:16]; [ce setTexture:tH atIndex:17]; [ce setTexture:tNnAlb atIndex:18]; [ce setTexture:tNnNrm atIndex:19];
+            [ce dispatchThreads:MTLSizeMake(1024, 1024, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; [ce endEncoding];
+            id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder]; [be generateMipmapsForTexture:tNnAlb]; [be generateMipmapsForTexture:tNnNrm]; [be endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        }
         const std::vector<CameraPreset> cams = { { "closeup", f3(0.08f,0.38f,0.88f), f3(-0.02f,0.25f,0.44f), 34.0f }, { "silhouette_edge", f3(-1.08f,0.40f,0.65f), f3(-0.62f,0.30f,-0.04f), 34.0f } };
         std::vector<uint8_t> srgba((size_t)kWidth * kHeight * 4);
-        for (const auto& c : cams) {
+        for (size_t ci = 0; ci < cams.size(); ++ci) {
+            const auto& c = cams[ci]; int reps = (ci == 0) ? 20 : 1; std::vector<double> fms;
             ArenaUniforms u = makeUniforms(c.eye, c.target, c.fov_deg, L, 0u, 5u, false, false, false); u.disp_cfg = simd::make_float4(h_span_m, tile_m, 0.0f, 0.0f);
-            ArenaUniforms su = makeSkyUniforms(c.eye, c.target, c.fov_deg, L); id<MTLCommandBuffer> cb = [q commandBuffer];
-            MTLRenderPassDescriptor* mp = [MTLRenderPassDescriptor renderPassDescriptor]; mp.colorAttachments[0].texture = colTex; mp.colorAttachments[0].loadAction = MTLLoadActionClear; mp.colorAttachments[0].storeAction = MTLStoreActionStore; mp.colorAttachments[0].clearColor = MTLClearColorMake(0.18, 0.28, 0.44, 1.0);
-            mp.depthAttachment.texture = depTex; mp.depthAttachment.loadAction = MTLLoadActionClear; mp.depthAttachment.storeAction = MTLStoreActionDontCare; mp.depthAttachment.clearDepth = 1.0;
-            id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:mp]; [e setRenderPipelineState:psoArena]; [e setDepthStencilState:dsOn]; [e setFrontFacingWinding:MTLWindingCounterClockwise]; [e setCullMode:MTLCullModeBack];
-            [e setFragmentTexture:tLin atIndex:12]; [e setFragmentTexture:tSg atIndex:13]; [e setFragmentSamplerState:aniso atIndex:1];
-            [e setVertexBytes:&u length:sizeof(u) atIndex:6]; [e setVertexBuffer:sceneM.dst offset:0 atIndex:7]; [e setFragmentBytes:&u length:sizeof(u) atIndex:8]; [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:sceneM.ic indexType:MTLIndexTypeUInt32 indexBuffer:sceneM.idx indexBufferOffset:0];
-            ArenaUniforms uf = u; uf.flags.z = 1u; [e setVertexBytes:&uf length:sizeof(uf) atIndex:6]; [e setVertexBuffer:floorM.dst offset:0 atIndex:7]; [e setFragmentBytes:&uf length:sizeof(uf) atIndex:8]; [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:floorM.ic indexType:MTLIndexTypeUInt32 indexBuffer:floorM.idx indexBufferOffset:0];
-            [e setRenderPipelineState:psoSky]; [e setDepthStencilState:dsOff]; [e setCullMode:MTLCullModeNone]; [e setFragmentBytes:&su length:sizeof(su) atIndex:5]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-            [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
+            ArenaUniforms su = makeSkyUniforms(c.eye, c.target, c.fov_deg, L);
+            for (int r = 0; r < reps; ++r) {
+                id<MTLCommandBuffer> cb = [q commandBuffer];
+                MTLRenderPassDescriptor* mp = [MTLRenderPassDescriptor renderPassDescriptor]; mp.colorAttachments[0].texture = colTex; mp.colorAttachments[0].loadAction = MTLLoadActionClear; mp.colorAttachments[0].storeAction = MTLStoreActionStore; mp.colorAttachments[0].clearColor = MTLClearColorMake(0.18, 0.28, 0.44, 1.0);
+                mp.depthAttachment.texture = depTex; mp.depthAttachment.loadAction = MTLLoadActionClear; mp.depthAttachment.storeAction = MTLStoreActionDontCare; mp.depthAttachment.clearDepth = 1.0;
+                id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:mp]; [e setRenderPipelineState:psoArena]; [e setDepthStencilState:dsOn]; [e setFrontFacingWinding:MTLWindingCounterClockwise]; [e setCullMode:MTLCullModeBack];
+                [e setFragmentTexture:tLin atIndex:12]; [e setFragmentTexture:tSg atIndex:13]; [e setFragmentTexture:tNnAlb atIndex:14]; [e setFragmentTexture:tNnNrm atIndex:15]; [e setFragmentSamplerState:aniso atIndex:1]; [e setFragmentBuffer:nnOptBuf offset:0 atIndex:10];
+                [e setVertexBytes:&u length:sizeof(u) atIndex:6]; [e setVertexBuffer:sceneM.dst offset:0 atIndex:7]; [e setFragmentBytes:&u length:sizeof(u) atIndex:8]; [e setFragmentBytes:&nnCfg length:sizeof(nnCfg) atIndex:9];
+                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:sceneM.ic indexType:MTLIndexTypeUInt32 indexBuffer:sceneM.idx indexBufferOffset:0];
+                ArenaUniforms uf = u; uf.flags.z = 1u; [e setVertexBytes:&uf length:sizeof(uf) atIndex:6]; [e setVertexBuffer:floorM.dst offset:0 atIndex:7]; [e setFragmentBytes:&uf length:sizeof(uf) atIndex:8]; [e setFragmentBytes:&nnOff length:sizeof(nnOff) atIndex:9];
+                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:floorM.ic indexType:MTLIndexTypeUInt32 indexBuffer:floorM.idx indexBufferOffset:0];
+                [e setRenderPipelineState:psoSky]; [e setDepthStencilState:dsOff]; [e setCullMode:MTLCullModeNone]; [e setFragmentBytes:&su length:sizeof(su) atIndex:5]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
+                if (ci == 0 && r >= 10) fms.push_back((cb.GPUEndTime - cb.GPUStartTime) * 1000.0);
+            }
+            if (ci == 0 && !fms.empty()) { std::sort(fms.begin(), fms.end()); arena_gpu_ms = fms[fms.size() / 2]; }
             [colTex getBytes:srgba.data() bytesPerRow:kWidth * 4 fromRegion:MTLRegionMake2D(0, 0, kWidth, kHeight) mipmapLevel:0]; save_rgba_png(outDir + "/" + c.name + ".png", srgba.data(), kWidth, kHeight);
         }
     }
-    std::ofstream(outDir + "/cook_metrics.json") << std::fixed << std::setprecision(4) << "{\"gpu_device\":\"" << dev.name.UTF8String << "\",\"resolution\":" << res << ",\"bake_ms\":" << bake_ms << ",\"composite_ms\":" << comp_ms << ",\"bc7_ms\":" << bc7_ms << "}\n";
+    std::ofstream(outDir + "/cook_metrics.json") << std::fixed << std::setprecision(4) << "{\"gpu_device\":\"" << dev.name.UTF8String << "\",\"resolution\":" << res << ",\"bake_ms\":" << bake_ms << ",\"composite_ms\":" << comp_ms << ",\"bc7_ms\":" << bc7_ms << ",\"arena_gpu_ms\":" << arena_gpu_ms << "}\n";
 }
 return 0;
 }
@@ -335,7 +353,6 @@ return 0;
 
 
 def _slangc_bin() -> str: return shutil.which("slangc") or str(Path.home() / ".local" / "bin" / "slangc")
-
 def _build_metallib(slang_file: Path, out_lib: Path, entries: list[str] | None, extra_inc: Path) -> None:
     m_path, a_path = out_lib.with_suffix(".metal"), out_lib.with_suffix(".air")
     e_flags = [x for e in (entries or []) for x in ("-entry", e)]
@@ -356,7 +373,7 @@ def ensure_cook_runtime(need_bc7: bool) -> None:
         r = subprocess.run(["clang++", "-std=c++23", "-ObjC++", "-O2", "-Wall", "-Wextra", "-I", str(ARENA_DIR), str(HOST_SRC), "-framework", "Metal", "-framework", "Foundation", "-framework", "CoreGraphics", "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-o", str(tmp)], capture_output=True, text=True, timeout=30)
         if r.returncode != 0: tmp.unlink(missing_ok=True); raise RuntimeError(f"Failed to compile cook_host:\n{r.stderr}")
         tmp.replace(HOST_BIN); HOST_HASH.write_text(want_h + "\n", encoding="utf-8")
-    want_c = hashlib.sha256(COMPOSITE_SLANG.encode("utf-8")).hexdigest()
+    want_c = hashlib.sha256((COMPOSITE_SLANG + (SURFACE_POC_DIR / "mat-neural" / "mat_neural_residual.slang").read_text(encoding="utf-8")).encode("utf-8")).hexdigest()
     if not (COMP_LIB.is_file() and COMP_HASH.is_file() and COMP_HASH.read_text(encoding="utf-8").strip() == want_c):
         cs = CACHE_DIR / "composite.slang"; cs.write_text(COMPOSITE_SLANG, encoding="utf-8")
         _build_metallib(cs, COMP_LIB, None, CACHE_DIR); COMP_HASH.write_text(want_c + "\n", encoding="utf-8")
@@ -376,7 +393,6 @@ def _compile_zone_cached(wrapper_src: str, needs_ff: bool) -> Path:
         tmp_lib = zdir / "out.metallib"; _build_metallib(epath, tmp_lib, ["cs_eval_zone"], zdir); tmp_lib.replace(out_lib)
     finally: shutil.rmtree(zdir, ignore_errors=True)
     return out_lib
-
 def _compile_recipe_zones(recipe: mat_pipe.MatPipeRecipe, contract: dict[str, Any]) -> list[Path]:
     tasks: list[tuple[str, bool]] = []
     if recipe.zones:
@@ -393,14 +409,19 @@ def _compile_recipe_zones(recipe: mat_pipe.MatPipeRecipe, contract: dict[str, An
         return list(pool.map(lambda t: _compile_zone_cached(t[0], t[1]), tasks))
 
 
-def cook_recipe(recipe_path: Path, out_dir: Path, res: int = 1024, bc7: bool = False, glb: bool = False, showcase: bool = False) -> dict[str, Any]:
+def cook_recipe(recipe_path: Path, out_dir: Path, res: int = 1024, bc7: bool = False, glb: bool = False, showcase: bool = False, neural_weights: Path | None = None, neural_strength: float | None = None, neural_mip_fade: float | None = None) -> dict[str, Any]:
     t0 = time.perf_counter(); recipe = mat_pipe.parse_mat_pipe(recipe_path.read_text(encoding="utf-8")); contract = mat_pipe.validate_recipe(recipe)
     out_dir.mkdir(parents=True, exist_ok=True); ensure_cook_runtime(need_bc7=bc7)
     t_cmp = time.perf_counter(); zone_libs = _compile_recipe_zones(recipe, contract); compile_ms = (time.perf_counter() - t_cmp) * 1000.0
     nz = len(zone_libs); tw_b = min(max(recipe.zones["transition_width"] * nz, 0.12), 0.92) if recipe.zones else 0.4
     amp = recipe.zones["organic_noise_amp"] if recipe.zones else 0.0
     opt = contract["optics"]; tile_m = max(float(opt["physical_tile_cm"]) * 0.01, 0.01)
-    r = subprocess.run([str(HOST_BIN), "--comp-lib", str(COMP_LIB), "--bc7-lib", str(BC7_LIB), "--zone-libs", ",".join(str(p) for p in zone_libs), "--out", str(out_dir), "--res", str(res), "--seed", str(recipe.base["seed"]), "--tile-m", f"{tile_m:.4f}", "--h-min-mm", str(contract["derived"]["h_min_mm"]), "--h-max-mm", str(contract["derived"]["h_max_mm"]), "--wetness", str(recipe.weather["wetness"]), "--tw-band", f"{tw_b:.4f}", "--amp", f"{amp:.4f}", "--hao-strength", f"{opt['horizon_ao_strength']:.4f}", "--aniso-strength", f"{opt['anisotropy']:.4f}", "--aniso-rot-deg", f"{opt['anisotropy_rotation_deg']:.4f}", "--bc7", "1" if bc7 else "0", "--showcase", "1" if showcase else "0"], capture_output=True, text=True, timeout=60)
+    nd = contract.get("neural_detail") or {}
+    nn_w = str(neural_weights) if neural_weights else (str((SURFACE_POC_DIR / nd["weights"]).resolve()) if nd.get("weights") and not Path(nd["weights"]).is_absolute() else str(nd.get("weights", "")))
+    nn_s = neural_strength if neural_strength is not None else float(nd.get("strength", 0.85 if nn_w else 0.0))
+    nn_f = neural_mip_fade if neural_mip_fade is not None else float(nd.get("mip_fade", 0.45))
+    nn_args = ["--nn-weights", nn_w, "--nn-strength", f"{nn_s:.4f}", "--nn-mip-fade", f"{nn_f:.4f}", "--nn-mat-id", f"{float(nd.get('mat_id', 0.5)):.4f}", "--nn-sheen-id", f"{float(nd.get('sheen_id', 0.25)):.4f}"] if nn_w else []
+    r = subprocess.run([str(HOST_BIN), "--comp-lib", str(COMP_LIB), "--bc7-lib", str(BC7_LIB), "--zone-libs", ",".join(str(p) for p in zone_libs), "--out", str(out_dir), "--res", str(res), "--seed", str(recipe.base["seed"]), "--tile-m", f"{tile_m:.4f}", "--h-min-mm", str(contract["derived"]["h_min_mm"]), "--h-max-mm", str(contract["derived"]["h_max_mm"]), "--wetness", str(recipe.weather["wetness"]), "--tw-band", f"{tw_b:.4f}", "--amp", f"{amp:.4f}", "--hao-strength", f"{opt['horizon_ao_strength']:.4f}", "--aniso-strength", f"{opt['anisotropy']:.4f}", "--aniso-rot-deg", f"{opt['anisotropy_rotation_deg']:.4f}", "--bc7", "1" if bc7 else "0", "--showcase", "1" if showcase else "0", *nn_args], capture_output=True, text=True, timeout=60)
     if r.returncode != 0: raise RuntimeError(f"cook_host failed:\n{r.stderr}\n{r.stdout}")
     gpu = json.loads((out_dir / "cook_metrics.json").read_text(encoding="utf-8"))
     maps = {k: str((out_dir / f"{k}.png").resolve()) for k in ("albedo", "normal", "orm", "height", "anisotropy")}
@@ -409,7 +430,7 @@ def cook_recipe(recipe_path: Path, out_dir: Path, res: int = 1024, bc7: bool = F
     if glb: gp = export_material_glb(out_dir / f"{recipe.name}.glb", contract, out_dir / "albedo.png", out_dir / "normal.png", out_dir / "orm.png", out_dir / "anisotropy.png"); validate_glb(gp); glb_path = str(gp.resolve())
     export_ms = (time.perf_counter() - t_exp) * 1000.0
     showcase_out = ({k: str((out_dir / f"{k}.png").resolve()) for k in ("closeup", "silhouette_edge")} if showcase else None)
-    profile = {"schema": "bob.material_physical_profile.v1", "material": recipe.name, "resolution": res, "gpu_device": gpu["gpu_device"], "physical": contract["physical"], "optics": opt, "zones": contract["zones"], "derived": contract["derived"], "maps": maps, "bc7": bc7_out, "glb": glb_path, "showcase": showcase_out, "timing_ms": {"compile_ms": round(compile_ms, 2), "bake_ms": round(gpu["bake_ms"], 3), "composite_ms": round(gpu["composite_ms"], 3), "bc7_ms": round(gpu["bc7_ms"], 3), "export_ms": round(export_ms, 2), "total_ms": round((time.perf_counter() - t0) * 1000.0, 2)}}
+    profile = {"schema": "bob.material_physical_profile.v1", "material": recipe.name, "resolution": res, "gpu_device": gpu["gpu_device"], "physical": contract["physical"], "optics": opt, "zones": contract["zones"], "neural_detail": ({"weights": nn_w, "strength": nn_s, "mip_fade": nn_f} if nn_w else None), "derived": contract["derived"], "maps": maps, "bc7": bc7_out, "glb": glb_path, "showcase": showcase_out, "timing_ms": {"compile_ms": round(compile_ms, 2), "bake_ms": round(gpu["bake_ms"], 3), "composite_ms": round(gpu["composite_ms"], 3), "bc7_ms": round(gpu["bc7_ms"], 3), "arena_gpu_ms": round(gpu.get("arena_gpu_ms", 0.0), 4), "export_ms": round(export_ms, 2), "total_ms": round((time.perf_counter() - t0) * 1000.0, 2)}}
     (out_dir / "physical_profile.json").write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
     return profile
 
@@ -417,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Bob Unified .mat.pipe GPU Cooker & Exporter")
     ap.add_argument("recipe", type=Path); ap.add_argument("--out", type=Path, required=True); ap.add_argument("--res", type=int, default=1024, choices=(256, 512, 1024, 2048))
     ap.add_argument("--bc7", action="store_true"); ap.add_argument("--glb", action="store_true"); ap.add_argument("--showcase", action="store_true")
-    a = ap.parse_args(argv); print(json.dumps(cook_recipe(a.recipe, a.out, res=a.res, bc7=a.bc7, glb=a.glb, showcase=a.showcase), indent=2)); return 0
+    ap.add_argument("--nn-weights", type=Path, default=None); ap.add_argument("--nn-strength", type=float, default=None); ap.add_argument("--nn-mip-fade", type=float, default=None)
+    a = ap.parse_args(argv); print(json.dumps(cook_recipe(a.recipe, a.out, res=a.res, bc7=a.bc7, glb=a.glb, showcase=a.showcase, neural_weights=a.nn_weights, neural_strength=a.nn_strength, neural_mip_fade=a.nn_mip_fade), indent=2)); return 0
 
 if __name__ == "__main__": raise SystemExit(main())

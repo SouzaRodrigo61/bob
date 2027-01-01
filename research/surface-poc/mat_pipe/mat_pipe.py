@@ -7,29 +7,20 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-SURFACE_POC_DIR = SCRIPT_DIR.parent
-MAT_BENCH_PY = SURFACE_POC_DIR / "mat_bench.py"
+SCRIPT_DIR = Path(__file__).resolve().parent; SURFACE_POC_DIR = SCRIPT_DIR.parent; MAT_BENCH_PY = SURFACE_POC_DIR / "mat_bench.py"
 
 
 @dataclass
 class MaterialPhysicalProfile:
-    friction: float; density_kg_m3: float; elasticity: float; flammability: float; acoustic: str
-    bend_stiffness: float = 0.0; stretch_resistance: float = 0.0
+    friction: float; density_kg_m3: float; elasticity: float; flammability: float; acoustic: str; bend_stiffness: float = 0.0; stretch_resistance: float = 0.0
     def to_dict(self) -> dict[str, Any]: return asdict(self)
-
 @dataclass
 class MaterialOpticalProfile:
-    anisotropy: float; anisotropy_rotation_deg: float; sheen_color: str; sheen_roughness: float
-    iridescence: float; iridescence_ior: float; iridescence_thickness_nm: float
-    clearcoat: float; clearcoat_roughness: float; horizon_ao_strength: float; physical_tile_cm: float
+    anisotropy: float; anisotropy_rotation_deg: float; sheen_color: str; sheen_roughness: float; iridescence: float; iridescence_ior: float; iridescence_thickness_nm: float; clearcoat: float; clearcoat_roughness: float; horizon_ao_strength: float; physical_tile_cm: float
     def to_dict(self) -> dict[str, Any]: return asdict(self)
 
-def _kit(fn: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]:
-    return {"kind": "kit", "fn": fn, "slang": slang, "h_min": h_min, "h_max": h_max}
-
-def _mod(name: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]:
-    return {"kind": "mod", "fn": f"eval{name}", "def": f"default{name}Params", "sample": f"{name}Sample", "params": f"{name}Params", "slang": slang, "h_min": h_min, "h_max": h_max}
+def _kit(fn: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]: return {"kind": "kit", "fn": fn, "slang": slang, "h_min": h_min, "h_max": h_max}
+def _mod(name: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]: return {"kind": "mod", "fn": f"eval{name}", "def": f"default{name}Params", "sample": f"{name}Sample", "params": f"{name}Params", "slang": slang, "h_min": h_min, "h_max": h_max}
 
 # (archetype_meta, physical_defaults, optical_defaults) — single source of truth for all 31 archetypes
 _ARCH_SPECS: dict[str, tuple[dict[str, Any], tuple[Any, ...], tuple[Any, ...]]] = {
@@ -69,7 +60,6 @@ ARCHETYPES: dict[str, dict[str, Any]] = {k: v[0] for k, v in _ARCH_SPECS.items()
 ARCHETYPE_PHYSICAL_DEFAULTS: dict[str, MaterialPhysicalProfile] = {k: MaterialPhysicalProfile(*v[1]) for k, v in _ARCH_SPECS.items()}
 ARCHETYPE_OPTICAL_DEFAULTS: dict[str, MaterialOpticalProfile] = {k: MaterialOpticalProfile(*v[2]) for k, v in _ARCH_SPECS.items()}
 
-
 def resolve_archetype_slang(archetype: str) -> Path:
     if archetype not in ARCHETYPES: raise ValueError(f"Unknown archetype: {archetype!r}")
     return SURFACE_POC_DIR / ARCHETYPES[archetype]["slang"]
@@ -104,13 +94,12 @@ class MatPipeRecipe:
     physical: dict[str, Any] = field(default_factory=dict)
     optics: dict[str, Any] = field(default_factory=dict)
     zones: dict[str, Any] | None = None
+    neural_detail: dict[str, Any] | None = None
     _acoustic_explicit: bool = False
 
 
-def compute_pressure_kpa(mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35) -> float:
-    return (max(mass_kg, 0.0) * 9.81 * max(impact_factor, 0.0)) / (max(contact_area_cm2, 1.0) * 1e-4) / 1000.0
-def compute_temporal_decay(age_s: float, recovery_rate: float) -> float:
-    return math.exp(-max(age_s, 0.0) * max(recovery_rate, 0.0) * 0.25)
+def compute_pressure_kpa(mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35) -> float: return (max(mass_kg, 0.0) * 9.81 * max(impact_factor, 0.0)) / (max(contact_area_cm2, 1.0) * 1e-4) / 1000.0
+def compute_temporal_decay(age_s: float, recovery_rate: float) -> float: return math.exp(-max(age_s, 0.0) * max(recovery_rate, 0.0) * 0.25)
 def compute_sinkage_mm(contract: dict[str, Any], mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35, age_s: float = 0.0) -> tuple[float, float]:
     """Exact CPU mirror of ds_compute_sinkage_mm + temporal recovery decay."""
     d, w = contract["deform"], contract["weather"]
@@ -214,6 +203,10 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
         elif fn == "physical_tile_cm":
             if not pos: raise ValueError("physical_tile_cm() requires a numeric value")
             rec.optics["physical_tile_cm"] = float(pos[0])
+        elif fn == "neural_detail":
+            w_path = kw.get("weights", pos[0] if pos else None)
+            if not isinstance(w_path, str) or not w_path.strip(): raise ValueError("neural_detail() requires weights='...'")
+            rec.neural_detail = {"weights": w_path.strip(), "strength": float(kw.get("strength", 0.85)), "mip_fade": float(kw.get("mip_fade", 0.45)), "mat_id": float(kw.get("mat_id", 0.5)), "sheen_id": float(kw.get("sheen_id", 0.25))}
         elif fn in ("zones", "zone"):
             z_cfg = rec.zones or {"transition_width": 0.06, "organic_noise_amp": 0.035, "items": []}
             if fn == "zone": z_cfg["items"].append(_build_zone(pos, kw, len(z_cfg["items"])))
@@ -237,8 +230,7 @@ def _check_unit(val: float, label: str) -> None:
 def _hex_to_rgb01(hex_str: str) -> tuple[float, float, float]:
     m = _HEX_RE.match(hex_str)
     if not m: raise ValueError(f"Invalid hex color: {hex_str!r}")
-    v = int(m.group(1), 16)
-    return ((v >> 16) & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, (v & 0xFF) / 255.0
+    v = int(m.group(1), 16); return ((v >> 16) & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, (v & 0xFF) / 255.0
 def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     if not re.match(r"^[a-z0-9_]+$", recipe.name): raise ValueError(f"Invalid material name {recipe.name!r}")
     b_arch = recipe.base["archetype"]
@@ -300,9 +292,14 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
             seen_z.add(z["name"]); _hex_to_rgb01(z["tint"])
             if not (0.0 < z["scale"] <= 16.0) or not (-0.5 <= z["rough_bias"] <= 0.5): raise ValueError(f"zone scale/rough out of range: {z['name']!r}")
             _check_unit(z["piloerection"], "zone.piloerection"); _check_unit(z["style"], "zone.style")
+    if recipe.neural_detail:
+        nd = recipe.neural_detail
+        if not nd["weights"].endswith(".mat.nn"): raise ValueError(f"neural_detail.weights must end with .mat.nn: {nd['weights']!r}")
+        if not (0.0 <= nd["strength"] <= 2.0) or not (0.0 <= nd["mip_fade"] <= 4.0): raise ValueError(f"neural_detail strength/mip_fade out of range: {nd}")
+        _check_unit(nd["mat_id"], "neural_detail.mat_id"); _check_unit(nd["sheen_id"], "neural_detail.sheen_id")
     effective_loose = round(pt["loose_grain"] * (1.0 - 0.85 * w["wetness"]), 6)
     is_deformable = d["regime"] != "rigid" and d["plasticity"] > 0.0 and d["max_indent_mm"] > 0.0
-    contract = {"schema": "bob.material_dynamic_contract.v1", "name": recipe.name, "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None, "zones": ({"transition_width": recipe.zones["transition_width"], "organic_noise_amp": recipe.zones["organic_noise_amp"], "items": [dict(z) for z in recipe.zones["items"]]} if recipe.zones else None), "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose}, "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac), "physical": phys, "optics": opt}
+    contract = {"schema": "bob.material_dynamic_contract.v1", "name": recipe.name, "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None, "zones": ({"transition_width": recipe.zones["transition_width"], "organic_noise_amp": recipe.zones["organic_noise_amp"], "items": [dict(z) for z in recipe.zones["items"]]} if recipe.zones else None), "neural_detail": dict(recipe.neural_detail) if recipe.neural_detail else None, "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose}, "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac), "physical": phys, "optics": opt}
     sink_30, _ = compute_sinkage_mm(contract, 30.0, 220.0, 1.35); sink_110, rim_110 = compute_sinkage_mm(contract, 110.0, 220.0, 1.35)
     z_arches = [z["archetype"] for z in recipe.zones["items"]] if recipe.zones else [b_arch]
     h_min = min(ARCHETYPES[a]["h_min"] for a in z_arches) - (d["max_indent_mm"] if is_deformable else 0.0)
@@ -430,10 +427,10 @@ def render_recipe(recipe_path: Path, out_dir: Path, skip_vps: bool = True, stamp
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Bob .mat.pipe Industrial Compiler"); sub = ap.add_subparsers(dest="cmd", required=True)
-    p_c = sub.add_parser("contract"); p_c.add_argument("recipe", type=Path); p_c.add_argument("--out", type=Path, default=None)
-    p_e = sub.add_parser("emit"); p_e.add_argument("recipe", type=Path); p_e.add_argument("--out", type=Path, required=True)
-    p_r = sub.add_parser("render"); p_r.add_argument("recipe", type=Path); p_r.add_argument("--out", type=Path, required=True); p_r.add_argument("--with-vps", action="store_true"); p_r.add_argument("--stamp", type=str, default=None)
-    p_v = sub.add_parser("validate"); p_v.add_argument("target", type=Path)
+    for cname, extra in (("contract", ("--out", False)), ("emit", ("--out", True)), ("render", ("--out", True))):
+        sp = sub.add_parser(cname); sp.add_argument("recipe", type=Path); sp.add_argument(extra[0], type=Path, default=None, required=extra[1])
+        if cname == "render": sp.add_argument("--with-vps", action="store_true"); sp.add_argument("--stamp", type=str, default=None)
+    sub.add_parser("validate").add_argument("target", type=Path)
     args = ap.parse_args(argv)
     if args.cmd == "contract":
         txt = json.dumps(validate_recipe(parse_mat_pipe(args.recipe.read_text(encoding="utf-8"))), indent=2) + "\n"
