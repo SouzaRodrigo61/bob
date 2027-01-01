@@ -35,39 +35,39 @@ def apply_world_stress_pose(arm, pose_id: int, is_canonical: bool = False) -> No
     if pose_id == 0:
         return
     yaw = -90.0 if is_canonical else 0.0
-    if pose_id == 1:  # Gallop (AAA 25% scapula / 75% upper-leg distribution)
+    if pose_id == 1:  # Gallop (AAA 25% scapula / 75% humerus distribution)
         pose = [
-            (("spine_01", "bone_1"), (0, 6, 0)),
-            (("spine_02", "bone_2"), (0, 8, 0)),
-            (("spine_03", "bone_3"), (0, 6, 0)),
-            (("neck_01", "bone_4"), (0, 22, 0)),
-            (("head", "bone_5"), (0, 12, 0)),
-            (("tail_01", "bone_17"), (0, 38, 0)),
-            (("tail_02", "bone_18"), (0, 20, 0)),
+            (("spine_01_lumbar", "bone_1"), (0, 6, 0)),
+            (("spine_02_thoracic", "bone_2"), (0, 8, 0)),
+            (("spine_03_withers", "bone_3"), (0, 6, 0)),
+            (("neck_01_cervical_base", "bone_4"), (0, 22, 0)),
+            (("neck_02_cervical_mid", "bone_5"), (0, 12, 0)),
+            (("tail_01_dock", "bone_17"), (0, 38, 0)),
+            (("tail_02_mid", "bone_18"), (0, 20, 0)),
             (("front_leg_r_scapula", "bone_12"), (0, -14, 0)),
-            (("front_leg_r_upper", "bone_13"), (0, -38, 0)),
-            (("front_leg_r_lower", "bone_14"), (0, 28, 0)),
+            (("front_leg_r_humerus", "bone_13"), (0, -38, 0)),
+            (("front_leg_r_radius", "bone_14"), (0, 28, 0)),
             (("front_leg_l_scapula", "bone_7"), (0, 12, 0)),
-            (("front_leg_l_upper", "bone_8"), (0, 38, 0)),
-            (("front_leg_l_lower", "bone_9"), (0, 32, 0)),
-            (("back_leg_r_thigh", "bone_25"), (0, 36, 0)),
-            (("back_leg_r_shin", "bone_26"), (0, -14, 0)),
-            (("back_leg_r_cannon", "bone_27"), (0, 20, 0)),
-            (("back_leg_l_thigh", "bone_20"), (0, -28, 0)),
-            (("back_leg_l_shin", "bone_21"), (0, 30, 0)),
-            (("back_leg_l_cannon", "bone_22"), (0, -16, 0)),
+            (("front_leg_l_humerus", "bone_8"), (0, 38, 0)),
+            (("front_leg_l_radius", "bone_9"), (0, 32, 0)),
+            (("back_leg_r_femur", "bone_25"), (0, 36, 0)),
+            (("back_leg_r_tibia", "bone_26"), (0, -14, 0)),
+            (("back_leg_r_metatarsus", "bone_27"), (0, 20, 0)),
+            (("back_leg_l_femur", "bone_20"), (0, -28, 0)),
+            (("back_leg_l_tibia", "bone_21"), (0, 30, 0)),
+            (("back_leg_l_metatarsus", "bone_22"), (0, -16, 0)),
         ]
-    else:  # Neck Turned + Front-Right Leg Lifted (25% scapula glide / 75% upper lift)
+    else:  # Neck Turned + Front-Right Leg Lifted (25% scapula glide / 75% humerus lift)
         pose = [
-            (("spine_03", "bone_3"), (0, -4, -8)),
-            (("neck_01", "bone_4"), (0, -10, -30)),
-            (("head", "bone_5"), (0, 8, -26)),
-            (("tail_01", "bone_17"), (0, 24, -10)),
-            (("tail_02", "bone_18"), (0, 16, -6)),
+            (("spine_03_withers", "bone_3"), (0, -4, -8)),
+            (("neck_01_cervical_base", "bone_4"), (0, -10, -30)),
+            (("neck_02_cervical_mid", "bone_5"), (0, 8, -26)),
+            (("tail_01_dock", "bone_17"), (0, 24, -10)),
+            (("tail_02_mid", "bone_18"), (0, 16, -6)),
             (("front_leg_r_scapula", "bone_12"), (0, -22, 0)),
-            (("front_leg_r_upper", "bone_13"), (0, -65, 0)),
-            (("front_leg_r_lower", "bone_14"), (0, 95, 0)),
-            (("front_leg_r_pastern", "bone_15"), (0, 20, 0)),
+            (("front_leg_r_humerus", "bone_13"), (0, -65, 0)),
+            (("front_leg_r_radius", "bone_14"), (0, 95, 0)),
+            (("front_leg_r_metacarpus", "bone_15"), (0, 20, 0)),
         ]
     for names, (rx, ry, rz) in pose:
         _apply_world_rot(arm, names, rx, ry, rz, yaw_deg=yaw)

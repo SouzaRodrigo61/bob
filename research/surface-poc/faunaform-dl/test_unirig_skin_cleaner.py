@@ -11,6 +11,7 @@ import unittest
 import numpy as np
 
 from unirig_canonical_map import (
+    build_plumb_rig_contract,
     compute_soft_tissue_color0,
     map_quadruped_canonical_bones,
     parse_mat_pipe_physical,
@@ -50,38 +51,56 @@ class TestUniRigSkinCleaner(unittest.TestCase):
         self.assertNotEqual(branch_id[5], branch_id[8])
 
     def test_canonical_quadruped_auto_mapper(self) -> None:
-        # 16-bone synthetic quadruped (pelvis, 2 spine, neck+head, tail, 4 legs x 2)
-        parents = [-1, 0, 1, 2, 3, 0, 2, 6, 2, 8, 0, 10, 0, 12]
+        # 30-bone synthetic ungulate matching UniRig topology
+        parents = [
+            -1, 0, 1, 2,                          # 0..3 pelvis + 3 spine
+            3, 4, 5,                              # 4..6 neck + cranium
+            3, 7, 8, 9, 10,                       # 7..11 front_leg_l (5)
+            3, 12, 13, 14, 15,                    # 12..16 front_leg_r (5)
+            0, 17, 18,                            # 17..19 tail (3)
+            0, 20, 21, 22, 23,                    # 20..24 back_leg_l (5)
+            0, 25, 26, 27, 28,                    # 25..29 back_leg_r (5)
+        ]
         heads = np.array([
-            [-0.5, 0.0, 0.2], [-0.1, 0.0, 0.2], [0.4, 0.0, 0.2],  # 0..2 trunk
-            [0.5, 0.0, 0.4], [0.7, 0.0, 0.6],                     # 3..4 neck, head
-            [-0.7, 0.0, 0.2],                                     # 5 tail
-            [0.4, 0.2, 0.1], [0.4, 0.2, -0.3],                    # 6..7 front_leg_l
-            [0.4, -0.2, 0.1], [0.4, -0.2, -0.3],                  # 8..9 front_leg_r
-            [-0.5, 0.2, 0.1], [-0.5, 0.2, -0.3],                  # 10..11 back_leg_l
-            [-0.5, -0.2, 0.1], [-0.5, -0.2, -0.3],                # 12..13 back_leg_r
+            [-0.5, 0.0, 0.2], [-0.1, 0.0, 0.2], [0.2, 0.0, 0.2], [0.45, 0.0, 0.25],
+            [0.5, 0.0, 0.35], [0.7, 0.0, 0.55], [0.9, 0.0, 0.45],
+            [0.4, 0.2, 0.1], [0.4, 0.2, -0.1], [0.4, 0.2, -0.35], [0.4, 0.2, -0.6], [0.4, 0.2, -0.75],
+            [0.4, -0.2, 0.1], [0.4, -0.2, -0.1], [0.4, -0.2, -0.35], [0.4, -0.2, -0.6], [0.4, -0.2, -0.75],
+            [-0.7, 0.0, 0.25], [-0.8, 0.0, 0.05], [-0.85, 0.0, -0.2],
+            [-0.5, 0.2, 0.1], [-0.5, 0.2, -0.1], [-0.5, 0.2, -0.35], [-0.5, 0.2, -0.6], [-0.5, 0.2, -0.75],
+            [-0.5, -0.2, 0.1], [-0.5, -0.2, -0.1], [-0.5, -0.2, -0.35], [-0.5, -0.2, -0.6], [-0.5, -0.2, -0.75],
         ], dtype=np.float32)
         tails = heads + np.array([
-            [0.0, 0.0, 0.1], [0.4, 0.0, 0.0], [0.1, 0.0, 0.0],
-            [0.2, 0.0, 0.2], [0.2, 0.0, -0.1],
-            [-0.2, 0.0, -0.1],
-            [0.0, 0.0, -0.3], [0.0, 0.0, -0.3],
-            [0.0, 0.0, -0.3], [0.0, 0.0, -0.3],
-            [0.0, 0.0, -0.3], [0.0, 0.0, -0.3],
-            [0.0, 0.0, -0.3], [0.0, 0.0, -0.3],
+            [0.0, 0.0, 0.1], [0.3, 0.0, 0.0], [0.25, 0.0, 0.05], [0.1, 0.0, 0.05],
+            [0.2, 0.0, 0.2], [0.2, 0.0, -0.1], [0.15, 0.0, -0.15],
+            *([[0.0, 0.0, -0.15]] * 10),
+            [-0.1, 0.0, -0.2], [-0.05, 0.0, -0.25], [-0.05, 0.0, -0.25],
+            *([[0.0, 0.0, -0.15]] * 10),
         ], dtype=np.float32)
         names, fwd = map_quadruped_canonical_bones(parents, heads, tails)
         self.assertGreater(fwd[0], 0.99)
-        self.assertEqual(names[0], "root_pelvis")
-        self.assertEqual(names[1], "spine_01")
-        self.assertEqual(names[2], "spine_02")
-        self.assertEqual(names[3], "neck_01")
-        self.assertEqual(names[4], "head")
-        self.assertEqual(names[5], "tail_01")
-        self.assertEqual(names[6], "front_leg_l_scapula")
-        self.assertEqual(names[8], "front_leg_r_scapula")
-        self.assertEqual(names[10], "back_leg_l_thigh")
-        self.assertEqual(names[12], "back_leg_r_thigh")
+        expected = {
+            0: "root_pelvis", 1: "spine_01_lumbar", 2: "spine_02_thoracic", 3: "spine_03_withers",
+            4: "neck_01_cervical_base", 5: "neck_02_cervical_mid", 6: "head_cranium",
+            7: "front_leg_l_scapula", 8: "front_leg_l_humerus", 9: "front_leg_l_radius",
+            10: "front_leg_l_metacarpus", 11: "front_leg_l_hoof",
+            12: "front_leg_r_scapula", 13: "front_leg_r_humerus", 14: "front_leg_r_radius",
+            15: "front_leg_r_metacarpus", 16: "front_leg_r_hoof",
+            17: "tail_01_dock", 18: "tail_02_mid", 19: "tail_03_tip",
+            20: "back_leg_l_femur", 21: "back_leg_l_tibia", 22: "back_leg_l_metatarsus",
+            23: "back_leg_l_pastern", 24: "back_leg_l_hoof",
+            25: "back_leg_r_femur", 26: "back_leg_r_tibia", 27: "back_leg_r_metatarsus",
+            28: "back_leg_r_pastern", 29: "back_leg_r_hoof",
+        }
+        for idx, ename in expected.items():
+            self.assertEqual(names[idx], ename)
+
+        contract = build_plumb_rig_contract(names)
+        self.assertEqual(contract["schema_version"], "plumb.rig_contract.v1")
+        self.assertEqual(contract["nomenclature"], "anatomical_quadruped_v1")
+        self.assertEqual(contract["color_0_channels"]["R"], "muscle_bulge")
+        self.assertIn("front_leg_r_humerus", contract["joint_limits_deg"])
+        self.assertIn("back_leg_l_metatarsus", contract["joint_limits_deg"])
 
         phys = parse_mat_pipe_physical(HERE.parent / "mat_pipe" / "catalog" / "fauna" / "ungulado_cavalo_completo.mat.pipe")
         self.assertAlmostEqual(float(phys["friction"]), 0.48, places=2)

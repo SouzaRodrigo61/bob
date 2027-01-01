@@ -18,41 +18,65 @@ import numpy as np
 
 from unirig_skin_cleaner import build_vertex_adjacency, classify_bone_topology, _laplacian_smooth
 
-FRONT_LEG_PARTS = ("scapula", "upper", "lower", "pastern", "hoof")
-BACK_LEG_PARTS = ("thigh", "shin", "cannon", "pastern", "hoof")
+SPINE_PARTS = ("01_lumbar", "02_thoracic", "03_withers")
+NECK_PARTS = ("01_cervical_base", "02_cervical_mid")
+TAIL_PARTS = ("01_dock", "02_mid", "03_tip")
+FRONT_LEG_PARTS = ("scapula", "humerus", "radius", "metacarpus", "hoof")
+BACK_LEG_PARTS = ("femur", "tibia", "metatarsus", "pastern", "hoof")
+
+COLOR_0_CHANNELS: Dict[str, str] = {
+    "R": "muscle_bulge",
+    "G": "soft_tissue_jiggle",
+    "B": "coat_piloerection",
+}
 
 UNGULATE_JOINT_LIMITS_DEG: Dict[str, List[float]] = {
     "root_pelvis": [-20.0, 20.0],
-    "spine_01": [-18.0, 18.0],
-    "spine_02": [-18.0, 18.0],
-    "spine_03": [-15.0, 15.0],
-    "neck_01": [-45.0, 55.0],
-    "head": [-35.0, 45.0],
-    "head_muzzle": [-10.0, 10.0],
-    "tail_01": [-50.0, 75.0],
-    "tail_02": [-45.0, 60.0],
-    "tail_03": [-45.0, 60.0],
+    "spine_01_lumbar": [-18.0, 18.0],
+    "spine_02_thoracic": [-18.0, 18.0],
+    "spine_03_withers": [-15.0, 15.0],
+    "neck_01_cervical_base": [-45.0, 55.0],
+    "neck_02_cervical_mid": [-35.0, 45.0],
+    "head_cranium": [-30.0, 35.0],
+    "tail_01_dock": [-50.0, 75.0],
+    "tail_02_mid": [-45.0, 60.0],
+    "tail_03_tip": [-45.0, 60.0],
     "front_leg_l_scapula": [-30.0, 30.0],
-    "front_leg_l_upper": [-75.0, 55.0],
-    "front_leg_l_lower": [-5.0, 115.0],
-    "front_leg_l_pastern": [-45.0, 45.0],
+    "front_leg_l_humerus": [-75.0, 55.0],
+    "front_leg_l_radius": [-5.0, 115.0],
+    "front_leg_l_metacarpus": [-45.0, 45.0],
     "front_leg_l_hoof": [-25.0, 25.0],
     "front_leg_r_scapula": [-30.0, 30.0],
-    "front_leg_r_upper": [-75.0, 55.0],
-    "front_leg_r_lower": [-5.0, 115.0],
-    "front_leg_r_pastern": [-45.0, 45.0],
+    "front_leg_r_humerus": [-75.0, 55.0],
+    "front_leg_r_radius": [-5.0, 115.0],
+    "front_leg_r_metacarpus": [-45.0, 45.0],
     "front_leg_r_hoof": [-25.0, 25.0],
-    "back_leg_l_thigh": [-55.0, 65.0],
-    "back_leg_l_shin": [-15.0, 95.0],
-    "back_leg_l_cannon": [-55.0, 45.0],
+    "back_leg_l_femur": [-55.0, 65.0],
+    "back_leg_l_tibia": [-15.0, 95.0],
+    "back_leg_l_metatarsus": [-55.0, 45.0],
     "back_leg_l_pastern": [-45.0, 45.0],
     "back_leg_l_hoof": [-25.0, 25.0],
-    "back_leg_r_thigh": [-55.0, 65.0],
-    "back_leg_r_shin": [-15.0, 95.0],
-    "back_leg_r_cannon": [-55.0, 45.0],
+    "back_leg_r_femur": [-55.0, 65.0],
+    "back_leg_r_tibia": [-15.0, 95.0],
+    "back_leg_r_metatarsus": [-55.0, 45.0],
     "back_leg_r_pastern": [-45.0, 45.0],
     "back_leg_r_hoof": [-25.0, 25.0],
 }
+
+
+def build_plumb_rig_contract(bone_names: Sequence[str]) -> Dict[str, object]:
+    """Return canonical plumb.rig_contract.v1 dict for extras.plumb_rig_contract."""
+    limits = {
+        nm: list(UNGULATE_JOINT_LIMITS_DEG.get(nm, [-35.0, 35.0]))
+        for nm in bone_names
+    }
+    return {
+        "schema_version": "plumb.rig_contract.v1",
+        "family": "ungulate",
+        "nomenclature": "anatomical_quadruped_v1",
+        "color_0_channels": dict(COLOR_0_CHANNELS),
+        "joint_limits_deg": limits,
+    }
 
 
 def map_quadruped_canonical_bones(
@@ -92,14 +116,15 @@ def map_quadruped_canonical_bones(
     left = np.cross(np.array([0.0, 0.0, 1.0], dtype=np.float64), fwd)
 
     names = [f"bone_{i}" for i in range(n)]
-    # Order trunk bones from pelvis to chest
+    # Order trunk bones from pelvis to chest with anatomical spine names
     trunk_sorted = sorted(trunk_idx, key=lambda i: float(np.dot(mids[i] - mids[pelvis_hub], fwd)))
     names[pelvis_hub] = "root_pelvis"
-    sp_num = 1
+    sp_k = 0
     for ti in trunk_sorted:
         if ti != pelvis_hub:
-            names[ti] = f"spine_{sp_num:02d}"
-            sp_num += 1
+            part = SPINE_PARTS[sp_k] if sp_k < len(SPINE_PARTS) else f"{sp_k + 1:02d}_segment"
+            names[ti] = f"spine_{part}"
+            sp_k += 1
 
     # Group branches by their parent trunk hub
     branches: Dict[int, List[int]] = {}
@@ -124,15 +149,12 @@ def map_quadruped_canonical_bones(
     if front_branches:
         neck_chain = max(front_branches, key=lambda bl: float(max(tails[bl[-1], 2], heads[bl[0], 2])))
         if len(neck_chain) == 1:
-            names[neck_chain[0]] = "head"
-        elif len(neck_chain) == 2:
-            names[neck_chain[0]], names[neck_chain[1]] = "neck_01", "head"
+            names[neck_chain[0]] = "head_cranium"
         else:
-            names[neck_chain[0]] = "neck_01"
-            for k, bi in enumerate(neck_chain[1:-2], start=2):
-                names[bi] = f"neck_{k:02d}"
-            names[neck_chain[-2]] = "head"
-            names[neck_chain[-1]] = "head_muzzle"
+            for k, bi in enumerate(neck_chain[:-1]):
+                part = NECK_PARTS[k] if k < len(NECK_PARTS) else f"{k + 1:02d}_cervical"
+                names[bi] = f"neck_{part}"
+            names[neck_chain[-1]] = "head_cranium"
         f_legs = [bl for bl in front_branches if bl is not neck_chain]
         f_legs.sort(key=lambda bl: float(np.mean(np.dot(mids[bl] - mids[chest_hub], left))), reverse=True)
         for side, bl in zip(("l", "r"), f_legs):
@@ -146,8 +168,9 @@ def map_quadruped_canonical_bones(
             back_branches,
             key=lambda bl: float(tails[bl[-1], 2] - 0.5 * np.dot(tails[bl[-1]] - mids[pelvis_hub], fwd)),
         )
-        for k, bi in enumerate(tail_chain, start=1):
-            names[bi] = f"tail_{k:02d}"
+        for k, bi in enumerate(tail_chain):
+            part = TAIL_PARTS[k] if k < len(TAIL_PARTS) else f"{k + 1:02d}_caudal"
+            names[bi] = f"tail_{part}"
         b_legs = [bl for bl in back_branches if bl is not tail_chain]
         b_legs.sort(key=lambda bl: float(np.mean(np.dot(mids[bl] - mids[pelvis_hub], left))), reverse=True)
         for side, bl in zip(("l", "r"), b_legs):

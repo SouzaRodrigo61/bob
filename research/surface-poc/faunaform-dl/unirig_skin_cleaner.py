@@ -297,7 +297,7 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     if here not in sys.path:
         sys.path.insert(0, here)
     from unirig_canonical_map import (
-        UNGULATE_JOINT_LIMITS_DEG, build_uv0_and_breathe_shapekey, compute_soft_tissue_color0,
+        build_plumb_rig_contract, build_uv0_and_breathe_shapekey, compute_soft_tissue_color0,
         map_quadruped_canonical_bones, normalize_blender_asset_pose, parse_mat_pipe_physical,
     )
 
@@ -368,7 +368,7 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     build_uv0_and_breathe_shapekey(mesh, clean_w, canon_names)
 
     # Inject plumb_rig_contract & bob_material_physical extras (Zero-PNG material)
-    arm["plumb_rig_contract"] = {"family": "ungulate", "joint_limits_deg": UNGULATE_JOINT_LIMITS_DEG}
+    arm["plumb_rig_contract"] = build_plumb_rig_contract(canon_names)
     mesh.data.materials.clear()
     for img in list(bpy.data.images):
         bpy.data.images.remove(img)
