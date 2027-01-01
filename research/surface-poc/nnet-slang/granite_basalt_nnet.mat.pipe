@@ -1,0 +1,8 @@
+material("granite_basalt_nnet_pilot")
+  |> base("granite", tint=#7a7670, scale=1.000, rough_bias=0.000, seed=42)
+  |> neural_nnet(format="block16_int8_dp4a", arch="hash4x512x2_loop32x32_k2", strength=0.88, mip_fade=0.45)
+  |> weather(wetness=0.000, puddle=0.000, porosity=0.080)
+  |> optics(anisotropy=0.040, anisotropy_rotation_deg=0.0, horizon_ao_strength=0.880)
+  |> physical_tile_cm(90.0)
+  |> deform(regime="rigid", yield_stress_kpa=80000.0, stiffness_kpa=290000.0, plasticity=0.00, max_indent_mm=0.0, rim_volume_ratio=0.00, recovery_rate=0.00, compact_darken=1.00)
+  |> acoustic(surface="stone", wear_rate=0.01)
