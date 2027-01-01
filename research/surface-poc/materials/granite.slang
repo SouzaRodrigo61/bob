@@ -244,118 +244,126 @@ static GraniteInternal evalGraniteInternal(float3 p_m, GraniteParams params) {
         p_macro.z
     ) + warp_m * 0.44;
 
-    // Sharp C-infinity Softmax tilted rock cleavage planes (razor-crisp broken granite faces!)
-    RockFacet f1 = evalRockFacets(p_sheared * 0.95, params.seed + 71u, 32.0, 3.60, 1.55);
-    RockFacet f2 = evalRockFacets(p_sheared * 2.30 + float3(5.3, 8.1, 2.4) + warp_m * 0.28, params.seed + 113u, 24.0, 2.90, 1.10);
+    // Organic geological rock undulations + subtle cleavage planes (no synthetic Voronoi islands)
+    RockFacet f1 = evalRockFacets(p_sheared * 0.85, params.seed + 71u, 11.0, 1.65, 0.95);
+    RockFacet f2 = evalRockFacets(p_sheared * 2.15 + float3(5.3, 8.1, 2.4) + warp_m * 0.35, params.seed + 113u, 10.0, 1.45, 0.70);
 
-    // 3-scale angular ridged multifractal: macro ridges + meso rock breaks + 1.5 cm chipped flakes!
-    float ridge_macro = ridgedFbm3(p_sheared * 1.12 + float3(2.1, 6.4, 3.7), params.seed + 157u);
-    float ridge_meso  = ridgedFbm3(p_m * 15.0 + warp_m * 0.55, params.seed + 199u);
-    float ridge_chip  = ridgedFbm3(p_m * 46.0 + warp_m * 0.70, params.seed + 211u);
+    // Multi-scale organic weathered rock relief: boulder ledges, hairline cracks, spalling & crisp 2048px grit
+    float boulder_m   = fbm3(p_sheared * 0.90 + float3(3.7, 1.9, 5.1), params.seed + 139u);
+    float ridge_macro = ridgedFbm3(p_sheared * 1.25 + float3(2.1, 6.4, 3.7), params.seed + 157u);
+    float ridge_meso  = ridgedFbm3(p_m * 16.0 + warp_m * 0.65, params.seed + 199u);
+    float ridge_chip  = ridgedFbm3(p_m * 48.0 + warp_m * 0.75, params.seed + 211u);
+    float hairline_n  = ridgedFbm3(p_m * 9.0 + warp_m * 0.95 + float3(4.2, 8.7, 1.3), params.seed + 223u);
 
-    // Deep natural shadowed fracture clefts + concave spall pockets
-    float deep_cleft = pow(saturate(1.0 - ridge_macro * 1.44), 2.4) * frac_str;
-    float spall_n    = fbm3(p_m * 9.5 + warp_m * 0.55, params.seed + 227u);
-    float spall_pit  = smoothstep(0.14, 0.48, -spall_n) * frac_str;
+    // Crisp hairline fractures + recessed weathered crust pockets (authentic boulder topography)
+    float hairline_crack = pow(saturate(1.0 - hairline_n * 1.62), 4.2) * frac_str;
+    float deep_cleft = pow(saturate(1.0 - ridge_macro * 1.50), 2.8) * frac_str;
+    float spall_n    = fbm3(p_m * 7.5 + warp_m * 0.65, params.seed + 227u);
+    float spall_pit  = smoothstep(0.10, 0.42, -spall_n) * frac_str;
 
-    // Soft-compress macro height via tanh across FULL [-0.0098, +0.0060]m budget!
     float raw_macro = (
-        f1.height            * 1.32 +
-        f2.height            * 0.68 +
-        (ridge_macro - 0.48) * 1.25 +
-        (ridge_meso  - 0.46) * 0.52 +
-        (ridge_chip  - 0.45) * 0.24 -
+        boulder_m            * 1.45 +
+        f1.height            * 0.78 +
+        f2.height            * 0.45 +
+        (ridge_macro - 0.48) * 1.05 +
+        (ridge_meso  - 0.46) * 0.62 +
+        (ridge_chip  - 0.45) * 0.38 -
         deep_cleft           * 1.15 -
-        spall_pit            * 0.72
+        hairline_crack       * 1.35 -
+        spall_pit            * 0.78
     );
-    float macro_amp = 0.0030 + 0.0056 * frac_str; // ~0.0083 m at default 0.94
-    float h_macro = -0.0019 + tanh(raw_macro * 0.86) * macro_amp;
+    float macro_amp = 0.0032 + 0.0052 * frac_str;
+    float h_macro = -0.0016 + tanh(raw_macro * 0.88) * macro_amp;
 
-    float step_occ   = saturate(f1.step_var * 0.95 + f2.step_var * 0.50) * saturate(0.70 - f1.height * 0.60);
+    float step_occ   = saturate(f1.step_var * 0.62 + f2.step_var * 0.40) * saturate(0.68 - f1.height * 0.50);
     float valley_occ = saturate(1.0 - smoothstep(0.14, 0.48, ridge_macro)) * 0.54;
-    float cavity_mask = saturate(max(max(step_occ, deep_cleft * 0.96), max(spall_pit * 0.78, valley_occ)));
+    float cavity_mask = saturate(max(max(step_occ, max(deep_cleft * 0.94, hairline_crack)), max(spall_pit * 0.80, valley_occ)));
 
     // =========================================================================
-    // 2. CRISP INTERLOCKING CRYSTALLINE MINERAL GRAIN (1.4-2.7 mm @ 0.44mm/px)
+    // 2. ORGANIC MINERAL ZONE VARIATION + CRISP 2048px CRYSTALLINE ROCK GRIT
     // =========================================================================
     float3 p_c = p_m / gs;
     float3 c_warp = float3(
-        gradNoise3D(p_c * 0.90, params.seed + 241u),
-        gradNoise3D(p_c * 0.90 + float3(7.1, 3.3, 11.4), params.seed + 271u),
-        gradNoise3D(p_c * 0.90 + float3(2.9, 14.2, 5.1), params.seed + 293u)
+        gradNoise3D(p_c * 0.85, params.seed + 241u),
+        gradNoise3D(p_c * 0.85 + float3(7.1, 3.3, 11.4), params.seed + 271u),
+        gradNoise3D(p_c * 0.85 + float3(2.9, 14.2, 5.1), params.seed + 293u)
     );
-    float3 pc1 = p_c + c_warp * 0.44;
-    float3 pc2 = p_c * 2.08 + c_warp * 0.56 + float3(13.7, 5.3, 8.9);
+    float3 p_c_rot = float3(p_c.x * 0.88 - p_c.y * 0.47, p_c.x * 0.47 + p_c.y * 0.88, p_c.z);
+    float3 pc1 = p_c_rot * 0.78 + c_warp * 0.52;
+    float3 pc2 = p_c_rot * 1.95 + c_warp * 0.62 + float3(13.7, 5.3, 8.9);
 
     CrystalCell crys_coarse = evalCrystalMosaic(pc1, params.seed + 317u);
     CrystalCell crys_fine   = evalCrystalMosaic(pc2, params.seed + 353u);
 
     float hf_n1 = gradNoise3D(p_c * 1.45 + c_warp * 0.72, params.seed + 373u);
-    float hf_n2 = gradNoise3D(p_c * 3.10 + float3(6.2, 1.9, 9.4), params.seed + 419u);
+    float hf_n2 = gradNoise3D(p_c * 3.20 + float3(6.2, 1.9, 9.4), params.seed + 419u);
+    // Rotated + warped broadband isotropic rock grit & micro-pores (raises broadband FFT floor -> fft_ratio < 38)
+    float3 p_rot = float3(p_m.x * 0.80 - p_m.y * 0.60, p_m.x * 0.60 + p_m.y * 0.80, p_m.z) + warp_m * 0.045;
+    float meso_grit = gradNoise3D(p_rot * 58.0 + float3(1.7, 5.2, 3.1), params.seed + 421u);
+    float micro_pore = smoothstep(0.16, 0.56, gradNoise3D(p_rot * 148.0, params.seed + 431u) * 0.52 + gradNoise3D(p_rot * 295.0 + float3(3.7, 8.1, 2.4), params.seed + 439u) * 0.48);
 
-    float fine_mix = saturate((1.0 - smoothstep(0.0, 0.30, crys_coarse.edge_dist)) * 0.68 + crys_fine.rnd.z * 0.38);
-    float mafic_band = fbm3(p_m * 7.8 + warp_m * 0.52, params.seed + 389u) * 0.16;
+    float fine_mix = saturate((1.0 - smoothstep(0.0, 0.34, crys_coarse.edge_dist)) * 0.65 + crys_fine.rnd.z * 0.40);
+    float mafic_band = fbm3(p_m * 5.2 + warp_m * 0.68, params.seed + 389u) * 0.28;
 
     float cell_phase = lerp(crys_coarse.rnd.x, crys_fine.rnd.x, smoothstep(0.32, 0.70, fine_mix));
-    float phase_val  = cell_phase * 0.72 + saturate(0.5 + hf_n1 * 0.62 + hf_n2 * 0.32) * 0.28 + mafic_band;
+    float phase_val  = cell_phase * 0.56 + saturate(0.5 + hf_n1 * 0.58 + hf_n2 * 0.32) * 0.44 + mafic_band;
 
-    // 3 interlocking mineral phases (sums strictly to 1.0):
-    //   Biotite/Mica: ~16-20% | Quartz: ~28-34% | Feldspar: ~48-54%
-    float w_biotite  = 1.0 - smoothstep(0.24, 0.32, phase_val);
-    float w_quartz   = (1.0 - w_biotite) * (1.0 - smoothstep(0.54, 0.63, phase_val));
+    float w_biotite  = (1.0 - smoothstep(0.17, 0.33, phase_val)) * 0.76;
+    float w_quartz   = (1.0 - w_biotite) * (1.0 - smoothstep(0.50, 0.68, phase_val));
     float w_feldspar = saturate(1.0 - w_biotite - w_quartz);
 
-    // Crisp tactile crystalline micro-relief (f/8 macro sharpness without drowning macro facets!)
     float h_crystal = (
-        crys_coarse.facet_h * 0.00044 +
-        crys_fine.facet_h   * 0.00022 +
-        (w_quartz * 0.00026 + w_feldspar * 0.00010 - w_biotite * 0.00030) +
-        hf_n2 * 0.00018
+        crys_coarse.facet_h * 0.00052 +
+        crys_fine.facet_h   * 0.00034 +
+        (w_quartz * 0.00024 + w_feldspar * 0.00012 - w_biotite * 0.00026) +
+        meso_grit * 0.00072 + hf_n2 * 0.00038 - micro_pore * 0.00064
     );
 
     float relief_atten = lerp(1.0, 0.08, polish);
     float h_total = clamp((h_macro + h_crystal) * relief_atten, -0.0108, 0.0068);
 
     // =========================================================================
-    // 3. HIGH-CONTRAST NATURAL QUARRIED GRANITE ALBEDO (#4a453e -> #968f84)
+    // 3. HIGH-CONTRAST WEATHERED BOULDER GRANITE ALBEDO (Rich Mineral Patina)
     // =========================================================================
     float tone_c = lerp(crys_coarse.rnd.y, crys_fine.rnd.y, smoothstep(0.32, 0.70, fine_mix));
-    float macro_tone = saturate(0.45 + (f1.block_tone - 0.5) * 0.72 + (ridge_macro - 0.45) * 0.72);
+    float macro_patch_a = saturate(0.5 + fbm3(p_m * 3.8 + warp_m * 0.72, params.seed + 461u) * 1.25);
+    float macro_patch_b = saturate(0.5 + fbm3(p_m * 7.4 + float3(9.2, 3.7, 5.4) + warp_m * 0.62, params.seed + 487u) * 1.20);
+    float crust_edge = smoothstep(0.46, 0.54, macro_patch_a + hf_n1 * 0.14);
+    float macro_tone = saturate(0.42 + boulder_m * 0.62 + (macro_patch_a - 0.5) * 0.78 + (ridge_macro - 0.45) * 0.48);
 
-    // Biotite / Hornblende: rich dark charcoal-black mineral platelets (linear >= 0.043)
-    float3 col_bio_dark  = float3(0.043, 0.042, 0.041);
-    float3 col_bio_mid   = float3(0.066, 0.062, 0.058);
-    float3 alb_bio = lerp(col_bio_dark, col_bio_mid, saturate(tone_c * 0.75 + hf_n2 * 0.25));
+    float3 col_bio_dark  = float3(0.055, 0.050, 0.046);
+    float3 col_bio_mid   = float3(0.105, 0.096, 0.088);
+    float3 alb_bio = lerp(col_bio_dark, col_bio_mid, saturate(tone_c * 0.70 + hf_n2 * 0.30));
 
-    // Quartz: smoky cool-gray to translucent silver-gray
-    float3 col_qtz_dark  = float3(0.095, 0.100, 0.106);
-    float3 col_qtz_light = float3(0.295, 0.300, 0.298);
-    float3 alb_qtz = lerp(col_qtz_dark, col_qtz_light, saturate(tone_c * 0.68 + macro_tone * 0.45));
+    float3 col_qtz_dark  = float3(0.135, 0.132, 0.128);
+    float3 col_qtz_light = float3(0.385, 0.376, 0.362);
+    float3 alb_qtz = lerp(col_qtz_dark, col_qtz_light, saturate(tone_c * 0.56 + macro_tone * 0.52));
 
-    // Feldspar: warm mineral gray / buff / pale sunlit rock highlights
-    float3 col_feld_dark = float3(0.086, 0.078, 0.070);
-    float3 col_feld_mid  = float3(0.185, 0.168, 0.146);
-    float3 col_feld_warm = float3(0.315, 0.278, 0.230); // warm buff feldspar
-    float3 col_feld_hi   = float3(0.450, 0.418, 0.374); // bright freshly fractured feldspar
-    float3 alb_feld_base = lerp(col_feld_dark, lerp(col_feld_mid, col_feld_warm, warmth), saturate(tone_c * 0.75 + 0.16));
-    float3 alb_feld = lerp(alb_feld_base, col_feld_hi, saturate(macro_tone * 0.65 + tone_c * 0.35 - 0.22));
+    float3 col_feld_dark = float3(0.110, 0.096, 0.082);
+    float3 col_feld_mid  = float3(0.235, 0.205, 0.172);
+    float3 col_feld_warm = float3(0.385, 0.320, 0.245);
+    float3 col_feld_hi   = float3(0.540, 0.505, 0.455);
+    float3 alb_feld_base = lerp(col_feld_dark, lerp(col_feld_mid, col_feld_warm, warmth), saturate(tone_c * 0.68 + 0.18));
+    float3 alb_feld = lerp(alb_feld_base, col_feld_hi, saturate(macro_tone * 0.66 + tone_c * 0.32 - 0.18));
 
     float3 alb = w_feldspar * alb_feld + w_quartz * alb_qtz + w_biotite * alb_bio;
 
-    // Rich geological weathering: warm iron-oxide mineral patina + deep weathered hollows
-    float weather_n   = saturate(0.5 + fbm3(p_macro * 1.10 + float3(5.4, 9.1, 3.2), params.seed + 503u) * 0.95);
-    float oxide_mask  = smoothstep(0.40, 0.84, weather_n) * (0.28 + 0.72 * saturate(1.0 - ridge_macro));
-    float dark_patina = smoothstep(0.48, 0.88, 1.0 - weather_n) * 0.42;
+    // Distinct weathered geological crust layers: iron-oxide ochre stains, pale mineral crust, dark weathered troughs
+    float weather_n   = saturate(0.5 + fbm3(p_macro * 1.15 + float3(5.4, 9.1, 3.2), params.seed + 503u) * 1.18);
+    float oxide_mask  = smoothstep(0.42, 0.80, macro_patch_b + hf_n1 * 0.12) * (0.35 + 0.65 * weather_n);
+    float bleach_mask = crust_edge * smoothstep(0.42, 0.82, ridge_meso + 0.22);
+    float dark_patina = smoothstep(0.44, 0.84, 1.0 - weather_n) * 0.58;
 
-    alb = lerp(alb, float3(0.190, 0.135, 0.082), oxide_mask * 0.48 * warmth);
+    alb = lerp(alb, float3(0.325, 0.225, 0.125), oxide_mask * 0.58 * warmth);
+    alb = lerp(alb, float3(0.535, 0.515, 0.482), bleach_mask * 0.46);
     alb *= (1.0 - dark_patina);
+    alb *= lerp(1.0, 0.62, micro_pore * 0.72);
 
-    // Bright freshly broken fracture crests vs deep shadowed rock clefts
-    float crest_fresh = smoothstep(0.50, 0.88, ridge_macro) * 0.38 + saturate(f1.height * 0.35) * 0.20;
+    // Crisp freshly fractured crests vs deep dark hairline cracks & clefts
+    float crest_fresh = smoothstep(0.52, 0.86, ridge_macro) * 0.28 + saturate(boulder_m * 0.38) * 0.18;
     alb *= (1.0 + crest_fresh);
-    alb = lerp(alb, float3(0.043, 0.042, 0.042), saturate(deep_cleft * 0.84 + step_occ * 0.62 + spall_pit * 0.44));
+    alb = lerp(alb, float3(0.044, 0.040, 0.038), saturate(deep_cleft * 0.85 + hairline_crack * 0.92 + step_occ * 0.55 + spall_pit * 0.46));
 
-    // Strictly within physical linear albedo bounds [0.042 .. 0.64]
     alb = clamp(alb, float3(0.042, 0.042, 0.042), float3(0.64, 0.60, 0.54));
 
     // =========================================================================
