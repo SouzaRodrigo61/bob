@@ -215,14 +215,14 @@ static MaterialEvalOut ap_eval_core(float2 uv01, float scute_mask, float joint_f
     float mid_mottle = mk_fbm_tile(uv01, int2(4, 4), 4, 0.54f, s + 43u);
     float blotch_var = mk_fbm_tile(uv01, int2(7, 7), 3, 0.54f, s + 67u);
 
-    float edge_jitter = (mk_fbm_tile(uv01, int2(4, 9), 3, 0.54f, s + 701u) - 0.5f) * 0.34f;
-    float sm_org = saturate(sm + edge_jitter * smoothstep(0.0f, 0.25f, sm) * smoothstep(1.0f, 0.75f, sm));
+    float edge_jitter = (mk_fbm_tile(uv01, int2(4, 9), 3, 0.54f, s + 701u) - 0.5f) * 0.48f;
+    float sm_org = saturate(sm + edge_jitter * smoothstep(0.0f, 0.30f, sm) * smoothstep(1.0f, 0.70f, sm));
 
     ApZoneSample z_scute = ap_eval_scutes(uv01, flex, s);
-    ApZoneSample z_retic = ap_eval_reticula(uv01, smoothstep(0.14f, 0.66f, sm_org), s + 503u);
+    ApZoneSample z_retic = ap_eval_reticula(uv01, smoothstep(0.10f, 0.72f, sm_org), s + 503u);
 
-    float h_bias  = saturate((z_scute.height_mm - z_retic.height_mm) * 0.42f + 0.5f);
-    float w_scute = smoothstep(0.42f, 0.62f, sm_org + (h_bias - 0.5f) * 0.30f);
+    float h_bias  = saturate((z_scute.height_mm - z_retic.height_mm) * 0.48f + 0.5f);
+    float w_scute = smoothstep(0.28f, 0.74f, sm_org + (h_bias - 0.5f) * 0.38f);
     ApZoneSample z = ap_blend_zone(z_retic, z_scute, w_scute);
 
     // Broadband high-frequency keratin micro-relief (epidermal grain, pores, dry lip flakes, scuffs)
@@ -241,25 +241,25 @@ static MaterialEvalOut ap_eval_core(float2 uv01, float scute_mask, float joint_f
                + (keratin_cell - 0.5f) * 0.48f * (1.0f - z.groove * 0.50f)
                + lip_flake * 0.44f - z.groove * (1.0f - skin_wrinkle) * 0.44f;
 
-    // Linear RGB palette: rich eagle golden-saffron / warm-amber keratin (100% dielectric)
-    float3 col_groove  = float3(0.042f, 0.021f, 0.004f);
-    float3 col_base    = float3(0.365f, 0.205f, 0.014f);
-    float3 col_crown   = float3(0.705f, 0.450f, 0.028f);
-    float3 col_mottle  = float3(0.235f, 0.125f, 0.010f);
-    float3 col_lip_dry = float3(0.835f, 0.620f, 0.115f);
-    float3 col_dust    = float3(0.245f, 0.192f, 0.098f);
+    // Linear RGB palette: rich avian golden-saffron / warm-amber keratin (100% dielectric, warm amber grooves)
+    float3 col_groove  = float3(0.095f, 0.052f, 0.006f);
+    float3 col_base    = float3(0.515f, 0.325f, 0.014f);
+    float3 col_crown   = float3(0.880f, 0.625f, 0.026f);
+    float3 col_mottle  = float3(0.340f, 0.195f, 0.010f);
+    float3 col_lip_dry = float3(0.925f, 0.735f, 0.115f);
+    float3 col_dust    = float3(0.305f, 0.235f, 0.095f);
 
     float3 k_col = lerp(col_base, col_crown, saturate(z.crown * 0.86f + z.stria_v * 0.20f));
-    k_col = lerp(k_col, col_mottle, smoothstep(0.40f, 0.80f, blotch_var) * 0.40f);
-    k_col *= lerp(0.80f, 1.20f, z.cell_tone);
+    k_col = lerp(k_col, col_mottle, smoothstep(0.40f, 0.80f, blotch_var) * 0.36f);
+    k_col *= lerp(0.82f, 1.18f, z.cell_tone);
     k_col *= lerp(float3(0.94f, 0.99f, 1.05f), float3(1.07f, 0.99f, 0.89f), z.cell_warm);
-    k_col *= lerp(0.82f, 1.18f, mid_mottle);
+    k_col *= lerp(0.84f, 1.16f, mid_mottle);
     float dry_edge = saturate(z.lip_dry * (0.58f + 0.42f * wear) + lip_flake * 0.65f);
-    k_col = lerp(k_col, col_lip_dry, dry_edge * 0.56f);
+    k_col = lerp(k_col, col_lip_dry, dry_edge * 0.52f);
     k_col *= lerp(0.86f, 1.12f, z.stria_v) * lerp(0.84f, 1.16f, micro_grain) * lerp(0.92f, 1.08f, fine_pore);
 
-    float3 alb = lerp(k_col, col_groove, smoothstep(0.28f, 0.88f, z.groove) * 0.90f);
-    alb *= lerp(1.0f, 0.30f, z.under_ao * 0.86f);
+    float3 alb = lerp(k_col, col_groove, smoothstep(0.30f, 0.88f, z.groove) * 0.82f);
+    alb *= lerp(1.0f, 0.46f, z.under_ao * 0.82f);
     alb  = lerp(alb, col_dust, dust * saturate(z.groove * 0.72f + z.under_ao * 0.42f) * 0.24f);
 
     // Dry-waxy avian keratin roughness [0.42, 0.68] vs dark matte grooves >= 0.85
@@ -276,16 +276,16 @@ static MaterialEvalOut ap_eval_core(float2 uv01, float scute_mask, float joint_f
     o.metallic  = 0.0f;
     o.ao        = clamp(saturate(1.0f - z.groove * 0.52f - z.under_ao * 0.48f), 0.12f, 1.0f);
     o.cavity    = saturate(z.groove * 0.88f + z.under_ao * 0.52f);
-    o.porosity  = lerp(0.30f, 0.72f, z.groove);
+    o.porosity  = lerp(0.36f, 0.74f, z.groove);
     mk_apply_porosity(o, eco.wetness);
     return mk_clamp_pbr(o);
 }
 
-// Showcase UV: central ~55% wide horizontal front scutes transitioning naturally into ~45% reticula.
+// Showcase UV: central wide horizontal front scutes transitioning organically into side reticula.
 static float ap_default_showcase_mask(float2 uv01, uint seed) {
-    float2 uvw = mk_domain_warp_tile(uv01, int2(2, 4), 0.048f, seed + 919u);
-    uvw = mk_domain_warp_tile(uvw, int2(5, 8), 0.014f, seed + 953u);
-    return 1.0f - smoothstep(0.21f, 0.35f, abs(frac(uvw.x) - 0.5f));
+    float2 uvw = mk_domain_warp_tile(uv01, int2(2, 4), 0.072f, seed + 919u);
+    uvw = mk_domain_warp_tile(uvw, int2(5, 8), 0.024f, seed + 953u);
+    return 1.0f - smoothstep(0.16f, 0.40f, abs(frac(uvw.x) - 0.5f));
 }
 
 MaterialEvalOut evalAvianPodothecaZones(float2 uv, float scute_mask, float joint_flex, uint seed) {
