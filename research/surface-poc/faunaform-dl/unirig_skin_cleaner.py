@@ -92,9 +92,13 @@ def build_vertex_adjacency(
     num_verts: int, edges: np.ndarray
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return symmetric (src, dst, inv_deg) arrays for vectorized Laplacian."""
-    if len(edges) == 0:
-        return np.zeros(0, np.int32), np.zeros(0, np.int32), np.ones(num_verts, np.float32)
+    if num_verts <= 0 or len(edges) == 0:
+        return np.zeros(0, np.int32), np.zeros(0, np.int32), np.ones(max(0, num_verts), np.float32)
     e = np.asarray(edges, dtype=np.int32)
+    valid = (e[:, 0] >= 0) & (e[:, 0] < num_verts) & (e[:, 1] >= 0) & (e[:, 1] < num_verts)
+    e = e[valid]
+    if len(e) == 0:
+        return np.zeros(0, np.int32), np.zeros(0, np.int32), np.zeros(num_verts, np.float32)
     src, dst = np.concatenate([e[:, 0], e[:, 1]]), np.concatenate([e[:, 1], e[:, 0]])
     deg = np.bincount(src, minlength=num_verts).astype(np.float32)
     return src, dst, np.where(deg > 0, 1.0 / np.maximum(deg, 1.0), 0.0).astype(np.float32)
@@ -134,16 +138,19 @@ def _build_allowed_bone_mask(parents: Sequence[int], max_tree_hops: int = 3) -> 
 
 
 def _truncate_and_normalize(weights: np.ndarray, top_k: int = 4) -> np.ndarray:
-    """Keep Top-K weights per vertex and L1-normalize rows to sum == 1.0."""
-    w = np.maximum(weights, 0.0).astype(np.float32, copy=True)
+    """Keep Top-K finite weights per vertex and L1-normalize rows to sum == 1.0."""
+    clean_in = np.nan_to_num(np.asarray(weights, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    w = np.maximum(clean_in, 0.0)
     n_verts, n_bones = w.shape
+    if n_verts == 0 or n_bones == 0:
+        return w
     if n_bones > top_k:
         idx = np.argpartition(w, n_bones - top_k, axis=1)[:, :-top_k]
         w[np.arange(n_verts)[:, None], idx] = 0.0
     s = np.sum(w, axis=1, keepdims=True)
     zero_rows = s[:, 0] <= 1e-8
     if np.any(zero_rows):
-        best = np.argmax(weights[zero_rows], axis=1)
+        best = np.argmax(clean_in[zero_rows], axis=1)
         w[zero_rows] = 0.0
         w[np.where(zero_rows)[0], best] = 1.0
         s = np.sum(w, axis=1, keepdims=True)
@@ -174,7 +181,10 @@ def isolate_and_smooth_weights(
     max_tree_hops: int = 3, top_k: int = 4,
 ) -> np.ndarray:
     """Cliff-free topological isolation + wide Laplacian shoulder/torso smooth + Top-4."""
-    w = _truncate_and_normalize(np.asarray(weights, dtype=np.float32), top_k=weights.shape[1])
+    arr = np.asarray(weights, dtype=np.float32)
+    if arr.ndim != 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        return np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    w = _truncate_and_normalize(arr, top_k=arr.shape[1])
     src, dst, inv_deg = build_vertex_adjacency(w.shape[0], edges)
     is_trunk, limb_depth, _ = classify_bone_topology(parents)
     allowed = _build_allowed_bone_mask(parents, max_tree_hops=max_tree_hops)
@@ -208,22 +218,31 @@ def validate_skin_weights(
 ) -> Dict[str, float]:
     """Compute skinning quality & bleed metrics."""
     w = np.asarray(weights, dtype=np.float32)
-    row_sum, nnz = np.sum(w, axis=1), np.sum(w > 1e-6, axis=1)
-    unweighted, bad_sum, over4 = (
-        int(np.sum(nnz == 0)), int(np.sum(np.abs(row_sum - 1.0) > 1e-3)), int(np.sum(nnz > 4)),
-    )
+    n_verts, n_bones = (w.shape[0], w.shape[1]) if w.ndim == 2 else (0, 0)
+    if n_verts == 0 or n_bones == 0:
+        return {
+            "vertices": int(n_verts), "bones": int(n_bones), "unweighted": 0, "bad_sum": 0,
+            "over4": 0, "bad_weights": 0, "distal_bleed_verts": 0,
+            "edge_l1_mean": 0.0, "edge_l1_p95": 0.0, "edge_l1_max": 0.0,
+        }
+    row_sum, nnz = np.sum(w, axis=1), np.sum(np.isfinite(w) & (w > 1e-6), axis=1)
+    unweighted = int(np.sum(nnz == 0))
+    bad_sum = int(np.sum((~np.all(np.isfinite(w), axis=1)) | (~np.isfinite(row_sum)) | (np.abs(row_sum - 1.0) > 1e-3)))
+    over4 = int(np.sum(nnz > 4))
     is_trunk, limb_depth, _ = classify_bone_topology(parents)
-    trunk_v, distal_b = is_trunk[np.argmax(w, axis=1)], limb_depth >= 2
-    bleed = int(np.sum(np.sum(w[trunk_v][:, distal_b], axis=1) > 1e-4)) if (
-        np.any(trunk_v) and np.any(distal_b)
-    ) else 0
-    if len(edges) > 0:
-        l1 = np.sum(np.abs(w[edges[:, 0]] - w[edges[:, 1]]), axis=1)
+    w_fin = np.nan_to_num(w, nan=0.0, posinf=0.0, neginf=0.0)
+    trunk_v, distal_b = is_trunk[np.argmax(w_fin, axis=1)], limb_depth >= 2
+    bleed = int(np.sum(np.sum(w_fin[trunk_v][:, distal_b], axis=1) > 1e-4)) if (np.any(trunk_v) and np.any(distal_b)) else 0
+    e = np.asarray(edges, dtype=np.int32) if len(edges) > 0 else np.zeros((0, 2), np.int32)
+    if len(e) > 0:
+        e = e[(e[:, 0] >= 0) & (e[:, 0] < n_verts) & (e[:, 1] >= 0) & (e[:, 1] < n_verts)]
+    if len(e) > 0:
+        l1 = np.sum(np.abs(w_fin[e[:, 0]] - w_fin[e[:, 1]]), axis=1)
         l1_mean, l1_p95, l1_max = float(l1.mean()), float(np.percentile(l1, 95)), float(l1.max())
     else:
         l1_mean = l1_p95 = l1_max = 0.0
     return {
-        "vertices": int(w.shape[0]), "bones": int(w.shape[1]), "unweighted": unweighted,
+        "vertices": int(n_verts), "bones": int(n_bones), "unweighted": unweighted,
         "bad_sum": bad_sum, "over4": over4, "bad_weights": unweighted + bad_sum + over4,
         "distal_bleed_verts": bleed, "edge_l1_mean": round(l1_mean, 5),
         "edge_l1_p95": round(l1_p95, 5), "edge_l1_max": round(l1_max, 5),
@@ -234,8 +253,7 @@ def _repair_bmesh_local(mesh) -> int:
     """Weld triangle soup and repair local non-manifold edges (ZERO Voxel Remesh)."""
     import bmesh
 
-    bm = bmesh.new()
-    bm.from_mesh(mesh.data)
+    bm = bmesh.new(); bm.from_mesh(mesh.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
     for _ in range(6):
         gt2 = [e for e in bm.edges if len(e.link_faces) > 2]
@@ -269,22 +287,18 @@ def _clean_mesh_preserve_sculpt(mesh, target_tris: int) -> Tuple[np.ndarray, int
     hi_obj = bpy.data.objects.new("SculptNormalRef", hi_data)
     bpy.context.scene.collection.objects.link(hi_obj)
     hi_obj.matrix_world = mesh.matrix_world.copy()
-
     cur_tris = sum(len(p.vertices) - 2 for p in mesh.data.polygons)
     if target_tris > 0 and cur_tris > target_tris:
         dec = mesh.modifiers.new("DecimateSculpt", "DECIMATE")
         dec.decimate_type, dec.ratio = "COLLAPSE", max(0.05, min(1.0, target_tris / float(cur_tris)))
         bpy.context.view_layer.objects.active = mesh
         bpy.ops.object.modifier_apply(modifier=dec.name)
-
     final_nm = _repair_bmesh_local(mesh)
     dt = mesh.modifiers.new("TransferSculptNormals", "DATA_TRANSFER")
-    dt.object, dt.use_loop_data = hi_obj, True
-    dt.data_types_loops, dt.loop_mapping = {"CUSTOM_NORMAL"}, "POLYINTERP_NEAREST"
+    dt.object, dt.use_loop_data, dt.data_types_loops, dt.loop_mapping = hi_obj, True, {"CUSTOM_NORMAL"}, "POLYINTERP_NEAREST"
     bpy.context.view_layer.objects.active = mesh
     bpy.ops.object.modifier_apply(modifier=dt.name)
     bpy.data.objects.remove(hi_obj, do_unlink=True); bpy.data.meshes.remove(hi_data)
-
     bm = bmesh.new(); bm.from_mesh(mesh.data)
     edges = np.array([[e.verts[0].index, e.verts[1].index] for e in bm.edges], dtype=np.int32)
     bm.free()
@@ -307,7 +321,6 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     mesh = next((o for o in bpy.data.objects if o.type == "MESH"), None)
     if arm is None or mesh is None:
         raise RuntimeError("Input GLB must contain an ARMATURE and a MESH.")
-
     edges, final_nm = _clean_mesh_preserve_sculpt(mesh, args.target_tris)
     bones = list(arm.data.bones)
     name_to_idx = {b.name: i for i, b in enumerate(bones)}
@@ -315,8 +328,6 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     mw_a = arm.matrix_world
     b_heads = np.array([tuple(mw_a @ b.head_local) for b in bones], dtype=np.float32)
     b_tails = np.array([tuple(mw_a @ b.tail_local) for b in bones], dtype=np.float32)
-
-    # Geometric canonical quadruped/ungulate bone renaming + pose normalization (+Z fwd, min_y=0)
     canon_names, fwd_xy = map_quadruped_canonical_bones(parents, b_heads, b_tails)
     min_z_m, x_asym_m = normalize_blender_asset_pose(arm, mesh, fwd_xy)
     for b, cname in zip(list(arm.data.bones), canon_names):
@@ -325,18 +336,15 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     name_to_idx = {b.name: i for i, b in enumerate(bones)}
     b_heads = np.array([tuple(arm.matrix_world @ b.head_local) for b in bones], dtype=np.float32)
     b_tails = np.array([tuple(arm.matrix_world @ b.tail_local) for b in bones], dtype=np.float32)
-
     mesh.vertex_groups.clear()
     bpy.ops.object.select_all(action="DESELECT")
-    mesh.select_set(True); arm.select_set(True)
-    bpy.context.view_layer.objects.active = arm
+    mesh.select_set(True); arm.select_set(True); bpy.context.view_layer.objects.active = arm
     bone_heat_ok = True
     try:
         bpy.ops.object.parent_set(type="ARMATURE_AUTO")
     except Exception:
         bone_heat_ok = False
         bpy.ops.object.parent_set(type="ARMATURE_NAME")
-
     n_verts, n_bones = len(mesh.data.vertices), len(bones)
     vg_to_b = {vg.index: name_to_idx[vg.name] for vg in mesh.vertex_groups if vg.name in name_to_idx}
     raw_w = np.zeros((n_verts, n_bones), dtype=np.float32)
@@ -349,7 +357,6 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     fb_count = int(np.sum(missing))
     if fb_count > 0:
         raw_w[missing] = geodesic_capsule_fallback_weights(verts_w[missing], b_heads, b_tails)
-
     clean_w = isolate_and_smooth_weights(
         raw_w, edges, parents, args.smooth_iters, args.smooth_factor, args.max_tree_hops, 4
     )
@@ -358,7 +365,6 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     for vi in range(n_verts):
         for bi in np.flatnonzero(clean_w[vi] > 1e-6):
             vgs[int(bi)].add([vi], float(clean_w[vi, bi]), "REPLACE")
-
     v_nrms = np.array([tuple(v.normal) for v in mesh.data.vertices], dtype=np.float32)
     col0 = compute_soft_tissue_color0(clean_w, v_nrms, edges, parents)
     for attr in list(mesh.data.color_attributes):
@@ -366,8 +372,6 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     ca = mesh.data.color_attributes.new(name="COLOR_0", type="FLOAT_COLOR", domain="POINT")
     ca.data.foreach_set("color", col0.ravel())
     build_uv0_and_breathe_shapekey(mesh, clean_w, canon_names)
-
-    # Inject plumb_rig_contract & bob_material_physical extras (Zero-PNG material)
     arm["plumb_rig_contract"] = build_plumb_rig_contract(canon_names)
     mesh.data.materials.clear()
     for img in list(bpy.data.images):
@@ -376,16 +380,13 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
     mat = bpy.data.materials.new(mat_pipe_p.stem if mat_pipe_p else "ungulado_cavalo_completo")
     mat["bob_material_physical"] = parse_mat_pipe_physical(mat_pipe_p)
     mesh.data.materials.append(mat)
-
     arm_mod = next((m for m in mesh.modifiers if m.type == "ARMATURE"), None) or mesh.modifiers.new("Armature", "ARMATURE")
     arm_mod.object, arm_mod.use_deform_preserve_volume = arm, bool(args.preserve_volume)
     cs = mesh.modifiers.new("CorrectiveSmooth", "CORRECTIVE_SMOOTH")
     cs.smooth_type, cs.rest_source, cs.factor, cs.iterations = "LENGTH_WEIGHTED", "BIND", 0.65, 12
     bpy.context.view_layer.objects.active = mesh
     bpy.ops.object.correctivesmooth_bind(modifier=cs.name)
-
-    out_path = Path(args.output)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path = Path(args.output); out_path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
     arm.select_set(True); mesh.select_set(True)
     bpy.ops.export_scene.gltf(
@@ -410,15 +411,10 @@ def _blender_clean_and_export(args: argparse.Namespace) -> Dict[str, object]:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Species-agnostic UniRig skinning cleaner (R2).")
     for f, kw in [
-        ("--input", {"required": True}), ("--output", {"required": True}),
-        ("--target-tris", {"type": int, "default": 30000}),
-        ("--smooth-iters", {"type": int, "default": 20}),
-        ("--smooth-factor", {"type": float, "default": 0.55}),
-        ("--max-tree-hops", {"type": int, "default": 3}),
-        ("--preserve-volume", {"action": "store_true", "default": True}),
-        ("--mat-pipe", {"default": ""}),
-        ("--compare-out", {"default": ""}), ("--macros-out", {"default": ""}),
-        ("--stats-out", {"default": ""}),
+        ("--input", {"required": True}), ("--output", {"required": True}), ("--target-tris", {"type": int, "default": 30000}),
+        ("--smooth-iters", {"type": int, "default": 20}), ("--smooth-factor", {"type": float, "default": 0.55}),
+        ("--max-tree-hops", {"type": int, "default": 3}), ("--preserve-volume", {"action": "store_true", "default": True}),
+        ("--mat-pipe", {"default": ""}), ("--compare-out", {"default": ""}), ("--macros-out", {"default": ""}), ("--stats-out", {"default": ""}),
     ]:
         ap.add_argument(f, **kw)
     return ap.parse_args(argv)
@@ -434,13 +430,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if here not in sys.path:
             sys.path.insert(0, here)
         from unirig_skin_compare import render_compare_sheet, render_macro_sheet
-
         if args.compare_out:
             render_compare_sheet(Path(args.input), Path(args.output), Path(args.compare_out))
         if args.macros_out:
             render_macro_sheet(Path(args.output), Path(args.macros_out))
     if args.stats_out:
-        Path(args.stats_out).write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+        sp = Path(args.stats_out); sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(metrics, indent=2))
     return 0
 

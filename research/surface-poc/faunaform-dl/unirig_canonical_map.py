@@ -10,6 +10,7 @@ License: MIT / Apache-2.0.
 
 from __future__ import annotations
 
+from math import isfinite
 from pathlib import Path
 import re
 from typing import Dict, List, Sequence, Tuple
@@ -196,7 +197,12 @@ def parse_mat_pipe_physical(mat_pipe_path: Path | None) -> Dict[str, object]:
     for key in ("friction", "density_kg_m3", "elasticity"):
         km = re.search(rf"{key}\s*=\s*([0-9.+-]+)", m.group(1))
         if km:
-            out[key] = float(km.group(1))
+            try:
+                val = float(km.group(1))
+            except ValueError:
+                continue
+            if isfinite(val):
+                out[key] = val
     am = re.search(r'acoustic\s*=\s*"([^"]+)"', m.group(1))
     if am:
         out["acoustic"] = am.group(1)
@@ -215,6 +221,8 @@ def normalize_blender_asset_pose(arm, mesh, forward_dir_xy: np.ndarray) -> Tuple
     mesh.data.transform(rot_z)
     arm.data.transform(rot_z)
 
+    if not mesh.data.vertices:
+        return 0.0, 0.0
     xs = [v.co.x for v in mesh.data.vertices]
     zs = [v.co.z for v in mesh.data.vertices]
     dx = -0.5 * (min(xs) + max(xs))
@@ -229,6 +237,8 @@ def normalize_blender_asset_pose(arm, mesh, forward_dir_xy: np.ndarray) -> Tuple
 
 def build_uv0_and_breathe_shapekey(mesh, clean_w: np.ndarray, bone_names: Sequence[str]) -> None:
     """Write unit [0, 1] UV0 projection and Basis + breathe_chest shape keys."""
+    if not mesh.data.vertices:
+        return
     uv_layer = mesh.data.uv_layers.active or mesh.data.uv_layers.new(name="UVMap")
     coords = np.array([tuple(v.co) for v in mesh.data.vertices], dtype=np.float32)
     mn, mx = coords.min(axis=0), coords.max(axis=0)
@@ -257,8 +267,15 @@ def compute_soft_tissue_color0(
     weights: np.ndarray, normals: np.ndarray, edges: np.ndarray, parents: Sequence[int]
 ) -> np.ndarray:
     """Compute plumb.fauna_asset.v1 COLOR_0 (R=muscle, G=jiggle, B=piloerection, A=1)."""
-    w, nrm = np.asarray(weights, dtype=np.float32), np.asarray(normals, dtype=np.float32)
+    w = np.nan_to_num(np.asarray(weights, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    nrm = np.nan_to_num(np.asarray(normals, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    if w.ndim != 2 or w.shape[0] == 0:
+        return np.zeros((0, 4), dtype=np.float32)
     n_bones = w.shape[1]
+    if n_bones == 0:
+        out = np.zeros((w.shape[0], 4), dtype=np.float32)
+        out[:, 3] = 1.0
+        return out
     is_trunk, limb_depth, branch_id = classify_bone_topology(parents)
     children_cnt = np.zeros(n_bones, dtype=np.int32)
     for i, p in enumerate(parents):

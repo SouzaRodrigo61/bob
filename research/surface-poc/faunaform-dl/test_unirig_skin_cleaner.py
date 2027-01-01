@@ -140,6 +140,26 @@ class TestUniRigSkinCleaner(unittest.TestCase):
         self.assertTrue(np.all(col0 >= 0.0) and np.all(col0 <= 1.0))
         np.testing.assert_allclose(col0[:, 3], 1.0, atol=1e-6)
 
+    def test_nan_inf_and_empty_edge_cases(self) -> None:
+        parents = [-1, 0, 1]
+        bad_w = np.array([[np.nan, np.inf, 0.5], [0.0, -np.inf, 0.0]], dtype=np.float32)
+        edges = np.array([[0, 1], [-1, 0], [0, 99]], dtype=np.int32)
+        # Raw validator must flag NaN/Inf rows in bad_sum
+        raw_m = validate_skin_weights(bad_w, edges, parents)
+        self.assertGreater(raw_m["bad_sum"], 0)
+        # Cleaner must sanitize NaN/Inf and out-of-bounds edges cleanly
+        clean = isolate_and_smooth_weights(bad_w, edges, parents, smooth_iters=2)
+        self.assertTrue(np.all(np.isfinite(clean)))
+        self.assertEqual(validate_skin_weights(clean, edges, parents)["bad_weights"], 0)
+        # 0-bone and 0-vertex early guards
+        z_bones = np.zeros((4, 0), dtype=np.float32)
+        self.assertEqual(isolate_and_smooth_weights(z_bones, edges, []).shape, (4, 0))
+        self.assertEqual(validate_skin_weights(z_bones, edges, [])["bad_weights"], 0)
+        z_verts = np.zeros((0, 3), dtype=np.float32)
+        self.assertEqual(isolate_and_smooth_weights(z_verts, edges, parents).shape, (0, 3))
+        col0_nan = compute_soft_tissue_color0(bad_w, np.full((2, 3), np.nan, np.float32), edges, parents)
+        self.assertTrue(np.all(np.isfinite(col0_nan)) and np.all((col0_nan >= 0.0) & (col0_nan <= 1.0)))
+
     def test_cli_hygiene_and_loc_budgets(self) -> None:
         args = parse_args(["--input", "in.glb", "--output", "out.glb", "--target-tris", "30000"])
         self.assertEqual(args.target_tris, 30000)

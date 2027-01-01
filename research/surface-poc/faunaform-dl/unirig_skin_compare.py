@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from math import radians
 from pathlib import Path
+import shutil
 from typing import List, Tuple
 
 import numpy as np
@@ -97,10 +98,13 @@ def _render_panel(
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(glb_path))
-    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
-    mesh = next(o for o in bpy.data.objects if o.type == "MESH")
+    arm = next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)
+    mesh = next((o for o in bpy.data.objects if o.type == "MESH"), None)
+    if arm is None or mesh is None:
+        raise RuntimeError(f"Expected ARMATURE and MESH in {glb_path}")
     is_canon = "front_leg_r_scapula" in arm.pose.bones
-    z_off = 0.762 if is_canon else 0.0
+    zs = [v.co.z for v in mesh.data.vertices]
+    z_off = (0.5 * (min(zs) + max(zs))) if (is_canon and zs) else 0.0
 
     arm_mod = next((m for m in mesh.modifiers if m.type == "ARMATURE"), None)
     if arm_mod is not None:
@@ -113,8 +117,9 @@ def _render_panel(
     apply_world_stress_pose(arm, pose_id, is_canonical=is_canon)
 
     mat = bpy.data.materials.new("ClayMat")
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = (0.78, 0.77, 0.74, 1.0), 0.52
+    bsdf = mat.node_tree.nodes.get("Principled BSDF") if mat.node_tree else None
+    if bsdf is not None:
+        bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = (0.78, 0.77, 0.74, 1.0), 0.52
     mesh.data.materials.clear()
     mesh.data.materials.append(mat)
 
@@ -127,8 +132,9 @@ def _render_panel(
     sc.render.use_stamp_note, sc.render.stamp_note_text, sc.render.stamp_font_size = True, label, 15
     sc.render.stamp_background, sc.render.stamp_foreground = (0.08, 0.09, 0.11, 0.92), (0.95, 0.97, 1.0, 1.0)
     sc.world = bpy.data.worlds.new("Studio")
-    bg = sc.world.node_tree.nodes.get("Background")
-    bg.inputs[0].default_value, bg.inputs[1].default_value = (0.14, 0.16, 0.19, 1.0), 0.75
+    bg = sc.world.node_tree.nodes.get("Background") if sc.world.node_tree else None
+    if bg is not None:
+        bg.inputs[0].default_value, bg.inputs[1].default_value = (0.14, 0.16, 0.19, 1.0), 0.75
 
     for name, loc, energy, size in [
         ("Key", (2.4, -3.0, 2.6), 200.0, 2.0),
@@ -183,13 +189,15 @@ def render_compare_sheet(raw_glb: Path, clean_glb: Path, out_png: Path) -> None:
         (raw_glb, 2, "Stress-Pose 2: Pescoco + Perna (UniRig Cru)", False),
         (clean_glb, 2, "Stress-Pose 2: Pescoco + Perna (R3 Canonical + Sliding Scapula)", True),
     ]
-    paths: List[Path] = []
-    for i, (glb, pid, lbl, clean) in enumerate(specs):
-        p = tmp_dir / f"cmp_{i}.png"
-        _render_panel(glb, pid, lbl, clean, (0.55, -3.55, 0.18), (0.02, 0.0, -0.05), 50.0, p)
-        paths.append(p)
-    _stitch_2x2(paths, out_png)
-    tmp_dir.rmdir()
+    try:
+        paths: List[Path] = []
+        for i, (glb, pid, lbl, clean) in enumerate(specs):
+            p = tmp_dir / f"cmp_{i}.png"
+            _render_panel(glb, pid, lbl, clean, (0.55, -3.55, 0.18), (0.02, 0.0, -0.05), 50.0, p)
+            paths.append(p)
+        _stitch_2x2(paths, out_png)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def render_macro_sheet(clean_glb: Path, out_png: Path) -> None:
@@ -202,10 +210,12 @@ def render_macro_sheet(clean_glb: Path, out_png: Path) -> None:
         (0, "[3] Macro Cabeca/Focinho/Orelhas (80k Normals)", (1.18, -1.55, 0.56), (0.72, -0.06, 0.44), 56.0),
         (0, "[4] Macro Cauda/Garupa/Cascos (0 Furos)", (-0.78, -2.15, -0.20), (-0.58, 0.02, -0.24), 48.0),
     ]
-    paths: List[Path] = []
-    for i, (pid, lbl, loc, tgt, lens) in enumerate(specs):
-        p = tmp_dir / f"mac_{i}.png"
-        _render_panel(clean_glb, pid, lbl, True, loc, tgt, lens, p)
-        paths.append(p)
-    _stitch_2x2(paths, out_png)
-    tmp_dir.rmdir()
+    try:
+        paths: List[Path] = []
+        for i, (pid, lbl, loc, tgt, lens) in enumerate(specs):
+            p = tmp_dir / f"mac_{i}.png"
+            _render_panel(clean_glb, pid, lbl, True, loc, tgt, lens, p)
+            paths.append(p)
+        _stitch_2x2(paths, out_png)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
