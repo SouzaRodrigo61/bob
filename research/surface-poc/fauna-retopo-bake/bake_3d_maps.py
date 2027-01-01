@@ -160,8 +160,8 @@ def _run_cage_bake(
     bake_type: str,
     res: int,
     samples: int,
-    cage_extrusion: float = 0.025,
-    max_ray: float = 0.06,
+    cage_extrusion: float = 0.010,
+    max_ray: float = 0.030,
     is_float: bool = False,
 ) -> np.ndarray:
     """Run Cycles Selected-to-Active cage raycast bake and return [res, res, 4] float32."""

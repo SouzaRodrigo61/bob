@@ -31,8 +31,10 @@ def compute_zone_weights(
     head_y0 = -0.038
     dy_head = np.abs(y - head_y0)
 
-    # 1. Legs & Feet (Z < 0.365) + Spurs/Claws
-    w_legs = 1.0 - smoothstep(0.325, 0.375, z)
+    # 1. Legs & Feet (Z < 0.355) with organic feather-cuff jaggedness + Spurs/Claws
+    ang_leg = np.where(y < 0.0, np.arctan2(y - (-0.088), x - 0.116), np.arctan2(y - 0.102, x - 0.226))
+    cuff_jagged = 0.014 * np.sin(ang_leg * 18.0) + 0.008 * np.sin(ang_leg * 37.0 + 1.1) + 0.010 * (curv - 0.5)
+    w_legs = 1.0 - smoothstep(0.295 + cuff_jagged, 0.360 + cuff_jagged, z)
     # Claws: extreme toe tips near ground
     r_leg_r = np.hypot(x - 0.122, y - (-0.078))
     r_leg_l = np.hypot(x - 0.252, y - 0.105)

@@ -19,6 +19,11 @@ import bmesh
 import bpy
 import numpy as np
 
+THIS_DIR = Path(__file__).resolve().parent
+if str(THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(THIS_DIR))
+from feet_anatomy import Z_CUT, replace_rooster_feet  # noqa: E402
+
 
 def _normalize_mesh_in_place(obj: bpy.types.Object, target_height: float = 1.6) -> dict:
     """Center X/Y, set min_z = 0.0, and scale uniformly to target_height."""
@@ -106,11 +111,14 @@ def _mark_hidden_seams(obj: bpy.types.Object) -> int:
         x, y, z = c.x, c.y, c.z
         if z > 1.435 and x > 0.32:
             cid = 1 if y < -0.036 else 2
-        elif z < 0.37:
-            if y < -0.01:
-                cid = 3 if (x > 0.125 or n.y < 0.25) else 4
+        elif z < Z_CUT + 0.005:
+            # Clean hidden seams on reconstructed feet: separate ventral plantar pads from posterior shank
+            if n.z < -0.55 and z < 0.015:
+                cid = 10 if y < 0.0 else 11
+            elif y < 0.0:
+                cid = 3 if (n.x > -0.35) else 4
             else:
-                cid = 5 if (x > 0.252 or n.y > -0.25) else 6
+                cid = 5 if (n.x > -0.35) else 6
         elif x < -0.15 and z > 0.50:
             # Split every sculpted tail sickle cleanly along its razor edge (right-facing vs left-facing)
             cid = 7 if n.y < 0.0 else 8
@@ -187,6 +195,21 @@ def _unwrap_and_pack(obj: bpy.types.Object, margin: float = 0.002) -> dict:
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.average_islands_scale()
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Boost feet/toes/claws/spurs UV texel density (2.2x linear => ~4.8x texel area) before packing
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    uv_lay = bm.loops.layers.uv.active
+    for f in bm.faces:
+        if f.calc_center_median().z < Z_CUT + 0.010:
+            for l in f.loops:
+                l[uv_lay].uv *= 2.2
+    bm.to_mesh(obj.data)
+    bm.free()
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.pack_islands(margin=margin, rotate=True)
     bpy.ops.object.mode_set(mode="OBJECT")
 
@@ -247,8 +270,10 @@ def main() -> None:
     low_obj.data.name = "Rooster_Low_45K_Mesh"
     bpy.context.collection.objects.link(low_obj)
 
-    # Collapse decimation preserves 100% of sculpt silhouette & manifold topology
-    ratio = min(0.95, max(0.05, args.target_tris / max(high_health["triangles"], 1)))
+    # Collapse decimation preserves 100% of upper-body sculpt silhouette & manifold topology;
+    # reserve ~10K tris for the clean anatomical avian feet so total stays ~target_tris.
+    body_target = max(25000, args.target_tris - 10000)
+    ratio = min(0.95, max(0.05, body_target / max(high_health["triangles"], 1)))
     mod = low_obj.modifiers.new(name="RetopoDecimate", type="DECIMATE")
     mod.decimate_type = "COLLAPSE"
     mod.ratio = ratio
@@ -258,6 +283,13 @@ def main() -> None:
     low_obj.select_set(True)
     high_obj.select_set(False)
     bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    # Replace fused TripoSG legs below Z_CUT on BOTH high (subdiv=2 + relief) and low (subdiv=1)
+    high_feet = replace_rooster_feet(high_obj, subdiv_levels=2, add_high_relief=True)
+    low_feet = replace_rooster_feet(low_obj, subdiv_levels=1, add_high_relief=False)
+    high_health = _mesh_health(high_obj)
+    high_health["feet_replace"] = high_feet
+    low_obj.data.update()
 
     # Enforce exact min_z = 0.0 without merging vertices (preserves 100% manifold topology)
     bm = bmesh.new()

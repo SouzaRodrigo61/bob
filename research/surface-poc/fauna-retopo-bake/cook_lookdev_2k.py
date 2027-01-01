@@ -37,9 +37,9 @@ from lookdev_zones import (  # noqa: E402
 from feather_micro_4k import (  # noqa: E402
     eval_contour_plumage,
     eval_lanceolated_feathers,
-    eval_podotheca_scutes,
     eval_wing_and_tail_vanes,
 )
+from feet_pbr import eval_feet_pbr_channels  # noqa: E402
 
 
 def _read_png_rgba(path: Path) -> np.ndarray:
@@ -184,7 +184,8 @@ def main() -> None:
     bd_l, bd_nx, bd_ny, bd_ao = eval_contour_plumage(*uvs["body"])
     wg_l, wg_nx, wg_ny, wg_ao = eval_wing_and_tail_vanes(*uvs["wing"], freq_u=11.0, freq_v=3.8)
     tl_l, tl_nx, tl_ny, tl_ao = eval_wing_and_tail_vanes(*uvs["tail"], freq_u=14.0, freq_v=2.6)
-    lg_l, lg_nx, lg_ny, lg_ao = eval_podotheca_scutes(*uvs["leg"])
+    feet_pbr = eval_feet_pbr_channels(pos, wnrm, ao, _luma(alb_lg), _luma(alb_bk))
+    lg_nx, lg_ny, lg_ao = feet_pbr["nx"], feet_pbr["ny"], feet_pbr["ao"]
 
     # --- 1:1 Photorealistic Linear Albedo per Zone (4K anti-massinha micro-barbules!) ---
     # Body / Breast / Belly / Thighs: velvety matte charcoal-black + soft overlapping contour feathers
@@ -227,12 +228,8 @@ def main() -> None:
     # Eye socket under-mesh: dark fleshy eyelid ring (real 3D geometric eyeballs sit inside!)
     c_eye = _col("#461214") * (0.85 + 0.20 * curv_hi)
 
-    # Legs: warm golden-straw podotheca scutes + dusty crevices + dark horn claws & pale horn spurs
-    dirt_f = np.clip((1.0 - ao) * 0.58 + (1.0 - lg_ao) * 0.45 + (1.0 - smoothstep(0.0, 0.075, z)) * 0.30, 0.0, 0.72)[:, None]
-    c_leg_clean = _col("#c8984a") * (0.72 + 0.40 * lg_l[:, None]) * (0.84 + 0.24 * _luma(alb_lg))
-    c_leg = c_leg_clean * (1.0 - dirt_f) + _col("#4e3a25") * dirt_f
-    c_horn = _col("#5a4d3c") * (1.0 - 0.55 * smoothstep(0.07, 0.15, z)[:, None]) + _col("#d2c29e") * (0.55 * smoothstep(0.07, 0.15, z)[:, None])
-    c_leg = c_leg * (1.0 - w["horn_foot"][:, None]) + c_horn * w["horn_foot"][:, None]
+    # Legs & Feet: dry straw-beige scutellar plates + reticulate sides + satin keratin claws/spurs
+    c_leg = feet_pbr["albedo"]
 
     # Blend all linear albedos by normalized zone weights (guarantees exact sum = 1.0, zero band seams!)
     w_sum = np.maximum(
@@ -331,7 +328,7 @@ def main() -> None:
         + w["skin"] * _r_rng(orm_sk, 0.48, 0.62)
         + w["beak"] * _r_rng(orm_bk, 0.36, 0.48)
         + w["eye"] * 0.55
-        + w["legs"] * _r_rng(orm_lg, 0.62, 0.78)
+        + w["legs"] * feet_pbr["rough"]
     ) / w_sum[:, 0]
     metallic = np.zeros(n, dtype=np.float32)
 

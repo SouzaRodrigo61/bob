@@ -50,7 +50,7 @@ def _configure_cycles_agx(samples: int = 64, res_x: int = 1280, res_y: int = 960
         scene.view_settings.look = "AgX - Medium High Contrast"
     except Exception:
         scene.view_settings.look = "None"
-    scene.view_settings.exposure = 0.15
+    scene.view_settings.exposure = 0.05
 
     prefs = bpy.context.preferences.addons.get("cycles")
     dev = "CPU"
@@ -88,7 +88,7 @@ def _setup_outdoor_world_and_ground() -> None:
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputWorld")
     bg = nt.nodes.new("ShaderNodeBackground")
-    bg.inputs["Strength"].default_value = 1.15
+    bg.inputs["Strength"].default_value = 0.98
 
     hdri_path = _find_blender_hdri()
     if hdri_path is not None:
@@ -109,12 +109,12 @@ def _setup_outdoor_world_and_ground() -> None:
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
 
     sun_data = bpy.data.lights.new("GoldenHourSun", type="SUN")
-    sun_data.energy = 3.2
-    sun_data.angle = math.radians(2.8)
-    sun_data.color = (1.0, 0.90, 0.74)
+    sun_data.energy = 3.6
+    sun_data.angle = math.radians(2.2)
+    sun_data.color = (1.0, 0.92, 0.78)
     sun_obj = bpy.data.objects.new("GoldenHourSun", sun_data)
     bpy.context.collection.objects.link(sun_obj)
-    sun_obj.rotation_euler = (math.radians(56.0), math.radians(12.0), math.radians(-38.0))
+    sun_obj.rotation_euler = (math.radians(54.0), math.radians(12.0), math.radians(-38.0))
 
     bpy.ops.mesh.primitive_plane_add(size=60.0, location=(0.0, 0.0, 0.0))
     gnd = bpy.context.active_object
@@ -124,36 +124,61 @@ def _setup_outdoor_world_and_ground() -> None:
     gnt.nodes.clear()
     gout = gnt.nodes.new("ShaderNodeOutputMaterial")
     gbsdf = gnt.nodes.new("ShaderNodeBsdfPrincipled")
-    gbsdf.inputs["Roughness"].default_value = 0.92
-    gbsdf.inputs["Specular IOR Level"].default_value = 0.16
+    gbsdf.inputs["Roughness"].default_value = 0.94
+    gbsdf.inputs["Specular IOR Level"].default_value = 0.12
 
     tc = gnt.nodes.new("ShaderNodeTexCoord")
-    n1 = gnt.nodes.new("ShaderNodeTexNoise")
-    n1.inputs["Scale"].default_value = 2.8
-    n1.inputs["Detail"].default_value = 14.0
-    n1.inputs["Roughness"].default_value = 0.80
-    n2 = gnt.nodes.new("ShaderNodeTexNoise")
-    n2.inputs["Scale"].default_value = 26.0
-    n2.inputs["Detail"].default_value = 15.0
-    n2.inputs["Roughness"].default_value = 0.88
+    # Multi-scale real dry farmyard dirt: soil patches + coarse clods + fine sand micro-grain + pebbles
+    n_macro = gnt.nodes.new("ShaderNodeTexNoise")
+    n_macro.inputs["Scale"].default_value = 4.5
+    n_macro.inputs["Detail"].default_value = 12.0
+    n_macro.inputs["Roughness"].default_value = 0.78
+    n_clod = gnt.nodes.new("ShaderNodeTexNoise")
+    n_clod.inputs["Scale"].default_value = 38.0
+    n_clod.inputs["Detail"].default_value = 15.0
+    n_clod.inputs["Roughness"].default_value = 0.85
+    n_grain = gnt.nodes.new("ShaderNodeTexNoise")
+    n_grain.inputs["Scale"].default_value = 210.0
+    n_grain.inputs["Detail"].default_value = 14.0
+    n_grain.inputs["Roughness"].default_value = 0.90
+    vor = gnt.nodes.new("ShaderNodeTexVoronoi")
+    vor.inputs["Scale"].default_value = 72.0
+    vor.inputs["Randomness"].default_value = 0.95
 
+    mix_col = gnt.nodes.new("ShaderNodeMix")
+    mix_col.data_type = "FLOAT"
+    mix_col.inputs["Factor"].default_value = 0.42
     ramp = gnt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.36
-    ramp.color_ramp.elements[0].color = (0.09, 0.06, 0.035, 1.0)
-    e_mid = ramp.color_ramp.elements.new(0.50)
-    e_mid.color = (0.31, 0.23, 0.145, 1.0)
-    ramp.color_ramp.elements[1].position = 0.63
-    ramp.color_ramp.elements[1].color = (0.12, 0.18, 0.045, 1.0)
+    ramp.color_ramp.elements[0].position = 0.26
+    ramp.color_ramp.elements[0].color = (0.048, 0.034, 0.020, 1.0)
+    e_mid = ramp.color_ramp.elements.new(0.52)
+    e_mid.color = (0.128, 0.094, 0.056, 1.0)
+    ramp.color_ramp.elements[1].position = 0.78
+    ramp.color_ramp.elements[1].color = (0.215, 0.162, 0.102, 1.0)
+
+    mix_b1 = gnt.nodes.new("ShaderNodeMix")
+    mix_b1.data_type = "FLOAT"
+    mix_b1.inputs["Factor"].default_value = 0.45
+    mix_b2 = gnt.nodes.new("ShaderNodeMix")
+    mix_b2.data_type = "FLOAT"
+    mix_b2.inputs["Factor"].default_value = 0.35
 
     bump = gnt.nodes.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 0.95
-    bump.inputs["Distance"].default_value = 0.040
+    bump.inputs["Distance"].default_value = 0.026
 
-    gnt.links.new(tc.outputs["Object"], n1.inputs["Vector"])
-    gnt.links.new(tc.outputs["Object"], n2.inputs["Vector"])
-    gnt.links.new(n1.outputs["Fac"], ramp.inputs["Fac"])
+    for tex_n in (n_macro, n_clod, n_grain, vor):
+        gnt.links.new(tc.outputs["Object"], tex_n.inputs["Vector"])
+    gnt.links.new(n_macro.outputs["Fac"], mix_col.inputs["A"])
+    gnt.links.new(n_clod.outputs["Fac"], mix_col.inputs["B"])
+    gnt.links.new(mix_col.outputs["Result"], ramp.inputs["Fac"])
     gnt.links.new(ramp.outputs["Color"], gbsdf.inputs["Base Color"])
-    gnt.links.new(n2.outputs["Fac"], bump.inputs["Height"])
+
+    gnt.links.new(n_clod.outputs["Fac"], mix_b1.inputs["A"])
+    gnt.links.new(n_grain.outputs["Fac"], mix_b1.inputs["B"])
+    gnt.links.new(mix_b1.outputs["Result"], mix_b2.inputs["A"])
+    gnt.links.new(vor.outputs["Distance"], mix_b2.inputs["B"])
+    gnt.links.new(mix_b2.outputs["Result"], bump.inputs["Height"])
     gnt.links.new(bump.outputs["Normal"], gbsdf.inputs["Normal"])
     gnt.links.new(gbsdf.outputs["BSDF"], gout.inputs["Surface"])
     gnd.data.materials.append(gmat)
@@ -233,11 +258,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Export GLB with KHR optics & render 6 HDRI/AgX views")
     ap.add_argument("--blend", required=True, help="Input .blend from retopo_uv.py")
     ap.add_argument("--lookdev-dir", required=True, help="Directory with final 2K PBR PNGs")
-    ap.add_argument("--ref-photo", required=True, help="Path to heritage_rooster_ref photo")
+    ap.add_argument("--ref-photo", default="", help="Path to heritage_rooster_ref photo (hero mode)")
     ap.add_argument("--showcase-dir", required=True, help="Output directory for GLB + 6 PNGs")
     ap.add_argument("--viewer-glb", default="", help="Optional path to copy GLB for live Viewer 3D")
     ap.add_argument("--tmp-dir", required=True, help="Temp directory for intermediate renders")
     ap.add_argument("--samples", type=int, default=64, help="Cycles samples per view")
+    ap.add_argument("--mode", choices=("hero", "feet-polish"), default="hero", help="Render camera suite")
     args = ap.parse_args(argv)
 
     t0 = time.time()
@@ -255,7 +281,8 @@ def main() -> None:
     assign_anatomical_material_slots(rooster, tex_dir)
     eyes = add_3d_eyeballs(rooster, tex_dir)
 
-    glb_out = showcase_dir / "rooster_hero_435k_baked.glb"
+    glb_name = "rooster_hero_45k_feet_polished.glb" if args.mode == "feet-polish" else "rooster_hero_435k_baked.glb"
+    glb_out = showcase_dir / glb_name
     bpy.ops.object.select_all(action="DESELECT")
     rooster.select_set(True)
     for eye in eyes:
@@ -286,29 +313,56 @@ def main() -> None:
     bpy.context.scene.camera = cam_obj
 
     prof_clean = tmp_dir / "rooster_435k_profile_clean.png"
-    _render_view(cam_obj, (0.02, -3.22, 1.12), (0.02, -0.02, 0.78), 52.0, prof_clean, 1024, 1024, dof_fstop=4.5)
-    _compose_side_by_side(Path(args.ref_photo), prof_clean, showcase_dir / "hero435k_01_ref_vs_rooster_side.png")
-    _render_view(
-        cam_obj, (1.76, -2.72, 1.12), (0.04, -0.02, 0.78), 52.0,
-        showcase_dir / "hero435k_02_34_golden_hour.png", 1280, 960, dof_fstop=4.5,
-    )
-    _render_view(
-        cam_obj, (0.64, -1.24, 1.44), (0.45, -0.04, 1.38), 76.0,
-        showcase_dir / "hero435k_03_macro_head_eye_comb.png", 1280, 960, dof_fstop=11.0,
-    )
-    _render_view(
-        cam_obj, (-0.14, -1.92, 0.88), (-0.08, -0.02, 0.80), 62.0,
-        showcase_dir / "hero435k_04_macro_wing_saddle_tail.png", 1280, 960, dof_fstop=8.0,
-    )
-    _render_view(
-        cam_obj, (0.38, -1.16, 0.25), (0.18, 0.00, 0.19), 74.0,
-        showcase_dir / "hero435k_05_macro_legs_podotheca.png", 1280, 960, dof_fstop=11.0,
-    )
-    front_tmp = tmp_dir / "rooster_front_tmp.png"
-    rear_tmp = tmp_dir / "rooster_rear_tmp.png"
-    _render_view(cam_obj, (3.18, -0.22, 0.86), (0.04, -0.02, 0.78), 52.0, front_tmp, 640, 960, dof_fstop=6.3)
-    _render_view(cam_obj, (-3.18, 0.22, 0.88), (-0.04, -0.02, 0.78), 52.0, rear_tmp, 640, 960, dof_fstop=6.3)
-    _compose_side_by_side(front_tmp, rear_tmp, showcase_dir / "hero435k_06_360_front_rear.png")
+    if args.mode == "feet-polish":
+        # 6 dedicated macro + full-body views for feet anatomical & podotheca 4K verification
+        _render_view(
+            cam_obj, (0.68, -0.78, 0.24), (0.22, 0.01, 0.11), 65.0,
+            showcase_dir / "feet_macro_34.png", 1280, 960, dof_fstop=22.0,
+        )
+        _render_view(
+            cam_obj, (0.20, -1.02, 0.17), (0.19, -0.02, 0.12), 72.0,
+            showcase_dir / "feet_macro_side.png", 1280, 960, dof_fstop=22.0,
+        )
+        _render_view(
+            cam_obj, (1.06, 0.02, 0.22), (0.20, 0.01, 0.10), 68.0,
+            showcase_dir / "feet_macro_front.png", 1280, 960, dof_fstop=22.0,
+        )
+        _render_view(
+            cam_obj, (-0.52, -0.58, 0.42), (0.20, 0.01, 0.09), 64.0,
+            showcase_dir / "feet_macro_top_back.png", 1280, 960, dof_fstop=22.0,
+        )
+        _render_view(
+            cam_obj, (1.76, -2.72, 1.12), (0.04, -0.02, 0.78), 52.0,
+            showcase_dir / "rooster_full_34.png", 1280, 960, dof_fstop=5.6,
+        )
+        _render_view(
+            cam_obj, (0.02, -3.22, 1.05), (0.02, -0.02, 0.76), 52.0,
+            showcase_dir / "rooster_full_side.png", 1280, 960, dof_fstop=5.6,
+        )
+    else:
+        _render_view(cam_obj, (0.02, -3.22, 1.12), (0.02, -0.02, 0.78), 52.0, prof_clean, 1024, 1024, dof_fstop=4.5)
+        _compose_side_by_side(Path(args.ref_photo), prof_clean, showcase_dir / "hero435k_01_ref_vs_rooster_side.png")
+        _render_view(
+            cam_obj, (1.76, -2.72, 1.12), (0.04, -0.02, 0.78), 52.0,
+            showcase_dir / "hero435k_02_34_golden_hour.png", 1280, 960, dof_fstop=4.5,
+        )
+        _render_view(
+            cam_obj, (0.64, -1.24, 1.44), (0.45, -0.04, 1.38), 76.0,
+            showcase_dir / "hero435k_03_macro_head_eye_comb.png", 1280, 960, dof_fstop=11.0,
+        )
+        _render_view(
+            cam_obj, (-0.14, -1.92, 0.88), (-0.08, -0.02, 0.80), 62.0,
+            showcase_dir / "hero435k_04_macro_wing_saddle_tail.png", 1280, 960, dof_fstop=8.0,
+        )
+        _render_view(
+            cam_obj, (0.38, -1.16, 0.25), (0.18, 0.00, 0.19), 74.0,
+            showcase_dir / "hero435k_05_macro_legs_podotheca.png", 1280, 960, dof_fstop=11.0,
+        )
+        front_tmp = tmp_dir / "rooster_front_tmp.png"
+        rear_tmp = tmp_dir / "rooster_rear_tmp.png"
+        _render_view(cam_obj, (3.18, -0.22, 0.86), (0.04, -0.02, 0.78), 52.0, front_tmp, 640, 960, dof_fstop=6.3)
+        _render_view(cam_obj, (-3.18, 0.22, 0.88), (-0.04, -0.02, 0.78), 52.0, rear_tmp, 640, 960, dof_fstop=6.3)
+        _compose_side_by_side(front_tmp, rear_tmp, showcase_dir / "hero435k_06_360_front_rear.png")
 
     report = {
         "device": dev,
