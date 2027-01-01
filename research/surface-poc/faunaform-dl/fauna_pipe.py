@@ -8,7 +8,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
+import sys
 from typing import Dict, List, Tuple
+
+_GROOM_CORE_DIR = Path(__file__).resolve().parent.parent / "groom-core"
+if str(_GROOM_CORE_DIR) not in sys.path:
+    sys.path.insert(0, str(_GROOM_CORE_DIR))
+from groom_plugin_api import GroomPipeSpec, parse_groom_pipe  # noqa: E402
 
 DNA_KEYS: Tuple[str, ...] = (
     "scale",
@@ -65,6 +71,9 @@ class FaunaRecipe:
     mat_rough_bias: float = 0.0
     mat_iridescence: float = 0.0
     mat_zones: Dict[str, MatZoneSpec] = field(default_factory=dict)
+    groom_recipe: str = ""
+    groom_recipe_bytes: int = 0
+    groom_spec: GroomPipeSpec | None = None
 
 
 def _hex_to_rgb(hex_str: str) -> Tuple[float, float, float]:
@@ -195,6 +204,19 @@ def parse_fauna_pipe(path: Path, mat_catalog_root: Path | None = None) -> FaunaR
         if mp.exists():
             mat_info = parse_mat_pipe(mp)
 
+    groom_rel = ""
+    groom_bytes = 0
+    groom_spec: GroomPipeSpec | None = None
+    if "groom_recipe(" in text:
+        groom_rel = _parse_first_string(_extract_stage(text, "groom_recipe"))
+        gp = path.parent / groom_rel
+        if gp.exists():
+            g_raw = gp.read_bytes()
+            if len(g_raw) >= 1024:
+                raise ValueError(f"{gp.name} exceeds 1 KB recipe budget ({len(g_raw)} bytes)")
+            groom_bytes = len(g_raw)
+            groom_spec = parse_groom_pipe(gp)
+
     return FaunaRecipe(
         species=species,
         template=template,
@@ -211,6 +233,9 @@ def parse_fauna_pipe(path: Path, mat_catalog_root: Path | None = None) -> FaunaR
         mat_rough_bias=float(mat_info.get("rough_bias", 0.0)),
         mat_iridescence=float(mat_info.get("iridescence", 0.0)),
         mat_zones=mat_info.get("zones", {}),  # type: ignore[arg-type]
+        groom_recipe=groom_rel,
+        groom_recipe_bytes=groom_bytes,
+        groom_spec=groom_spec,
     )
 
 

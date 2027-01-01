@@ -1,0 +1,16 @@
+// FaunaForm-DL + Neural Groom v3 — Chick 3d 20-Layer Volumetric Down Shells (< 1 KB)
+groom("chick_down_v3")
+  |> mode = "volumetric_shells"
+  |> neural_v3 = true
+  |> neural_gains = (0.85, 1.00, 0.95)
+  |> freeze = true
+  |> shell_count = 20
+  |> shell_params = (0.0115, 220.0, 0.85, 0.20)
+  |> eye_exclusion_mm = 1.0
+  |> marschner = (0.26, 0.44, 0.24, 0.44)
+  |> dual_sss = (0.68, 0.54, 0.74, 1.25)
+  |> micro_irid = (92.0, 0.14, 0.0, 0.0)
+  |> wind_params = (0.006, -0.001, -0.010, 1.8)
+  |> dom_z_params = (0.038, 0.002, 0.008, 0.0)
+  |> light_dir_sun = (0.62, 0.74, 0.44, 1.95)
+  |> light_col_amb = (1.04, 0.96, 0.86, 0.62)

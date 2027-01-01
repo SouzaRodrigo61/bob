@@ -1,0 +1,17 @@
+// FaunaForm-DL + Neural Groom v3 — Mode 1 Ordered Tracts (Hackle/Mantle Strict Mask, < 1 KB)
+groom("avian_tracts_v3")
+  |> mode = "ordered_tracts"
+  |> neural_v3 = true
+  |> neural_gains = (0.85, 1.05, 1.15)
+  |> freeze = true
+  |> generator = poisson_disk(r_min=0.018, density=1.0, seed=29)
+  |> deformer_stack = [Guide(strength=0.90, k=4), Parting(axis="x", spread=0.012, falloff=0.06), Clump(clump_strength=0.42, clump_radius=0.04), LocalDynamics(flex=0.42, stiffness=0.48, damping=0.35)]
+  |> shell_count = 0
+  |> root_bury_mm = 4.0
+  |> marschner = (0.36, 0.18, 0.24, 0.34)
+  |> dual_sss = (0.54, 0.26, 0.24, 1.45)
+  |> micro_irid = (118.0, 0.82, 0.0, 0.25)
+  |> wind_params = (0.010, -0.002, -0.018, 1.8)
+  |> dom_z_params = (0.048, 0.002, 0.012, 0.0)
+  |> light_dir_sun = (0.62, 0.74, 0.44, 1.95)
+  |> light_col_amb = (1.04, 0.94, 0.84, 0.56)

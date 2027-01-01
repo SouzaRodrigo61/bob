@@ -6,4 +6,5 @@ fauna("juvenile")
   tail_len=0.32, tail_arch=0.16, spur_size=0.00, leg_len=0.78
 )
 |> material_recipe("catalog/fauna/ave_penugem_variantes.mat.pipe", style="juvenile_buff")
+|> groom_recipe("avian_tracts_v3.groom.pipe")
 |> psd(axilla_bulge=0.68, muscle_gain=0.52, jiggle_gain=0.24, hackle_pilo=0.14)
