@@ -8,6 +8,7 @@ zone("pescoco_hackles","avian_hackle_saddle",tint=#cc6822,scale=1.2,piloerection
 zone("corpo_asa_cauda","avian_flight_tail_feather",tint=#223a32,style=.6),
 zone("pata_podoteca","avian_podotheca",tint=#c8a252,scale=1.2,rough_bias=.02))
 |>weather(wetness=.06,porosity=.3)
-|>deform(regime="elastic",yield_stress_kpa=16,stiffness_kpa=82,recovery_rate=.88)
+|>deform(regime="elastic",yield_stress_kpa=16,stiffness_kpa=82)
 |>physical(friction=.38,density_kg_m3=320,elasticity=.56,flammability=.36,bend_stiffness=.28)
-|>optics(anisotropy=.82,sheen_color=#d99a5b,sheen_roughness=.52,iridescence=.45,iridescence_ior=1.42,iridescence_thickness_nm=480,clearcoat=.18,horizon_ao_strength=1.25,physical_tile_cm=8)
+|>optics(anisotropy=.82,sheen_color=#d99a5b,sheen_roughness=.52,iridescence=.45,iridescence_ior=1.42,iridescence_thickness_nm=480,clearcoat=.18,physical_tile_cm=8)
+|>neural_detail("auto",strength=.35,mip_fade=1)
