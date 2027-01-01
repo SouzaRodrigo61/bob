@@ -50,14 +50,26 @@ class MotherMesh:
 
 
 def _read_accessor(gltf: Dict[str, object], blob: bytes, acc_idx: int) -> np.ndarray:
-    acc = gltf["accessors"][acc_idx]  # type: ignore[index]
-    bv = gltf["bufferViews"][acc["bufferView"]]  # type: ignore[index]
-    off = int(bv.get("byteOffset", 0)) + int(acc.get("byteOffset", 0))
+    accessors = gltf["accessors"]  # type: ignore[index]
+    buffer_views = gltf["bufferViews"]  # type: ignore[index]
+    if not (0 <= acc_idx < len(accessors)):
+        raise ValueError(f"Accessor index out of range: {acc_idx}")
+    acc = accessors[acc_idx]
+    bv_idx = int(acc["bufferView"])
+    if not (0 <= bv_idx < len(buffer_views)):
+        raise ValueError(f"BufferView index out of range: {bv_idx}")
+    bv = buffer_views[bv_idx]
+    bv_off = int(bv.get("byteOffset", 0))
+    acc_off = int(acc.get("byteOffset", 0))
+    off = bv_off + acc_off
     dtype = _COMP_DTYPE[int(acc["componentType"])]
     nc = _TYPE_COUNT[str(acc["type"])]
     count = int(acc["count"])
     stride = int(bv.get("byteStride", 0))
     item_bytes = np.dtype(dtype).itemsize * nc
+    needed = (count * stride) if (stride and stride != item_bytes) else (count * item_bytes)
+    if bv_off < 0 or acc_off < 0 or count < 0 or off + needed > len(blob):
+        raise ValueError(f"Accessor {acc_idx} exceeds GLB binary buffer bounds")
     if stride and stride != item_bytes:
         raw = np.frombuffer(blob, dtype=np.uint8, count=count * stride, offset=off)
         raw = raw.reshape(count, stride)[:, :item_bytes]
@@ -68,17 +80,23 @@ def _read_accessor(gltf: Dict[str, object], blob: bytes, acc_idx: int) -> np.nda
 
 
 def load_mother_glb(path: Path) -> MotherMesh:
-    """Load the 22K Avian LOD0 mother GLB with all 5 primitives and 48-bone rig."""
+    """Load the 22K Avian LOD0 mother GLB with strict header, chunk, and float validation."""
     data = path.read_bytes()
-    magic, _ver, _total = struct.unpack_from("<III", data, 0)
-    if magic != 0x46546C67:
-        raise ValueError(f"Not a valid GLB: {path}")
+    if len(data) < 28:
+        raise ValueError(f"GLB file too small ({len(data)} bytes): {path}")
+    magic, ver, total = struct.unpack_from("<III", data, 0)
+    if magic != 0x46546C67 or ver != 2 or total != len(data):
+        raise ValueError(f"Invalid GLB header (magic={magic:#x}, ver={ver}, len={total} vs {len(data)})")
     jlen, jtype = struct.unpack_from("<II", data, 12)
-    if jtype != 0x4E4F534A:
-        raise ValueError("Missing JSON chunk in GLB")
+    if jtype != 0x4E4F534A or 20 + jlen > len(data):
+        raise ValueError("Invalid or out-of-bounds JSON chunk in GLB")
     gltf = json.loads(data[20 : 20 + jlen].decode("utf-8"))
     boff = 20 + jlen
-    blen, _btype = struct.unpack_from("<II", data, boff)
+    if boff + 8 > len(data):
+        raise ValueError("Missing BIN chunk header in GLB")
+    blen, btype = struct.unpack_from("<II", data, boff)
+    if btype != 0x004E4942 or boff + 8 + blen > len(data):
+        raise ValueError("Invalid or out-of-bounds BIN chunk in GLB")
     blob = data[boff + 8 : boff + 8 + blen]
 
     pos_l, nrm_l, uv_l, jnt_l, wgt_l, pid_l, idx_l = [], [], [], [], [], [], []
@@ -91,6 +109,8 @@ def load_mother_glb(path: Path) -> MotherMesh:
         uv = _read_accessor(gltf, blob, attrs["TEXCOORD_0"]).astype(np.float32)
         j = _read_accessor(gltf, blob, attrs["JOINTS_0"]).astype(np.uint16)
         w = _read_accessor(gltf, blob, attrs["WEIGHTS_0"]).astype(np.float32)
+        if not (np.isfinite(p).all() and np.isfinite(n).all() and np.isfinite(uv).all() and np.isfinite(w).all()):
+            raise ValueError(f"Non-finite vertex attribute in primitive {pi}")
         w_sum = np.maximum(w.sum(axis=1, keepdims=True), 1e-6)
         w = w / w_sum
         ind = _read_accessor(gltf, blob, pr["indices"]).reshape(-1).astype(np.uint32) + v_off
@@ -109,6 +129,8 @@ def load_mother_glb(path: Path) -> MotherMesh:
     joint_nodes = [int(i) for i in skin["joints"]]
     joint_names = [str(gltf["nodes"][ni].get("name", f"j_{ni}")) for ni in joint_nodes]
     ibm_raw = _read_accessor(gltf, blob, skin["inverseBindMatrices"]).astype(np.float32)
+    if not np.isfinite(ibm_raw).all():
+        raise ValueError("Non-finite inverseBindMatrices in GLB")
     # glTF matrices are column-major -> transpose to row-major (48, 4, 4)
     inv_bind_mats = ibm_raw.reshape(-1, 4, 4).transpose(0, 2, 1).copy()
     clip_names = [str(a.get("name", f"clip_{i}")) for i, a in enumerate(gltf.get("animations", []))]

@@ -153,27 +153,40 @@ def compile_shaders_and_host(build_dir: Path) -> Dict[str, Path]:
     render_air = build_dir / "faunaform_slang_render.air"
     neural_lib = build_dir / "faunaform_neural_eval.metallib"
     render_lib = build_dir / "faunaform_slang_render.metallib"
+    temp_artifacts = [
+        neural_metal,
+        render_metal,
+        neural_air,
+        render_air,
+        build_dir / "neural.spv",
+        build_dir / "neural.hlsl",
+        build_dir / "render.spv",
+        build_dir / "render_fs.hlsl",
+    ]
+    try:
+        # Cross-platform Slang validation: Metal + SPIR-V + HLSL
+        _run(["slangc", str(neural_slang), "-target", "metal", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(neural_metal)])
+        _run(["slangc", str(neural_slang), "-target", "spirv", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(build_dir / "neural.spv")])
+        _run(["slangc", str(neural_slang), "-target", "hlsl", "-profile", "sm_6_0", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(build_dir / "neural.hlsl")])
 
-    # Cross-platform Slang validation: Metal + SPIR-V + HLSL
-    _run(["slangc", str(neural_slang), "-target", "metal", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(neural_metal)])
-    _run(["slangc", str(neural_slang), "-target", "spirv", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(build_dir / "neural.spv")])
-    _run(["slangc", str(neural_slang), "-target", "hlsl", "-profile", "sm_6_0", "-entry", "cs_faunaform_neural_eval", "-stage", "compute", "-o", str(build_dir / "neural.hlsl")])
+        _run(["slangc", str(render_slang), "-target", "metal", "-o", str(render_metal)])
+        _run(["slangc", str(render_slang), "-target", "spirv", "-entry", "vs_fauna_mesh", "-stage", "vertex", "-entry", "fs_fauna_slang", "-stage", "fragment", "-o", str(build_dir / "render.spv")])
+        _run(["slangc", str(render_slang), "-target", "hlsl", "-profile", "sm_6_0", "-entry", "fs_fauna_slang", "-stage", "fragment", "-o", str(build_dir / "render_fs.hlsl")])
 
-    _run(["slangc", str(render_slang), "-target", "metal", "-o", str(render_metal)])
-    _run(["slangc", str(render_slang), "-target", "spirv", "-entry", "vs_fauna_mesh", "-stage", "vertex", "-entry", "fs_fauna_slang", "-stage", "fragment", "-o", str(build_dir / "render.spv")])
-    _run(["slangc", str(render_slang), "-target", "hlsl", "-profile", "sm_6_0", "-entry", "fs_fauna_slang", "-stage", "fragment", "-o", str(build_dir / "render_fs.hlsl")])
-
-    # Compile Metal shaders to AIR + metallib
-    _run(["xcrun", "-sdk", "macosx", "metal", "-O2", "-c", str(neural_metal), "-o", str(neural_air)])
-    _run(["xcrun", "-sdk", "macosx", "metallib", str(neural_air), "-o", str(neural_lib)])
-    _run(["xcrun", "-sdk", "macosx", "metal", "-O2", "-c", str(render_metal), "-o", str(render_air)])
-    _run(["xcrun", "-sdk", "macosx", "metallib", str(render_air), "-o", str(render_lib)])
+        # Compile Metal shaders to AIR + metallib
+        _run(["xcrun", "-sdk", "macosx", "metal", "-O2", "-c", str(neural_metal), "-o", str(neural_air)])
+        _run(["xcrun", "-sdk", "macosx", "metallib", str(neural_air), "-o", str(neural_lib)])
+        _run(["xcrun", "-sdk", "macosx", "metal", "-O2", "-c", str(render_metal), "-o", str(render_air)])
+        _run(["xcrun", "-sdk", "macosx", "metallib", str(render_air), "-o", str(render_lib)])
+    finally:
+        for tmp_p in temp_artifacts:
+            tmp_p.unlink(missing_ok=True)
 
     host_bin = build_dir / "faunaform_metal_host"
     _run(
         [
             "clang++",
-            "-std=c++20",
+            "-std=c++23",
             "-ObjC++",
             "-O2",
             "-Wall",

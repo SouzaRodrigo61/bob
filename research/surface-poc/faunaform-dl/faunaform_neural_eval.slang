@@ -1,7 +1,7 @@
 // =============================================================================
 // FaunaForm-DL v1 R3 — Fast Register-Resident Cross-Platform Slang GPU Compute
-// Evaluates BOTH Fauna-ShapeDNA-MLP 3x48 (6,246 params, 24.4 KB fp32) AND
-// Fauna-PSD-Correctives-MLP 3x32 (2,854 params, 11.1 KB fp32) + 4-Bone LBS
+// Evaluates BOTH Fauna-ShapeDNA-MLP 3x48 (6,198 params, 24.21 KB fp32) AND
+// Fauna-PSD-Correctives-MLP 3x32 (2,854 params, 11.15 KB fp32) + 4-Bone LBS
 // in < 0.30 ms @ 21,528 verts on Apple M4 Pro.
 // Targets: Metal MSL/AIR, Vulkan SPIR-V 1.5, D3D12 HLSL SM 6.0 (0 errors).
 // License: MIT / Apache-2.0 (100% clean-room, zero PNGs).
@@ -15,7 +15,7 @@ static const uint kPsdIn    = 16u;
 static const uint kPsdH     = 32u;
 static const uint kPsdOut   = 6u;
 
-// Flat fp32 weight offsets matching neural_models.py v3
+// Flat fp32 weight offsets matching neural_models.py v3 (6,198 + 2,854 = 9,052)
 static const uint kShapeW0 = 0u;
 static const uint kShapeB0 = kShapeW0 + kShapeH * kShapeIn;   // 1152
 static const uint kShapeW1 = kShapeB0 + kShapeH;              // 1200
@@ -23,17 +23,17 @@ static const uint kShapeB1 = kShapeW1 + kShapeH * kShapeH;    // 3504
 static const uint kShapeW2 = kShapeB1 + kShapeH;              // 3552
 static const uint kShapeB2 = kShapeW2 + kShapeH * kShapeH;    // 5856
 static const uint kShapeW3 = kShapeB2 + kShapeH;              // 5904
-static const uint kShapeB3 = kShapeW3 + kShapeOut * kShapeH;  // 6240
-static const uint kShapeTotal = kShapeB3 + kShapeOut;         // 6246
+static const uint kShapeB3 = kShapeW3 + kShapeOut * kShapeH;  // 6192
+static const uint kShapeTotal = kShapeB3 + kShapeOut;         // 6198
 
 static const uint kPsdW0 = kShapeTotal;
-static const uint kPsdB0 = kPsdW0 + kPsdH * kPsdIn;           // 6758
-static const uint kPsdW1 = kPsdB0 + kPsdH;                    // 6790
-static const uint kPsdB1 = kPsdW1 + kPsdH * kPsdH;            // 7814
-static const uint kPsdW2 = kPsdB1 + kPsdH;                    // 7846
-static const uint kPsdB2 = kPsdW2 + kPsdH * kPsdH;            // 8870
-static const uint kPsdW3 = kPsdB2 + kPsdH;                    // 8902
-static const uint kPsdB3 = kPsdW3 + kPsdOut * kPsdH;          // 9094
+static const uint kPsdB0 = kPsdW0 + kPsdH * kPsdIn;           // 6710
+static const uint kPsdW1 = kPsdB0 + kPsdH;                    // 6742
+static const uint kPsdB1 = kPsdW1 + kPsdH * kPsdH;            // 7766
+static const uint kPsdW2 = kPsdB1 + kPsdH;                    // 7798
+static const uint kPsdB2 = kPsdW2 + kPsdH * kPsdH;            // 8822
+static const uint kPsdW3 = kPsdB2 + kPsdH;                    // 8854
+static const uint kPsdB3 = kPsdW3 + kPsdOut * kPsdH;          // 9046
 
 struct CanonicalVert {
     float4 pos_u;
@@ -203,6 +203,11 @@ static float3x3 skin_rot3(float4x4 m) {
     return float3x3(m[0].xyz, m[1].xyz, m[2].xyz);
 }
 
+static float3 safe_normalize(float3 v, float3 fallback) {
+    float l2 = dot(v, v);
+    return (l2 > 1e-10f) ? (v * rsqrt(l2)) : fallback;
+}
+
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
@@ -211,7 +216,7 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
 
     CanonicalVert v = g_in_verts[vid];
     float3 p_canon = v.pos_u.xyz;
-    float3 n_canon = normalize(v.nrm_v.xyz + float3(0.0f, 1e-6f, 0.0f));
+    float3 n_canon = safe_normalize(v.nrm_v.xyz, float3(0.0f, 1.0f, 0.0f));
 
     float3 p_shaped = p_canon;
     float sp_scale = max(u_eval.dna0.x, 0.05f);
@@ -243,7 +248,7 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
         float4x4 m3 = g_skin_mats[v.joints.w];
         float4x4 m_lbs = m0 * v.weights.x + m1 * v.weights.y + m2 * v.weights.z + m3 * v.weights.w;
         p_pose = mul(m_lbs, float4(p_shaped, 1.0f)).xyz;
-        n_pose = normalize(mul(skin_rot3(m_lbs), n_canon) + float3(0.0f, 1e-6f, 0.0f));
+        n_pose = safe_normalize(mul(skin_rot3(m_lbs), n_canon), float3(0.0f, 1.0f, 0.0f));
     }
 
     float3 col0 = float3(0.0f, 0.0f, 0.0f);
@@ -260,7 +265,7 @@ void cs_faunaform_neural_eval(uint3 tid : SV_DispatchThreadID) {
             c_raw.y * u_eval.psd_gains.z,
             c_raw.z * u_eval.psd_gains.w
         ));
-        n_pose = normalize(n_pose + d_scaled * 5.0f);
+        n_pose = safe_normalize(n_pose + d_scaled * 5.0f, n_pose);
     }
 
     p_pose = p_pose * sp_scale;

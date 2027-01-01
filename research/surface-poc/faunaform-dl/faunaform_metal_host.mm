@@ -1,8 +1,7 @@
 // =============================================================================
-// FaunaForm-DL v1 R2 — Metal GPU Compute & 100% Slang Renderer Host (M4 Pro)
+// FaunaForm-DL v1 R5 — Metal GPU Compute & 100% Slang Renderer Host (M4 Pro)
 // Zero PNG textures, zero hardcoded user paths, 4x MSAA 1280x960 studio output.
-// Supports split-viewport closeups (Hen | Chick) and corner PSD delta-map inset.
-// Compiles cleanly with: clang++ -std=c++20 -ObjC++ -O2 -Wall -Wextra
+// Compiles cleanly with: clang++ -std=c++23 -ObjC++ -O2 -Wall -Wextra
 // License: MIT / Apache-2.0.
 // =============================================================================
 
@@ -10,60 +9,17 @@
 #import <Metal/Metal.h>
 
 #include "../arena/arena_image.hpp"
+#include "faunaform_host_io.hpp"
 #include <cmath>
-#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <simd/simd.h>
 #include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
-
-static constexpr uint32_t kShotW = 1280u;
-static constexpr uint32_t kShotH = 960u;
-static constexpr uint32_t kSceneMagic = 0x46465343u; // "FFSC"
-
-struct CanonicalVertGPU {
-    simd::float4 pos_u, nrm_v, zone_prim, region_mask;
-    simd::uint4  joints;
-    simd::float4 weights;
-};
-
-struct DeformedVertGPU {
-    simd::float4 pos_u, nrm_v, color0_prim, canon_psdmag;
-};
-
-struct NeuralEvalUniformsGPU {
-    uint32_t     num_verts, enable_shape_dna, enable_psd, enable_skinning;
-    simd::float4 dna0, dna1, dna2;
-    simd::float4 pose0, pose1, pose2, psd_gains;
-};
-
-struct RenderUniformsGPU {
-    simd::float4x4 view_proj;
-    simd::float4x4 inv_view_proj;
-    simd::float4   cam_pos_exp;
-    simd::float4   light_dir_sun;
-    simd::float4   fill_dir_amb;
-    simd::float4   mat_tint_scale;
-    simd::float4   optics_params;
-    simd::float4   viz_params;
-    simd::float4   shadow0, shadow1, shadow2, shadow3;
-};
-
-struct SpeciesSceneSpec {
-    simd::float4 dna0, dna1, dna2, psd_gains, mat_tint_scale, optics_params;
-};
-
-struct SceneHeader {
-    uint32_t magic, version, num_verts, num_indices;
-    uint32_t num_weights, num_bones, num_species, chick_verts;
-    uint32_t chick_indices, pad0, pad1, pad2;
-};
 
 static simd::float4x4 make_look_at(simd::float3 eye, simd::float3 center, simd::float3 up) {
     simd::float3 f = simd::normalize(center - eye);
@@ -112,6 +68,14 @@ static std::vector<uint8_t> render_buffer(
     const std::vector<InstanceDraw>& draws,
     simd::float3 cam_pos, simd::float3 cam_target, float fov_deg, float exposure, float ground_y
 ) {
+    if (draws.empty() || !rc.specs || rc.specs->empty()) return {};
+    for (const auto& dr : draws) {
+        if (dr.species_idx >= rc.specs->size()) {
+            std::cerr << "species_idx out of bounds: " << dr.species_idx << "\n";
+            return {};
+        }
+    }
+
     std::vector<id<MTLBuffer>> def_bufs;
     def_bufs.reserve(draws.size());
     for (size_t i = 0; i < draws.size(); ++i) {
@@ -215,7 +179,6 @@ static std::vector<uint8_t> render_buffer(
                         indexType:MTLIndexTypeUInt32
                       indexBuffer:(dr.use_chick_base ? rc.chick_idx : rc.idx_buf)
                 indexBufferOffset:0];
-        // 20-layer Volumetric Down Shells pass for avian_chick_base (100% .slang, 0 PNG!)
         if (dr.use_chick_base) {
             [re setRenderPipelineState:rc.shell_pso];
             [re setDepthStencilState:rc.dss_ro];
@@ -243,6 +206,7 @@ static void blit_rgba(
     const std::vector<uint8_t>& src, uint32_t sw, uint32_t sh,
     uint32_t ox, uint32_t oy, bool border
 ) {
+    if (src.size() < (size_t)sw * sh * 4u || dst.size() < (size_t)dw * dh * 4u) return;
     for (uint32_t y = 0; y < sh && oy + y < dh; ++y) {
         for (uint32_t x = 0; x < sw && ox + x < dw; ++x) {
             bool is_b = border && (x < 2u || y < 2u || x + 2u >= sw || y + 2u >= sh);
@@ -260,13 +224,25 @@ static void blit_rgba(
 int main(int argc, const char** argv) {
 @autoreleasepool {
     std::string neuralLibPath, renderLibPath, scenePath, outDir, metricsPath;
-    for (int i = 1; i + 1 < argc; ++i) {
+    for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--neural-lib") neuralLibPath = argv[++i];
-        else if (a == "--render-lib") renderLibPath = argv[++i];
-        else if (a == "--scene") scenePath = argv[++i];
-        else if (a == "--out") outDir = argv[++i];
-        else if (a == "--metrics") metricsPath = argv[++i];
+        auto need_val = [&](std::string& dst) -> bool {
+            if (i + 1 >= argc) {
+                std::cerr << "Missing value for option: " << a << "\n";
+                return false;
+            }
+            dst = argv[++i];
+            return true;
+        };
+        if (a == "--neural-lib") { if (!need_val(neuralLibPath)) return 2; }
+        else if (a == "--render-lib") { if (!need_val(renderLibPath)) return 2; }
+        else if (a == "--scene") { if (!need_val(scenePath)) return 2; }
+        else if (a == "--out") { if (!need_val(outDir)) return 2; }
+        else if (a == "--metrics") { if (!need_val(metricsPath)) return 2; }
+        else {
+            std::cerr << "Unknown CLI argument: " << a << "\n";
+            return 2;
+        }
     }
     if (neuralLibPath.empty() || renderLibPath.empty() || scenePath.empty() || outDir.empty()) {
         std::cerr << "Usage: faunaform_metal_host --neural-lib <m> --render-lib <m> --scene <bin> --out <dir> [--metrics <json>]\n";
@@ -274,27 +250,9 @@ int main(int argc, const char** argv) {
     }
     fs::create_directories(outDir);
 
-    std::ifstream f(scenePath, std::ios::binary);
-    if (!f) { std::cerr << "Cannot open scene binary\n"; return 3; }
-    SceneHeader hdr{};
-    f.read(reinterpret_cast<char*>(&hdr), sizeof(hdr));
-    if (!f || hdr.magic != kSceneMagic || hdr.version != 1u || hdr.num_species < 3u) return 3;
-    std::vector<SpeciesSceneSpec> specs(hdr.num_species);
-    std::vector<CanonicalVertGPU> verts(hdr.num_verts);
-    std::vector<uint32_t> indices(hdr.num_indices);
-    std::vector<float> weights(hdr.num_weights);
-    std::vector<simd::float4x4> skin_idle(hdr.num_bones), skin_atk(hdr.num_bones);
-    std::vector<CanonicalVertGPU> chick_verts(hdr.chick_verts);
-    std::vector<uint32_t> chick_indices(hdr.chick_indices);
-    f.read(reinterpret_cast<char*>(specs.data()), specs.size() * sizeof(SpeciesSceneSpec));
-    f.read(reinterpret_cast<char*>(verts.data()), verts.size() * sizeof(CanonicalVertGPU));
-    f.read(reinterpret_cast<char*>(indices.data()), indices.size() * sizeof(uint32_t));
-    f.read(reinterpret_cast<char*>(weights.data()), weights.size() * sizeof(float));
-    f.read(reinterpret_cast<char*>(skin_idle.data()), skin_idle.size() * sizeof(simd::float4x4));
-    f.read(reinterpret_cast<char*>(skin_atk.data()), skin_atk.size() * sizeof(simd::float4x4));
-    f.read(reinterpret_cast<char*>(chick_verts.data()), chick_verts.size() * sizeof(CanonicalVertGPU));
-    f.read(reinterpret_cast<char*>(chick_indices.data()), chick_indices.size() * sizeof(uint32_t));
-    if (!f) return 3;
+    LoadedFaunaScene sc;
+    if (!load_fauna_scene_bin(scenePath, sc)) return 3;
+    const SceneHeader& hdr = sc.hdr;
 
     id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
     if (!dev) return 1;
@@ -332,24 +290,23 @@ int main(int argc, const char** argv) {
     dd.depthWriteEnabled = NO;
     id<MTLDepthStencilState> dss_ro = [dev newDepthStencilStateWithDescriptor:dd];
 
-    id<MTLBuffer> in_v  = [dev newBufferWithBytes:verts.data() length:verts.size() * sizeof(CanonicalVertGPU) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> idx_b = [dev newBufferWithBytes:indices.data() length:indices.size() * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> w_b   = [dev newBufferWithBytes:weights.data() length:weights.size() * sizeof(float) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> s_idl = [dev newBufferWithBytes:skin_idle.data() length:skin_idle.size() * sizeof(simd::float4x4) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> s_atk = [dev newBufferWithBytes:skin_atk.data() length:skin_atk.size() * sizeof(simd::float4x4) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> ch_v  = [dev newBufferWithBytes:chick_verts.data() length:chick_verts.size() * sizeof(CanonicalVertGPU) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> ch_i  = [dev newBufferWithBytes:chick_indices.data() length:chick_indices.size() * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> b_out = [dev newBufferWithLength:verts.size() * sizeof(DeformedVertGPU) options:MTLResourceStorageModePrivate];
+    id<MTLBuffer> in_v  = [dev newBufferWithBytes:sc.verts.data() length:sc.verts.size() * sizeof(CanonicalVertGPU) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> idx_b = [dev newBufferWithBytes:sc.indices.data() length:sc.indices.size() * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> w_b   = [dev newBufferWithBytes:sc.weights.data() length:sc.weights.size() * sizeof(float) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> s_idl = [dev newBufferWithBytes:sc.skin_idle.data() length:sc.skin_idle.size() * sizeof(simd::float4x4) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> s_atk = [dev newBufferWithBytes:sc.skin_atk.data() length:sc.skin_atk.size() * sizeof(simd::float4x4) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> ch_v  = [dev newBufferWithBytes:sc.chick_verts.data() length:sc.chick_verts.size() * sizeof(CanonicalVertGPU) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> ch_i  = [dev newBufferWithBytes:sc.chick_indices.data() length:sc.chick_indices.size() * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> b_out = [dev newBufferWithLength:sc.verts.size() * sizeof(DeformedVertGPU) options:MTLResourceStorageModePrivate];
     id<MTLCommandQueue> q = [dev newCommandQueue];
 
-    // Benchmark ShapeDNA + LBS + PSD-Correctives on Apple M4 Pro GPU (21,528 verts)
     NeuralEvalUniformsGPU bu{};
     bu.num_verts = hdr.num_verts; bu.enable_shape_dna = 1u; bu.enable_psd = 1u; bu.enable_skinning = 1u;
-    bu.dna0 = specs[0].dna0; bu.dna1 = specs[0].dna1; bu.dna2 = specs[0].dna2;
+    bu.dna0 = sc.specs[0].dna0; bu.dna1 = sc.specs[0].dna1; bu.dna2 = sc.specs[0].dna2;
     bu.pose0 = simd::make_float4(0.96f, 0.96f, 0.92f, 0.78f);
     bu.pose1 = simd::make_float4(0.85f, 0.90f, 0.88f, 0.92f);
     bu.pose2 = simd::make_float4(0.85f, 1.00f, 1.00f, 0.00f);
-    bu.psd_gains = specs[0].psd_gains;
+    bu.psd_gains = sc.specs[0].psd_gains;
     auto run_bench = [&](int iters) {
         id<MTLCommandBuffer> cb = [q commandBuffer];
         id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
@@ -370,7 +327,7 @@ int main(int argc, const char** argv) {
     std::cout << "GPU Neural Eval (" << dev.name.UTF8String << ", " << hdr.num_verts
               << " verts): " << std::fixed << std::setprecision(4) << gpu_ms << " ms\n";
 
-    RenderCtx rc{dev, q, cps, bg_pso, mesh_pso, shell_pso, dss, dss_ro, in_v, w_b, s_idl, s_atk, idx_b, ch_v, ch_i, hdr.num_verts, hdr.num_indices, hdr.chick_verts, hdr.chick_indices, &specs};
+    RenderCtx rc{dev, q, cps, bg_pso, mesh_pso, shell_pso, dss, dss_ro, in_v, w_b, s_idl, s_atk, idx_b, ch_v, ch_i, hdr.num_verts, hdr.num_indices, hdr.chick_verts, hdr.chick_indices, &sc.specs};
     simd::float4 pi0 = simd::make_float4(0.05f, 0.05f, 0.0f, 0.05f);
     simd::float4 pi1 = simd::make_float4(0.05f, 0.0f, 0.05f, 0.05f);
     simd::float4 pi2 = simd::make_float4(0.0f, 0.0f, 0.25f, 0.0f);
@@ -378,7 +335,6 @@ int main(int argc, const char** argv) {
     simd::float4 pa1 = simd::make_float4(0.85f, 0.90f, 0.88f, 0.92f);
     simd::float4 pa2 = simd::make_float4(0.85f, 1.00f, 1.15f, 0.0f);
 
-    // Shot 1: 2-Base AAA Avian Progression (Chick Base 3d -> Juvenile -> Hen -> Rooster, 100% Slang Zero-PNG!)
     auto s1 = render_buffer(rc, kShotW, kShotH,
         {
             {2u, 0u, 0u, 0u, -1.14f, 0.0f, 0.14f, 1u, pi0, pi1, pi2},
@@ -390,7 +346,6 @@ int main(int argc, const char** argv) {
     draw_label_badge(s1, kShotW, kShotH, 24u, 22u, "AVIAN 2-BASE GROWTH: CHICK 3D - JUVENILE - HEN - ROOSTER", 2u);
     save_rgba_png((fs::path(outDir) / "faunaform_01_trio_dna_zero_png.png").string(), s1.data(), kShotW, kShotH);
 
-    // Shot 2: Attack Jump-Flap — Left: LBS Pure vs Right: LBS + PSD-MLP
     auto s2 = render_buffer(rc, kShotW, kShotH,
         {
             {0u, 1u, 0u, 1u, -0.86f, 0.0f, 0.40f, 0u, pa0, pa1, pa2},
@@ -406,14 +361,12 @@ int main(int argc, const char** argv) {
     draw_label_badge(s2, kShotW, kShotH, kShotW - 280u, kShotH - 248u, "DELTA MAP: R-MUSCLE G-JIG B-PILO", 1u);
     save_rgba_png((fs::path(outDir) / "faunaform_02_attack_psd_compare.png").string(), s2.data(), kShotW, kShotH);
 
-    // Shot 3: Rooster Hero Close-Up (100% Slang + .mat.pipe)
     auto s3 = render_buffer(rc, kShotW, kShotH,
         {{0u, 1u, 1u, 0u, 0.0f, 0.0f, 0.44f, 0u, pi0, pi1, pi2}},
         simd::make_float3(2.12f, 0.96f, 1.56f), simd::make_float3(0.0f, 0.78f, 0.02f), 38.0f, 1.26f, 0.0f);
     draw_label_badge(s3, kShotW, kShotH, 24u, 22u, "ROOSTER HERO: PURE SLANG + MAT.PIPE - ZERO PNG", 2u);
     save_rgba_png((fs::path(outDir) / "faunaform_03_rooster_slang_closeup.png").string(), s3.data(), kShotW, kShotH);
 
-    // Shot 4: Split 2-panel Studio Close-Up — Left: Clean 3-Day Chick Base | Right: Clean Adult Hen
     auto s4_chk = render_buffer(rc, kShotW / 2u, kShotH,
         {{2u, 0u, 0u, 0u, 0.0f, 0.0f, 0.14f, 1u, pi0, pi1, pi2}},
         simd::make_float3(0.42f, 0.21f, 0.36f), simd::make_float3(0.0f, 0.14f, 0.01f), 38.0f, 1.22f, 0.0f);

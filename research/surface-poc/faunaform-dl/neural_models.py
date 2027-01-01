@@ -1,8 +1,8 @@
-"""FaunaForm-DL v1 R3: High-Precision CC0 Neural Networks (ShapeDNA 3x48 + PSD 3x32).
+"""FaunaForm-DL v1 R5: High-Precision CC0 Neural Networks (ShapeDNA 3x48 + PSD 3x32).
 
-  - Fauna-ShapeDNA-MLP: 24 -> 48 -> 48(Res) -> 48(Res) -> 6 (6,246 params, 24.4 KB fp32)
-  - Fauna-PSD-Correctives-MLP: 16 -> 32 -> 32(Res) -> 32(Res) -> 6 (2,854 params, 11.1 KB fp32)
-Total: 9,100 params (35.5 KB fp32 / 17.8 KB fp16, CC0-1.0), < 0.28 ms on Apple M4 Pro.
+  - Fauna-ShapeDNA-MLP: 24 -> 48 -> 48(Res) -> 48(Res) -> 6 (6,198 params, 24.21 KB fp32)
+  - Fauna-PSD-Correctives-MLP: 16 -> 32 -> 32(Res) -> 32(Res) -> 6 (2,854 params, 11.15 KB fp32)
+Total: 9,052 params (35.36 KB fp32 / 17.68 KB fp16, CC0-1.0), < 0.28 ms on Apple M4 Pro.
 
 License: MIT / Apache-2.0 (weights CC0-1.0).
 """
@@ -27,7 +27,7 @@ SHAPE_PARAMS = (
     SHAPE_IN * SHAPE_H + SHAPE_H
     + 2 * (SHAPE_H * SHAPE_H + SHAPE_H)
     + SHAPE_H * SHAPE_OUT + SHAPE_OUT
-)  # 6,246 params -> 24.40 KB fp32 / 12.20 KB fp16
+)  # 6,198 params -> 24.21 KB fp32 / 12.11 KB fp16
 
 PSD_IN = 16
 PSD_H = 32
@@ -389,6 +389,8 @@ def train_faunaform_networks(
 def save_weights_pack(shape_net: ResidualMLP, psd_net: ResidualMLP, out_path: Path) -> int:
     s_flat, p_flat = shape_net.flatten_f32(), psd_net.flatten_f32()
     assert s_flat.size == SHAPE_PARAMS and p_flat.size == PSD_PARAMS
+    if not (np.isfinite(s_flat).all() and np.isfinite(p_flat).all()):
+        raise ValueError("Refusing to serialize non-finite MLP weights")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     raw = struct.pack("<IIII", WEIGHTS_MAGIC, WEIGHTS_VERSION, SHAPE_PARAMS, PSD_PARAMS) + s_flat.tobytes() + p_flat.tobytes()
     out_path.write_bytes(raw)
@@ -400,7 +402,8 @@ def load_weights_pack(path: Path) -> Tuple[np.ndarray, np.ndarray]:
     magic, ver, n_s, n_p = struct.unpack_from("<IIII", raw, 0)
     if magic != WEIGHTS_MAGIC or ver != WEIGHTS_VERSION:
         raise ValueError(f"Invalid weights pack header in {path}")
-    return (
-        np.frombuffer(raw, dtype=np.float32, count=n_s, offset=16).copy(),
-        np.frombuffer(raw, dtype=np.float32, count=n_p, offset=16 + n_s * 4).copy(),
-    )
+    s_arr = np.frombuffer(raw, dtype=np.float32, count=n_s, offset=16).copy()
+    p_arr = np.frombuffer(raw, dtype=np.float32, count=n_p, offset=16 + n_s * 4).copy()
+    if not (np.isfinite(s_arr).all() and np.isfinite(p_arr).all()):
+        raise ValueError(f"Non-finite weights loaded from {path}")
+    return s_arr, p_arr
