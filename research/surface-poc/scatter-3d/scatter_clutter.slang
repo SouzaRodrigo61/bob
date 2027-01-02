@@ -115,14 +115,14 @@ static void evalScatterVertex(ScatterVert v, ScatterInstance inst, bool fullNorm
         const float fold = inst.scale_curl.z;
         const float twist = inst.scale_curl.w;
         const float arch = sin(u * 3.14159265f);
-        const float tipUp = pow(saturate((u - 0.56f) / 0.44f), 2.0f);
-        const float edgeCurl = curl * 0.095f * sc * pow(av, 1.85f) * (0.35f + 0.65f * u);
-        const float spineArch = fold * 0.085f * sc * arch;
-        const float tipCurl = curl * 0.085f * sc * tipUp;
-        const float tw = twist * 0.095f * sc * arch * vv;
+        const float tipUp = pow(saturate((u - 0.54f) / 0.46f), 2.0f);
+        const float edgeCurl = curl * 0.145f * sc * pow(av, 1.75f) * (0.35f + 0.65f * u);
+        const float spineArch = fold * 0.115f * sc * arch;
+        const float tipCurl = curl * 0.125f * sc * tipUp;
+        const float tw = twist * 0.120f * sc * arch * vv;
         const float dy = edgeCurl + spineArch + tipCurl + tw;
         p.y += max(0.0f, dy) + 0.0028f;
-        p.z *= (1.0f - 0.08f * curl * pow(av, 1.5f));
+        p.z *= (1.0f - 0.10f * curl * pow(av, 1.5f));
         p = rotY(p, yaw);
         float gY; float3 gN;
         if (fullNormal) {
@@ -161,11 +161,51 @@ static void evalScatterVertex(ScatterVert v, ScatterInstance inst, bool fullNorm
     }
 }
 
+struct ShadowVsOut {
+    float4 clipPos  : SV_Position;
+    float4 uvKindSd : TEXCOORD0; // x: u, y: v, z: kind, w: varSeed
+};
+
+// Sub-pixel botanical leaf contour half-width in normalized v in [-1, 1] (<0 = outside)
+static float evalLeafContourHalfV(float u, float vv, float kind, float varSeed) {
+    if (u < 0.01f || u > 0.99f) return -1.0f;
+    const float asym = (varSeed - 0.5f) * 0.06f * sin(u * 3.14159265f);
+    const float sv = abs(vv + asym);
+    if (u < 0.11f) return (0.045f * (1.0f - 0.25f * (u / 0.11f))) - sv;
+    const float t = (u - 0.11f) / 0.89f;
+    const float s = max(0.0f, sin(3.14159265f * t));
+    const float sq = sqrt(s);
+    if (kind < 0.5f) {
+        // 7-lobed Quercus robur oak silhouette with deep rounded sinuses & rounded lobes
+        const float env = (0.45f * s + 0.55f * sq) * (0.42f + 0.62f * sqrt(t));
+        const float lobePhase = t * 3.5f * 6.2831853f - 1.15f + (varSeed - 0.5f) * 0.5f;
+        const float lobeWave = 0.74f + 0.26f * sin(lobePhase) - 0.06f * cos(lobePhase * 2.0f);
+        return clamp(env * lobeWave * 1.02f, 0.0f, 0.98f) - sv;
+    } else {
+        // Ovate-acuminate Fagus beech leaf with delicate micro-serrated margin
+        const float env = (0.65f * s + 0.35f * sq) * (0.94f + 0.22f * (1.0f - t));
+        const float serr = 0.955f + 0.045f * sin(t * 11.0f * 6.2831853f + varSeed * 6.28f);
+        return clamp(env * serr * 0.96f, 0.0f, 0.98f) - sv;
+    }
+}
+
 [shader("vertex")]
-float4 vs_scatter_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) : SV_Position {
+ShadowVsOut vs_scatter_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    ScatterVert v = g_verts[vid];
+    ScatterInstance inst = g_instances[iid];
     float3 wp, wn; float gy;
-    evalScatterVertex(g_verts[vid], g_instances[iid], false, wp, wn, gy);
-    return mul(g_u.lightViewProj, float4(wp, 1.0f));
+    evalScatterVertex(v, inst, false, wp, wn, gy);
+    ShadowVsOut o;
+    o.clipPos = mul(g_u.lightViewProj, float4(wp, 1.0f));
+    o.uvKindSd = float4(v.pos_u.w, v.nrm_v.w, inst.extra.x, inst.extra.y);
+    return o;
+}
+
+[shader("fragment")]
+void ps_scatter_shadow(ShadowVsOut inp) {
+    if (inp.uvKindSd.z < 1.5f) {
+        if (evalLeafContourHalfV(inp.uvKindSd.x, inp.uvKindSd.y, inp.uvKindSd.z, inp.uvKindSd.w) < 0.0f) discard;
+    }
 }
 
 [shader("vertex")]
@@ -280,10 +320,10 @@ float4 ps_ground_main(VsOut inp) : SV_Target {
     const float4 nh = g_ntcNormalHeight.Sample(g_linSamp, uv);
     const float ntcAo = g_ntcAo.Sample(g_linSamp, uv);
     const float macro = vnoise(wpXZ * 2.4f + float2(5.1f, 9.3f));
-    const float3 alb = ar.rgb * lerp(0.58f, 1.28f, macro) * float3(0.88f, 0.79f, 0.70f);
+    const float3 alb = ar.rgb * lerp(0.56f, 1.24f, macro) * float3(0.76f, 0.67f, 0.58f);
     const float rough = clamp(ar.w + 0.08f, 0.74f, 0.96f);
     const float3x3 tbn = alignToNormal(inp.worldNrm);
-    const float3 N = normalize(mul(normalize(float3(nh.x * 0.96f, max(nh.z, 0.40f), nh.y * 0.96f)), tbn));
+    const float3 N = normalize(mul(normalize(float3(nh.x * 1.02f, max(nh.z, 0.40f), nh.y * 1.02f)), tbn));
     const float3 V = normalize(g_u.camPosExp.xyz - inp.worldPos);
     const float3 L = normalize(g_u.sunDirInt.xyz);
     const float sh = sampleShadowPCF(inp.shadowPos, dot(N, L));
@@ -310,68 +350,72 @@ float4 ps_scatter_main(VsOut inp, bool isFront : SV_IsFrontFace) : SV_Target {
     float sssAmt = 0.0f;
 
     if (kind < 1.5f) {
-        // Dry autumn oak / beech leaf with crisp midrib, pinnate veins & natural decay
+        // Sub-pixel botanical leaf silhouette (7-lobed oak / serrated ovate beech, zero diamond corners)
+        const float edgeDist = evalLeafContourHalfV(u, vv, kind, varSeed);
+        if (edgeDist < 0.0f) discard;
+        // Dry autumn oak / beech leaf with crisp fine dark veins & weathered forest-floor tones
         const float av = abs(vv);
-        const float midrib = exp(-av * 36.0f) * smoothstep(0.0f, 0.10f, u);
-        const float veinArg = (u * 15.0f - av * 5.2f) * 3.14159265f;
+        const float midrib = exp(-av * 42.0f) * smoothstep(0.0f, 0.09f, u);
+        const float veinArg = (u * 16.5f - av * 5.8f) * 3.14159265f;
         const float vc = 0.5f + 0.5f * cos(veinArg);
         const float vc2 = vc * vc; const float vc4 = vc2 * vc2;
-        const float latVein = (vc4 * vc4) * smoothstep(0.10f, 0.20f, u) * (1.0f - av * 0.42f);
-        const float fineCell = vnoise(float2(u * 26.0f + varSeed * 23.0f, vv * 18.0f + hueSeed * 19.0f));
-        const float veinMask = saturate(midrib + latVein * 0.65f);
-        const float spots = vnoise(float2(u * 7.5f + varSeed * 17.0f, vv * 5.5f + hueSeed * 13.0f));
-        const float rotSpot = smoothstep(0.68f, 0.88f, vnoise(float2(u * 13.0f + hueSeed * 31.0f, vv * 10.0f + varSeed * 29.0f)));
-        // Rich authentic DSLR autumn oak/beech palette: crimson, burnt copper, warm amber, chestnut
-        const float3 cCrims  = float3(0.42f, 0.056f, 0.018f);
-        const float3 cSienna = float3(0.54f, 0.172f, 0.032f);
-        const float3 cGold   = float3(0.56f, 0.280f, 0.050f);
-        const float3 cUmber  = float3(0.16f, 0.085f, 0.036f);
-        float3 baseCol = (hueSeed < 0.28f) ? lerp(cCrims, cSienna, hueSeed / 0.28f)
-                       : (hueSeed < 0.62f) ? lerp(cSienna, cGold, (hueSeed - 0.28f) / 0.34f)
-                                           : lerp(cGold, cUmber, (hueSeed - 0.62f) / 0.38f);
-        baseCol = lerp(baseCol, cUmber * 0.52f, smoothstep(0.56f, 0.96f, av) * dryness * 0.62f);
-        baseCol = lerp(baseCol, float3(0.042f, 0.024f, 0.014f), rotSpot * 0.62f);
-        baseCol *= lerp(0.70f, 1.20f, spots * 0.65f + fineCell * 0.35f);
-        // Dark crisp woody midrib & slightly lighter lateral veins for photographic depth
-        baseCol = lerp(baseCol, baseCol * 0.68f + float3(0.02f, 0.01f, 0.005f), midrib * 0.65f);
-        baseCol = lerp(baseCol, baseCol * 1.24f + float3(0.025f, 0.014f, 0.005f), latVein * 0.55f);
+        const float latVein = (vc4 * vc4) * smoothstep(0.10f, 0.20f, u) * (1.0f - av * 0.35f);
+        const float fineCell = vnoise(float2(u * 34.0f + varSeed * 23.0f, vv * 24.0f + hueSeed * 19.0f));
+        const float veinMask = saturate(midrib + latVein * 0.70f);
+        const float spots = vnoise(float2(u * 8.0f + varSeed * 17.0f, vv * 6.0f + hueSeed * 13.0f));
+        const float rotSpot = smoothstep(0.62f, 0.84f, vnoise(float2(u * 14.0f + hueSeed * 31.0f, vv * 11.0f + varSeed * 29.0f)));
+        // Weathered damp forest-floor autumn palette (natural chestnut, russet, warm ochre-brown, umber)
+        const float3 cRusset   = float3(0.245f, 0.068f, 0.024f);
+        const float3 cChestnut = float3(0.235f, 0.098f, 0.034f);
+        const float3 cOchreBrn = float3(0.295f, 0.162f, 0.048f);
+        const float3 cUmber    = float3(0.125f, 0.072f, 0.032f);
+        float3 baseCol = (hueSeed < 0.26f) ? lerp(cRusset, cChestnut, hueSeed / 0.26f)
+                       : (hueSeed < 0.62f) ? lerp(cChestnut, cOchreBrn, (hueSeed - 0.26f) / 0.36f)
+                                           : lerp(cOchreBrn, cUmber, (hueSeed - 0.62f) / 0.38f);
+        const float edgeDecay = smoothstep(0.16f, 0.0f, edgeDist);
+        baseCol = lerp(baseCol, float3(0.042f, 0.026f, 0.015f), edgeDecay * (0.45f + 0.35f * dryness));
+        baseCol = lerp(baseCol, float3(0.038f, 0.024f, 0.014f), rotSpot * 0.64f);
+        baseCol *= lerp(0.72f, 1.18f, spots * 0.65f + fineCell * 0.35f);
+        baseCol = lerp(baseCol, float3(0.045f, 0.028f, 0.016f), midrib * 0.72f);
+        baseCol = lerp(baseCol, baseCol * 0.62f, latVein * 0.58f);
+        if (u < 0.11f) baseCol = float3(0.052f, 0.034f, 0.020f);
         if (!isFront) baseCol *= 0.80f;
         float3x3 tbn = alignToNormal(N);
-        float bx = sin(veinArg) * smoothstep(0.10f, 0.20f, u) * 0.20f + (fineCell - 0.5f) * 0.18f;
-        float bz = sign(vv) * midrib * 0.30f + (spots - 0.5f) * 0.16f;
+        float bx = sin(veinArg) * smoothstep(0.10f, 0.20f, u) * 0.22f + (fineCell - 0.5f) * 0.16f;
+        float bz = sign(vv) * midrib * 0.32f + (spots - 0.5f) * 0.16f;
         N = normalize(mul(normalize(float3(bx, 1.0f, bz)), tbn));
         alb = baseCol;
-        rough = clamp(0.64f + 0.18f * dryness + 0.06f * (1.0f - fineCell) - 0.06f * veinMask, 0.62f, 0.86f);
-        sssCol = lerp(float3(0.52f, 0.20f, 0.035f), float3(0.32f, 0.13f, 0.025f), dryness);
-        sssAmt = (1.0f - 0.35f * dryness) * (1.0f - 0.50f * veinMask);
+        rough = clamp(0.68f + 0.18f * dryness + 0.06f * (1.0f - fineCell) - 0.04f * veinMask, 0.68f, 0.88f);
+        sssCol = lerp(float3(0.28f, 0.11f, 0.022f), float3(0.18f, 0.075f, 0.018f), dryness);
+        sssAmt = (1.0f - 0.42f * dryness) * (1.0f - 0.55f * veinMask);
     } else if (kind < 2.5f) {
-        // Curved organic twig with deep fibrous bark fissures & subtle top lichen
-        const float bark = fbm2(float2(u * 14.0f + varSeed * 19.0f, vv * 22.0f));
-        const float ridge = 0.5f + 0.5f * sin(vv * 44.0f + bark * 6.5f);
-        const float3 cBarkDark = float3(0.048f, 0.036f, 0.026f);
-        const float3 cBarkWarm = float3(0.125f, 0.092f, 0.064f);
-        const float3 cLichen   = float3(0.135f, 0.155f, 0.095f);
+        // Rough matte damp-bark brown twigs (#3a2c20-#4f3d2e, roughness 0.86-0.95)
+        const float bark = fbm2(float2(u * 16.0f + varSeed * 19.0f, vv * 24.0f));
+        const float ridge = 0.5f + 0.5f * sin(vv * 48.0f + bark * 7.0f);
+        const float3 cBarkDark = float3(0.036f, 0.022f, 0.014f);
+        const float3 cBarkWarm = float3(0.076f, 0.048f, 0.028f);
+        const float3 cMoss     = float3(0.055f, 0.072f, 0.034f);
         alb = lerp(cBarkDark, cBarkWarm, bark * 0.60f + ridge * 0.40f);
-        alb = lerp(alb, cLichen, smoothstep(0.58f, 0.92f, N.y) * smoothstep(0.52f, 0.78f, bark) * 0.45f);
+        alb = lerp(alb, cMoss, smoothstep(0.60f, 0.92f, N.y) * smoothstep(0.54f, 0.78f, bark) * 0.42f);
         float3x3 tbn = alignToNormal(N);
-        N = normalize(mul(normalize(float3((bark - 0.5f) * 0.35f, 1.0f, (ridge - 0.5f) * 0.45f)), tbn));
-        rough = clamp(0.84f + 0.10f * (1.0f - ridge), 0.82f, 0.94f);
+        N = normalize(mul(normalize(float3((bark - 0.5f) * 0.42f, 1.0f, (ridge - 0.5f) * 0.52f)), tbn));
+        rough = clamp(0.86f + 0.09f * (1.0f - ridge), 0.86f, 0.95f);
     } else {
-        // Earthy fractured granite/slate stone with crisp mineral micro-relief & crevice dirt
-        // Earthy fractured granite/slate stone with fine mineral grain (zero synthetic dots)
-        const float2 sp = inp.worldPos.xz * 140.0f + float2(varSeed * 31.0f, hueSeed * 23.0f);
+        // Dark earthy mottled mineral pebbles with soil-base darkening (zero pale-grey clay balls)
+        const float2 sp = inp.worldPos.xz * 150.0f + float2(varSeed * 31.0f, hueSeed * 23.0f);
         const float grain = fbm2(sp);
-        const float micro = vnoise(sp * 4.5f + inp.worldPos.y * 260.0f);
-        const float3 cSlate = float3(0.055f, 0.048f, 0.040f);
-        const float3 cEarth = float3(0.135f, 0.108f, 0.080f);
-        const float3 cMoss  = float3(0.072f, 0.092f, 0.044f);
-        alb = lerp(cSlate, cEarth, hueSeed * 0.45f + grain * 0.55f);
-        alb *= lerp(0.68f, 1.28f, micro);
-        alb = lerp(alb, cMoss, smoothstep(0.62f, 0.94f, N.y) * smoothstep(0.52f, 0.78f, grain) * 0.42f);
-        alb *= lerp(0.52f, 1.0f, smoothstep(0.0f, 0.009f, hAboveGround));
+        const float micro = vnoise(sp * 4.8f + inp.worldPos.y * 280.0f);
+        const float stain = fbm2(inp.worldPos.xz * 42.0f + float2(hueSeed * 11.0f, varSeed * 17.0f));
+        const float3 cBasalt = float3(0.034f, 0.030f, 0.026f);
+        const float3 cIron   = float3(0.088f, 0.070f, 0.052f);
+        const float3 cMoss   = float3(0.048f, 0.064f, 0.030f);
+        alb = lerp(cBasalt, cIron, hueSeed * 0.45f + grain * 0.55f);
+        alb *= lerp(0.58f, 1.32f, micro) * lerp(0.70f, 1.15f, stain);
+        alb = lerp(alb, cMoss, smoothstep(0.64f, 0.94f, N.y) * smoothstep(0.54f, 0.80f, grain) * 0.40f);
+        alb *= lerp(0.42f, 1.0f, smoothstep(0.0f, 0.010f, hAboveGround));
         float3x3 tbn = alignToNormal(N);
-        N = normalize(mul(normalize(float3((grain - 0.5f) * 0.65f, 1.0f, (micro - 0.5f) * 0.65f)), tbn));
-        rough = clamp(0.78f + 0.14f * grain, 0.74f, 0.94f);
+        N = normalize(mul(normalize(float3((grain - 0.5f) * 0.72f, 1.0f, (micro - 0.5f) * 0.72f)), tbn));
+        rough = clamp(0.80f + 0.14f * grain, 0.78f, 0.94f);
     }
 
     const float sh = sampleShadowPCF(inp.shadowPos, dot(N, L));

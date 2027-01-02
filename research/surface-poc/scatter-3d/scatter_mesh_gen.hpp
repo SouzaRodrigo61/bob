@@ -70,41 +70,32 @@ static void recompute_normals(std::vector<ScatterVertGPU>& vs, const std::vector
 }
 
 static MeshSlice build_leaf_mesh(std::vector<ScatterVertGPU>& vs, std::vector<uint32_t>& idx, bool isOak) {
-    const uint32_t segU = isOak ? 12u : 8u;
+    const uint32_t segU = isOak ? 12u : 10u;
     const uint32_t segV = isOak ? 5u : 4u;
     const uint32_t cols = segV + 1u;
     const uint32_t vStart = static_cast<uint32_t>(vs.size());
     const uint32_t iStart = static_cast<uint32_t>(idx.size());
 
+    // Tight 3D botanical carrier envelope (eliminates wasted discard overdraw); exact lobes carved in fragment SDF
     for (uint32_t iu = 0u; iu <= segU; ++iu) {
         const float u = static_cast<float>(iu) / static_cast<float>(segU);
-        float halfW = 0.010f;
-        if (u > 0.10f) {
-            const float t = (u - 0.10f) / 0.90f;
-            if (isOak) {
-                // Graceful rounded oak silhouette (smooth organic lobes, zero origami zigzags)
-                const float env = std::pow(std::sin(kPi * t), 0.78f) * (0.55f + 0.48f * std::pow(t, 0.50f));
-                const float lobes = 1.0f + 0.16f * std::sin(t * 2.5f * kTau - 0.6f);
-                halfW = std::max(0.008f, 0.34f * env * lobes);
-            } else {
-                // Smooth botanical beech/birch ovate leaf tapering cleanly to tip
-                const float env = std::pow(std::sin(kPi * t), 0.86f) * (0.94f + 0.18f * (1.0f - t));
-                halfW = std::max(0.007f, 0.32f * env);
-            }
-        }
-        const float x = (u - 0.45f) * 1.0f;
+        const float t = std::max(0.0f, (u - 0.09f) / 0.91f);
+        const float env = (u <= 0.09f) ? 0.06f : (0.06f + 0.94f * std::pow(std::sin(kPi * std::min(t, 0.999f)), 0.55f));
+        const float halfW = (isOak ? 0.36f : 0.32f) * env;
+        const float x = (u - 0.46f) * 1.0f;
         for (uint32_t iv = 0u; iv <= segV; ++iv) {
             const float v = (static_cast<float>(iv) / static_cast<float>(segV)) * 2.0f - 1.0f;
             const float av = std::fabs(v);
             const float z = v * halfW;
-            const float midribY = 0.014f * std::pow(av, 1.5f) * (u > 0.10f ? 1.0f : 0.12f);
-            const float pleat = (u > 0.12f) ? (0.003f * av * std::sin(u * 18.0f - av * 4.0f)) : 0.0f;
+            const float vNorm = v * env; // normalized [-1..1] leaf coordinate matching SDF
+            const float midribY = 0.015f * std::pow(std::fabs(vNorm), 1.45f) * (u > 0.10f ? 1.0f : 0.12f);
+            const float pleat = (u > 0.12f) ? (0.003f * std::fabs(vNorm) * std::sin(u * 18.0f - av * 4.0f)) : 0.0f;
             const float y = midribY + pleat;
-            const float curlW = std::clamp((u > 0.10f ? (0.25f + 0.75f * av) : 0.05f) * (0.4f + 0.6f * u), 0.0f, 1.0f);
-            const float ao = 0.74f + 0.26f * av;
+            const float curlW = std::clamp((u > 0.10f ? (0.25f + 0.75f * std::fabs(vNorm)) : 0.05f) * (0.4f + 0.6f * u), 0.0f, 1.0f);
+            const float ao = 0.72f + 0.28f * std::fabs(vNorm);
             vs.push_back({
                 simd::make_float4(x, y, z, u),
-                simd::make_float4(0.0f, 1.0f, 0.0f, v),
+                simd::make_float4(0.0f, 1.0f, 0.0f, vNorm),
                 simd::make_float4(isOak ? 0.0f : 1.0f, ao, curlW, 0.0f)
             });
         }

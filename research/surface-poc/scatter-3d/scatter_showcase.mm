@@ -86,7 +86,7 @@ static void populate_instances(std::vector<ScatterInstanceGPU>& out, uint32_t co
     using scatter_gen::rand01;
     using scatter_gen::kTau;
     out.clear(); minY = 0.0f; maxGap = 0.0f;
-    const float patchHalf = 0.88f;
+    const float patchHalf = 0.76f;
     auto push_inst = [&](const ScatterInstanceGPU& inst) {
         const float contact = inst.pos_yaw.y + inst.extra.w;
         minY = std::min(minY, contact);
@@ -94,40 +94,81 @@ static void populate_instances(std::vector<ScatterInstanceGPU>& out, uint32_t co
         out.push_back(inst);
     };
 
-    // 0: Oak leaves (440 + 5 hero, delicate natural scale)
+    // Pre-generate pebbles so leaves apply 2D radius rejection (ZERO pebble poking through leaves)
+    struct PebDisk { float x, z, r; };
+    std::vector<PebDisk> pebDisks;
+    std::vector<ScatterInstanceGPU> pebInsts;
+    uint32_t sPeb = 109001u;
+    for (uint32_t i = 0u; i < 48u; ++i) {
+        float x = (rand01(sPeb) * 2.0f - 1.0f) * (patchHalf * 0.94f);
+        float z = (rand01(sPeb) * 2.0f - 1.0f) * (patchHalf * 0.94f);
+        if (std::fabs(x) < 0.16f && z > -0.04f && z < 0.22f) x += (x >= 0.0f ? 0.20f : -0.20f);
+        float sc = 0.012f + 0.015f * rand01(sPeb);
+        float embed = -(0.0024f + 0.0014f * rand01(sPeb));
+        pebDisks.push_back({x, z, sc * 1.45f});
+        pebInsts.push_back({simd::make_float4(x, embed, z, rand01(sPeb) * kTau),
+                            simd::make_float4(sc, 0.0f, 0.0f, 0.0f),
+                            simd::make_float4(0.0f, 0.0f, rand01(sPeb), 0.80f),
+                            simd::make_float4(3.0f, rand01(sPeb), 0.0f, 0.0f)});
+    }
+    pebDisks.push_back({-0.11f, 0.11f, 0.028f});
+    pebInsts.push_back({simd::make_float4(-0.11f, -0.0032f, 0.11f, 1.1f), simd::make_float4(0.019f, 0, 0, 0),
+                        simd::make_float4(0, 0, 0.62f, 0.82f), simd::make_float4(3.0f, 0.37f, 0, 0)});
+    pebDisks.push_back({0.12f, 0.15f, 0.024f});
+    pebInsts.push_back({simd::make_float4(0.12f, -0.0030f, 0.15f, 2.4f), simd::make_float4(0.016f, 0, 0, 0),
+                        simd::make_float4(0, 0, 0.31f, 0.84f), simd::make_float4(3.0f, 0.71f, 0, 0)});
+
+    auto hits_pebble = [&](float x, float z, float leafRad) {
+        for (const auto& pd : pebDisks) {
+            float dx = x - pd.x, dz = z - pd.z, r = pd.r + leafRad;
+            if (dx * dx + dz * dz < r * r) return true;
+        }
+        return false;
+    };
+
+    // 0: Oak leaves (335 + 5 hero, with 2D pebble rejection, low overdraw)
     uint32_t sOak = 41001u;
-    for (uint32_t i = 0u; i < 440u; ++i) {
-        float x = (rand01(sOak) * 2.0f - 1.0f) * patchHalf;
-        float z = (rand01(sOak) * 2.0f - 1.0f) * patchHalf;
-        if (std::sin(x * 4.2f + 0.6f) * std::cos(z * 3.8f - 0.4f) < -0.56f && (i % 3u != 0u)) { x *= 0.62f; z *= 0.62f; }
+    for (uint32_t i = 0u; i < 335u; ++i) {
+        float sc = 0.062f + 0.044f * rand01(sOak);
+        float x = 0.0f, z = 0.0f;
+        for (int tries = 0; tries < 10; ++tries) {
+            x = (rand01(sOak) * 2.0f - 1.0f) * patchHalf;
+            z = (rand01(sOak) * 2.0f - 1.0f) * patchHalf;
+            if (std::sin(x * 4.2f + 0.6f) * std::cos(z * 3.8f - 0.4f) < -0.56f && (i % 3u != 0u)) { x *= 0.62f; z *= 0.62f; }
+            if (!hits_pebble(x, z, sc * 0.58f)) break;
+        }
         float lift = (i % 4u == 0u) ? (0.0014f + 0.0018f * rand01(sOak)) : 0.0f;
         push_inst({simd::make_float4(x, -0.0012f, z, rand01(sOak) * kTau),
-                   simd::make_float4(0.054f + 0.042f * rand01(sOak), 0.48f + 0.38f * rand01(sOak), 0.08f + 0.46f * rand01(sOak), (rand01(sOak) * 2.0f - 1.0f) * 0.34f),
-                   simd::make_float4(0.0f, 0.0f, rand01(sOak), 0.70f + 0.26f * rand01(sOak)),
+                   simd::make_float4(sc, 0.48f + 0.38f * rand01(sOak), 0.08f + 0.46f * rand01(sOak), (rand01(sOak) * 2.0f - 1.0f) * 0.34f),
+                   simd::make_float4(0.0f, 0.0f, rand01(sOak), 0.72f + 0.24f * rand01(sOak)),
                    simd::make_float4(0.0f, rand01(sOak), 0.0f, lift)});
     }
-    const float heroOak[5][4] = {{-0.10f, 0.14f, 0.082f, 0.72f}, {0.10f, 0.11f, 0.078f, 0.68f}, {-0.02f, 0.02f, 0.080f, 0.74f}, {0.13f, -0.05f, 0.076f, 0.70f}, {-0.13f, 0.01f, 0.078f, 0.66f}};
+    const float heroOak[5][4] = {{-0.04f, 0.16f, 0.088f, 0.72f}, {0.06f, 0.08f, 0.084f, 0.68f}, {-0.02f, 0.01f, 0.086f, 0.74f}, {0.13f, -0.05f, 0.082f, 0.70f}, {-0.14f, 0.00f, 0.084f, 0.66f}};
     for (int k = 0; k < 5; ++k) {
         push_inst({simd::make_float4(heroOak[k][0], -0.0010f, heroOak[k][1], 0.4f + k * 1.15f),
                    simd::make_float4(heroOak[k][2], heroOak[k][3], 0.36f, (k & 1) ? 0.26f : -0.22f),
-                   simd::make_float4(0.0f, 0.0f, 0.12f + k * 0.18f, 0.78f),
+                   simd::make_float4(0.0f, 0.0f, 0.12f + k * 0.18f, 0.80f),
                    simd::make_float4(0.0f, 0.2f + k * 0.17f, 0.0f, 0.0008f)});
     }
-    counts[0] = 445u;
+    counts[0] = 340u;
 
-    // 1: Beech & small birch leaves (380, multi-scale fractal richness)
+    // 1: Beech & small birch leaves (285, with 2D pebble rejection)
     uint32_t sBeech = 41777u;
-    for (uint32_t i = 0u; i < 380u; ++i) {
-        float x = (rand01(sBeech) * 2.0f - 1.0f) * patchHalf;
-        float z = (rand01(sBeech) * 2.0f - 1.0f) * patchHalf;
+    for (uint32_t i = 0u; i < 285u; ++i) {
+        float sc = (i % 3u == 0u) ? (0.028f + 0.018f * rand01(sBeech)) : (0.044f + 0.034f * rand01(sBeech));
+        float x = 0.0f, z = 0.0f;
+        for (int tries = 0; tries < 10; ++tries) {
+            x = (rand01(sBeech) * 2.0f - 1.0f) * patchHalf;
+            z = (rand01(sBeech) * 2.0f - 1.0f) * patchHalf;
+            if (!hits_pebble(x, z, sc * 0.58f)) break;
+        }
         float lift = (i % 5u == 0u) ? (0.0012f + 0.0016f * rand01(sBeech)) : 0.0f;
-        float sc = (i % 3u == 0u) ? (0.024f + 0.016f * rand01(sBeech)) : (0.036f + 0.028f * rand01(sBeech));
         push_inst({simd::make_float4(x, -0.0012f, z, rand01(sBeech) * kTau),
                    simd::make_float4(sc, 0.44f + 0.38f * rand01(sBeech), 0.08f + 0.44f * rand01(sBeech), (rand01(sBeech) * 2.0f - 1.0f) * 0.32f),
-                   simd::make_float4(0.0f, 0.0f, rand01(sBeech), 0.70f + 0.26f * rand01(sBeech)),
+                   simd::make_float4(0.0f, 0.0f, rand01(sBeech), 0.72f + 0.24f * rand01(sBeech)),
                    simd::make_float4(1.0f, rand01(sBeech), 0.0f, lift)});
     }
-    counts[1] = 380u;
+    counts[1] = 285u;
 
     // 2: Curved forked twigs (58 + 1 hero)
     uint32_t sTwig = 73001u;
@@ -146,23 +187,9 @@ static void populate_instances(std::vector<ScatterInstanceGPU>& out, uint32_t co
                simd::make_float4(0, 0, 0.45f, 0.88f), simd::make_float4(2.0f, 0.63f, 0.58f, 0.0f)});
     counts[2] = 59u;
 
-    // 3: Asymmetric fractured pebbles (48 + 2 hero)
-    uint32_t sPeb = 109001u;
-    for (uint32_t i = 0u; i < 48u; ++i) {
-        float x = (rand01(sPeb) * 2.0f - 1.0f) * (patchHalf * 0.94f);
-        float z = (rand01(sPeb) * 2.0f - 1.0f) * (patchHalf * 0.94f);
-        if (std::fabs(x) < 0.16f && z > -0.04f && z < 0.22f) x += (x >= 0.0f ? 0.20f : -0.20f);
-        float embed = -(0.0024f + 0.0014f * rand01(sPeb));
-        push_inst({simd::make_float4(x, embed, z, rand01(sPeb) * kTau),
-                   simd::make_float4(0.011f + 0.015f * rand01(sPeb), 0.0f, 0.0f, 0.0f),
-                   simd::make_float4(0.0f, 0.0f, rand01(sPeb), 0.80f),
-                   simd::make_float4(3.0f, rand01(sPeb), 0.0f, 0.0f)});
-    }
-    push_inst({simd::make_float4(-0.11f, -0.0032f, 0.11f, 1.1f), simd::make_float4(0.019f, 0, 0, 0),
-               simd::make_float4(0, 0, 0.62f, 0.82f), simd::make_float4(3.0f, 0.37f, 0, 0)});
-    push_inst({simd::make_float4(0.12f, -0.0030f, 0.15f, 2.4f), simd::make_float4(0.016f, 0, 0, 0),
-               simd::make_float4(0, 0, 0.31f, 0.84f), simd::make_float4(3.0f, 0.71f, 0, 0)});
-    counts[3] = 50u;
+    // 3: Append pre-generated pebbles
+    for (const auto& pi : pebInsts) push_inst(pi);
+    counts[3] = static_cast<uint32_t>(pebInsts.size());
 }
 
 int main(int argc, const char** argv) {
@@ -216,7 +243,7 @@ int main(int argc, const char** argv) {
         td.sampleCount = samples; td.usage = usage; td.storageMode = storage;
         return [dev newTextureWithDescriptor:td];
     };
-    const uint32_t kW = 1920u, kH = 1080u, kShad = 768u, kGridN = 48u;
+    const uint32_t kW = 1920u, kH = 1080u, kShad = 640u, kGridN = 48u;
     id<MTLTexture> ntcAlb = mkTex(1024, 1024, MTLPixelFormatRGBA8Unorm,  1, MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead, MTLStorageModePrivate);
     id<MTLTexture> ntcNrm = mkTex(1024, 1024, MTLPixelFormatRGBA16Float, 1, MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead, MTLStorageModePrivate);
     id<MTLTexture> ntcAo  = mkTex(1024, 1024, MTLPixelFormatR16Float,    1, MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead, MTLStorageModePrivate);
@@ -271,10 +298,10 @@ int main(int argc, const char** argv) {
                               make_look_at(eye, tgt, simd::make_float3(0.0f, 1.0f, 0.0f)));
         u.lightViewProj = simd_mul(make_ortho(-1.15f, 1.15f, -1.15f, 1.15f, 0.2f, 5.5f),
                                    make_look_at(sunDir * 2.4f, simd::make_float3(0.0f, 0.0f, 0.0f), simd::make_float3(0.0f, 1.0f, 0.0f)));
-        u.camPosExp    = simd::make_float4(eye.x, eye.y, eye.z, 1.98f);
-        u.sunDirInt    = simd::make_float4(sunDir.x, sunDir.y, sunDir.z, 7.10f);
-        u.sunColDapple = simd::make_float4(1.00f, 0.92f, 0.80f, 0.28f);
-        u.skyColAmb    = simd::make_float4(0.42f, 0.54f, 0.74f, 0.32f);
+        u.camPosExp    = simd::make_float4(eye.x, eye.y, eye.z, 2.15f);
+        u.sunDirInt    = simd::make_float4(sunDir.x, sunDir.y, sunDir.z, 8.20f);
+        u.sunColDapple = simd::make_float4(1.00f, 0.90f, 0.74f, 0.30f);
+        u.skyColAmb    = simd::make_float4(0.36f, 0.48f, 0.66f, 0.28f);
         u.groundParams = simd::make_float4(1.85f, 0.38f, 0.011f, (viewMode == 1u) ? 0.65f : 1.90f);
         u.counts       = simd::make_uint4(kGridN, static_cast<uint32_t>(instances.size()), kShad, viewMode);
         return u;
@@ -310,8 +337,11 @@ int main(int argc, const char** argv) {
         [me setFragmentBytes:&u length:sizeof(u) atIndex:0]; [me setFragmentBuffer:vertBuf offset:0 atIndex:1]; [me setFragmentBuffer:instBuf offset:0 atIndex:2];
         [me setFragmentTexture:ntcAlb atIndex:0]; [me setFragmentTexture:ntcNrm atIndex:1]; [me setFragmentTexture:ntcAo atIndex:2]; [me setFragmentTexture:shadTex atIndex:3];
         [me setFragmentSamplerState:linSamp atIndex:0]; [me setFragmentSamplerState:clampSamp atIndex:1];
+        // Draw opaque twigs & pebbles first (100% early-Z), then alpha-cutout leaves, then ground
         [me setRenderPipelineState:scatPso];
-        for (int a = 0; a < 4; ++a) {
+        const int drawOrd[4] = {3, 2, 0, 1};
+        for (int idxOrd = 0; idxOrd < 4; ++idxOrd) {
+            int a = drawOrd[idxOrd];
             [me setVertexBuffer:instBuf offset:baseOff[a] * sizeof(ScatterInstanceGPU) atIndex:2];
             [me drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:meshes.slices[a].indexCount indexType:MTLIndexTypeUInt32 indexBuffer:idxBuf indexBufferOffset:meshes.slices[a].indexStart * 4u instanceCount:counts[a]];
         }

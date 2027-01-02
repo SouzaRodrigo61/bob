@@ -46,7 +46,7 @@ class TestScatter3D(unittest.TestCase):
     def test_scatter_pipe_parse_and_validation(self) -> None:
         data = scatter_pipe.load_scatter_pipe(RECIPE_FILE)
         self.assertEqual(data["name"], "floresta_outono")
-        self.assertEqual(data["total_instances"], 934)
+        self.assertEqual(data["total_instances"], 734)
         self.assertTrue(Path(data["resolved_ntc_nnet"]).is_file())
         self.assertTrue(Path(data["resolved_mat_pipe"]).is_file())
 
@@ -76,6 +76,7 @@ class TestScatter3D(unittest.TestCase):
                 [
                     slangc, str(SLANG_FILE), "-target", "metal", "-capability", "metallib_3_2",
                     "-entry", "vs_scatter_shadow", "-stage", "vertex",
+                    "-entry", "ps_scatter_shadow", "-stage", "fragment",
                     "-entry", "vs_scatter_main", "-stage", "vertex",
                     "-entry", "vs_ground_main", "-stage", "vertex",
                     "-entry", "ps_ground_main", "-stage", "fragment",
@@ -140,6 +141,7 @@ class TestScatter3D(unittest.TestCase):
                 [
                     slangc, str(SLANG_FILE), "-target", "metal", "-capability", "metallib_3_2",
                     "-entry", "vs_scatter_shadow", "-stage", "vertex",
+                    "-entry", "ps_scatter_shadow", "-stage", "fragment",
                     "-entry", "vs_scatter_main", "-stage", "vertex",
                     "-entry", "vs_ground_main", "-stage", "vertex",
                     "-entry", "ps_ground_main", "-stage", "fragment",
