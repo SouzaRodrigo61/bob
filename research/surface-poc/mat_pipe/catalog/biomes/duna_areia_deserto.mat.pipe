@@ -1,5 +1,7 @@
 material("duna_areia_deserto")
   |> base("dry_sand_dune", tint=#e4c48c, scale=1.0, rough_bias=0.02, seed=89)
+  |> ntc_material("mat-neural/weights/dry_sand_dune_ntc.nnet")
+  |> physical_tile_cm(28.0)
   |> env(wind_exposure=0.95)
   |> weather(wetness=0.0, puddle=0.0, porosity=0.70)
   |> deform(regime="granular", yield_stress_kpa=20.0, stiffness_kpa=42.0, plasticity=0.86, max_indent_mm=24.0, rim_volume_ratio=0.34, recovery_rate=0.40, compact_darken=0.82, angle_of_repose_deg=33.0, stamp="boot")

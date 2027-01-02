@@ -15,9 +15,12 @@ PILOT_NNET = MAT_NEURAL_DIR / "weights" / "forest_floor_leaf_litter_ntc.nnet"
 PILOT_RECIPE = MAT_PIPE_DIR / "catalog" / "biomes" / "solo_floresta_outono.mat.pipe"
 DIRT_GRAVEL_NNET = MAT_NEURAL_DIR / "weights" / "dirt_gravel_ntc.nnet"
 DIRT_GRAVEL_RECIPE = MAT_PIPE_DIR / "catalog" / "biomes" / "estrada_cascalho_seca.mat.pipe"
+DRY_SAND_NNET = MAT_NEURAL_DIR / "weights" / "dry_sand_dune_ntc.nnet"
+DRY_SAND_RECIPE = MAT_PIPE_DIR / "catalog" / "biomes" / "duna_areia_deserto.mat.pipe"
 NTC_ASSETS = [
     (PILOT_NNET, PILOT_RECIPE),
     (DIRT_GRAVEL_NNET, DIRT_GRAVEL_RECIPE),
+    (DRY_SAND_NNET, DRY_SAND_RECIPE),
 ]
 
 if str(MAT_PIPE_DIR) not in sys.path:
