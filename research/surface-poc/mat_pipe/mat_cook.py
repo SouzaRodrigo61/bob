@@ -31,10 +31,21 @@ void cs_eval_zone(uint3 tid : SV_DispatchThreadID, ConstantBuffer<ZoneEvalParams
 """
 
 COMPOSITE_SLANG = r"""
-#define MAT_NEURAL_NO_ENTRY
 #include "material_kit.slang"
-#include "mat-neural/mat_neural_residual.slang"
 static const float ARENA_PI = 3.14159265358979323846f;
+static const uint NNET_CB_MAGIC = 0x54454E4Eu;
+struct NnetOpticsCB { uint4 hdr; uint w[28]; }; struct NnetOptOut { float3 delta_spec; float delta_sheen; };
+float nnet_cb_tanh(float x) { return x / (1.0f + abs(x)); }
+float2 nnet_cb_warp_uv(float2 uv) { float2 p = frac(uv * float2(0.371f, 0.293f) + float2(0.13f, 0.41f)) - 0.5f, w = p * (0.25f - p * p) * 0.32f; return uv + float2(w.y, -w.x); }
+float4 nnet_cb_load4(NnetOpticsCB cb, uint ie) { uint a = cb.w[ie >> 1u], b = cb.w[(ie >> 1u) + 1u]; return float4(f16tof32(a & 0xFFFFu), f16tof32(a >> 16u), f16tof32(b & 0xFFFFu), f16tof32(b >> 16u)); }
+NnetOptOut nnet_eval_optics_cb(NnetOpticsCB cb, float nv, float nl, float ht, float br, float sid, float str) {
+    NnetOptOut z = { float3(0.0f), 0.0f }; if (str <= 1e-4f || cb.hdr.x != NNET_CB_MAGIC) return z;
+    nv = saturate(nv); nl = saturate(nl); float r = clamp(br, 0.04f, 0.99f), gr = (1.0f - nv) * (1.0f - nv) * (1.0f - nv), gs = saturate(str) * (0.25f + 0.75f * gr);
+    float4 o0 = float4(nv, nl, clamp(ht, -1.0f, 1.0f), r), o1 = float4(clamp(sid, 0.0f, 1.0f), gr, nv * nl, 1.0f - r);
+    float4 hz = nnet_cb_load4(cb, 32u) + float4(dot(o0, nnet_cb_load4(cb, 0u)) + dot(o1, nnet_cb_load4(cb, 4u)), dot(o0, nnet_cb_load4(cb, 8u)) + dot(o1, nnet_cb_load4(cb, 12u)), dot(o0, nnet_cb_load4(cb, 16u)) + dot(o1, nnet_cb_load4(cb, 20u)), dot(o0, nnet_cb_load4(cb, 24u)) + dot(o1, nnet_cb_load4(cb, 28u)));
+    float4 h = max(hz, hz * 0.10f), ov = nnet_cb_load4(cb, 52u) + float4(dot(h, nnet_cb_load4(cb, 36u)), dot(h, nnet_cb_load4(cb, 40u)), dot(h, nnet_cb_load4(cb, 44u)), dot(h, nnet_cb_load4(cb, 48u)));
+    NnetOptOut e = { float3(nnet_cb_tanh(ov.x), nnet_cb_tanh(ov.y), nnet_cb_tanh(ov.z)) * (0.14f * gs), saturate(nnet_cb_tanh(ov.w) * 0.5f + 0.5f) * (0.16f * gs) }; return e;
+}
 struct CompParams { uint res, num_zones, seed, _p0; float tile_m, h_min_mm, inv_span_mm, tw_band, noise_amp, wetness, hao_strength, aniso_strength, aniso_rot_rad, _p1, _p2, _p3; };
 struct ArenaUniforms { float4x4 view_proj, light_view_proj, model; float4 camera_pos, light_dir, light_color; uint4 config, flags; float4 disp_cfg; };
 struct VertexIn { float4 pos_u, norm_v, tang_sign; };
@@ -110,30 +121,22 @@ void cs_displace_mesh(uint3 tid : SV_DispatchThreadID, ConstantBuffer<DisplacePa
     VSOut o = { mul(u.view_proj, wp), wp.xyz, v.base_pos_h.xyz, wn, wt, normalize(cross(wn, wt) * v.tang_sign.w), float2(v.pos_u.w, v.norm_v.w), mul(u.light_view_proj, wp) }; return o;
 }
 [shader("fragment")]
-float4 fs_arena(VSOut inp, ConstantBuffer<ArenaUniforms> u, ConstantBuffer<float4> nn_cfg, ConstantBuffer<MatOpticsCB> nn_opt, Texture2D<float4> c_alb, Texture2D<float4> c_sg, Texture2D<float4> c_nn_alb, Texture2D<float4> c_nn_nrm, SamplerState asamp) : SV_Target0 {
+float4 fs_arena(VSOut inp, ConstantBuffer<ArenaUniforms> u, ConstantBuffer<float4> nn_cfg, ConstantBuffer<NnetOpticsCB> nn_opt, Texture2D<float4> c_alb, Texture2D<float4> c_sg, Texture2D<float4> c_nn_alb, Texture2D<float4> c_nn_nrm, SamplerState asamp) : SV_Target0 {
     float3 Ng = normalize(inp.world_n), Tg = normalize(inp.world_t - dot(inp.world_t, Ng) * Ng), Bg = normalize(cross(Ng, Tg)), V = normalize(u.camera_pos.xyz - inp.world_pos), L = normalize(u.light_dir.xyz);
     if (u.flags.z != 0u) { float3 fa = float3(0.24f,0.23f,0.21f); return float4(arena_agx(((fa * (1.0f / ARENA_PI)) * u.light_color.rgb * (u.light_dir.w * saturate(dot(Ng, L))) + eval_ibl(Ng, V, L, fa, 0.88f, 0.0f, u.light_color.w, 1.0f)) * u.camera_pos.w), 1.0f); }
     float2 uv01 = inp.uv_m / max(u.disp_cfg.y, 0.1f), dux = ddx(uv01), duy = ddy(uv01); float4 ar = c_alb.SampleGrad(asamp, uv01, dux, duy), sg = c_sg.SampleGrad(asamp, uv01, dux, duy);
     float3 alb = ar.rgb, nn_spec = float3(0.0f); float rough = clamp(ar.a, 0.04f, 0.99f), ao_v = sg.w, nn_sheen = 0.0f; float2 sxy = sg.xy;
     if (nn_cfg.x > 1e-4f) {
         float mip_lod = max(0.0f, log2(max(max(length(dux), length(duy)) * 1024.0f, 1e-4f))), att = saturate(nn_cfg.x) * exp(-mip_lod * max(nn_cfg.y, 0.0f));
-        float2 nuv = mn_warp_uv_nonperiodic(uv01); float4 na = c_nn_alb.SampleLevel(asamp, nuv, mip_lod), nn = c_nn_nrm.SampleLevel(asamp, nuv, mip_lod);
+        float2 nuv = nnet_cb_warp_uv(uv01); float4 na = c_nn_alb.SampleLevel(asamp, nuv, mip_lod), nn = c_nn_nrm.SampleLevel(asamp, nuv, mip_lod);
         alb = clamp(alb * (float3(1.0f) + na.rgb * att), float3(0.015f), float3(0.96f)); sxy += nn.xy * (0.50f * att); rough = clamp(rough + na.a * att, 0.04f, 0.99f); ao_v = clamp(ao_v + nn.z * att, 0.12f, 1.0f);
     }
     float3 Nraw = Ng - (Tg * sxy.x + Bg * sxy.y), Ns = (dot(Nraw, Nraw) > 1e-10f) ? (Nraw * rsqrt(dot(Nraw, Nraw))) : Ng; if (dot(Ns, V) < 0.02f) Ns = normalize(lerp(Ns, Ng, 0.5f));
     float3 H = normalize(V + L); float met = saturate(sg.z), NL = saturate(dot(Ns, L)), NV = max(dot(Ns, V), 0.05f), NH = saturate(dot(Ns, H)), VH = saturate(dot(V, H)), a = max(rough * rough, 0.002f), a2 = a * a, d = (NH * NH) * (a2 - 1.0f) + 1.0f;
-    if (nn_cfg.x > 1e-4f) { MatOpticsResidualOut op = mn_eval_optics_brdf_cb(nn_opt, NV, NL, dot(H, Tg), rough, nn_cfg.w, nn_cfg.x); nn_spec = op.delta_spec; nn_sheen = op.delta_sheen; }
+    if (nn_cfg.x > 1e-4f) { NnetOptOut op = nnet_eval_optics_cb(nn_opt, NV, NL, dot(H, Tg), rough, nn_cfg.w, nn_cfg.x); nn_spec = op.delta_spec; nn_sheen = op.delta_sheen; }
     float D = a2 / max(ARENA_PI * d * d, 1e-6f), Vis = 0.5f / max(NL * sqrt(NV * NV * (1.0f - a2) + a2) + NV * sqrt(NL * NL * (1.0f - a2) + a2), 1e-5f);
     float3 F0 = lerp(float3(0.04f), alb, met), F = F0 + (float3(1.0f) - F0) * pow(saturate(1.0f - VH), 5.0f), dir = ((1.0f - F) * (1.0f - met) * alb * (1.0f / ARENA_PI) + D * Vis * F + max(nn_spec, float3(0.0f))) * u.light_color.rgb * (u.light_dir.w * NL);
     return float4(arena_agx((dir + alb * (nn_sheen * (0.35f + 0.65f * NL)) * u.light_color.w + eval_ibl(Ns, V, L, alb, rough, met, u.light_color.w, ao_v)) * u.camera_pos.w), 1.0f);
-}
-[shader("compute")] [numthreads(8, 8, 1)]
-void cs_eval_micro_relief(uint3 tid : SV_DispatchThreadID, ConstantBuffer<float4> nn_cfg, StructuredBuffer<uint> nn_buf, Texture2D<float4> in_lin, Texture2D<float> in_h, RWTexture2D<float4> out_na, RWTexture2D<float4> out_nn) {
-    if (tid.x >= 1024u || tid.y >= 1024u) return;
-    float2 uv = (float2(tid.xy) + 0.5f) / 1024.0f; uint tw, th; in_lin.GetDimensions(tw, th); int2 sxy = int2(uv * float2(float(tw), float(th)));
-    float4 ar = in_lin.Load(int3(sxy, 0)); float bh = in_h.Load(int3(sxy, 0)) * 2.0f - 1.0f;
-    MatMicroReliefOut mr = mn_eval_micro_relief_mlp(nn_buf, uv, bh, 0.0f, nn_cfg.z, ar.a, 1.0f, nn_cfg.y);
-    out_na[tid.xy] = float4(mr.delta_albedo, mr.delta_roughness); out_nn[tid.xy] = float4(mr.delta_normal_xy, mr.delta_ao, 0.0f);
 }
 [shader("compute")] [numthreads(8, 8, 1)]
 void cs_horizon_ao(uint3 tid : SV_DispatchThreadID, ConstantBuffer<CompParams> p, Texture2D<float> in_hmm, Texture2D<float4> in_orm, RWTexture2D<float4> out_orm, RWTexture2D<float4> out_aniso) {
@@ -272,19 +275,19 @@ int main(int argc, const char** argv) {
             if (bound) {
                 auto it = nnCache.find(znnets[zi]);
                 if (it == nnCache.end()) { std::ifstream nf(znnets[zi], std::ios::binary); std::vector<uint8_t> nb((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>()); it = nnCache.emplace(znnets[zi], [dev newBufferWithBytes:nb.data() length:nb.size() options:MTLResourceStorageModeShared]).first; }
-                [ce setComputePipelineState:psoZh]; [ce setBytes:&cp length:sizeof(cp) atIndex:14]; [ce setTexture:sHm atIndex:24]; [ce setTexture:tZh atIndex:25]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                [ce setComputePipelineState:psoZh]; [ce setBytes:&cp length:sizeof(cp) atIndex:12]; [ce setTexture:sHm atIndex:20]; [ce setTexture:tZh atIndex:21]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
                 [ce setComputePipelineState:psoNnet]; [ce setBytes:&zCfgOn length:sizeof(zCfgOn) atIndex:0]; [ce setBuffer:it->second offset:0 atIndex:1]; [ce setTexture:sAr atIndex:0]; [ce setTexture:tZh atIndex:1]; [ce setTexture:tZna atIndex:2]; [ce setTexture:tZnn atIndex:3]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-                [ce setComputePipelineState:psoApplyZ]; [ce setBytes:&zCfgOn length:sizeof(zCfgOn) atIndex:15]; [ce setTexture:tZna atIndex:26]; [ce setTexture:tZnn atIndex:27]; [ce setTexture:sAr atIndex:28]; [ce setTexture:sHm atIndex:29]; [ce setTexture:sDn atIndex:30]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-            } else { [ce setComputePipelineState:psoApplyZ]; [ce setBytes:&zCfgOff length:sizeof(zCfgOff) atIndex:15]; [ce setTexture:tZna atIndex:26]; [ce setTexture:tZnn atIndex:27]; [ce setTexture:sAr atIndex:28]; [ce setTexture:sHm atIndex:29]; [ce setTexture:sDn atIndex:30]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; }
+                [ce setComputePipelineState:psoApplyZ]; [ce setBytes:&zCfgOn length:sizeof(zCfgOn) atIndex:13]; [ce setTexture:tZna atIndex:22]; [ce setTexture:tZnn atIndex:23]; [ce setTexture:sAr atIndex:24]; [ce setTexture:sHm atIndex:25]; [ce setTexture:sDn atIndex:26]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+            } else { [ce setComputePipelineState:psoApplyZ]; [ce setBytes:&zCfgOff length:sizeof(zCfgOff) atIndex:13]; [ce setTexture:tZna atIndex:22]; [ce setTexture:tZnn atIndex:23]; [ce setTexture:sAr atIndex:24]; [ce setTexture:sHm atIndex:25]; [ce setTexture:sDn atIndex:26]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; }
             [ce endEncoding]; [cb commit]; [cb waitUntilCompleted]; if (bound) nnet_ms += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
         }
     }
     {
         id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
         [ce setComputePipelineState:psoComp]; [ce setBytes:&cp length:sizeof(cp) atIndex:0]; [ce setTexture:zAr atIndex:0]; [ce setTexture:zHm atIndex:1]; [ce setTexture:tAlb atIndex:2]; [ce setTexture:tOrmRaw atIndex:3]; [ce setTexture:tHmm atIndex:4]; [ce setTexture:tLin atIndex:5]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-        [ce setComputePipelineState:psoHao]; [ce setBytes:&cp length:sizeof(cp) atIndex:13]; [ce setTexture:tHmm atIndex:20]; [ce setTexture:tOrmRaw atIndex:21]; [ce setTexture:tOrm atIndex:22]; [ce setTexture:tAniso atIndex:23]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [ce setComputePipelineState:psoHao]; [ce setBytes:&cp length:sizeof(cp) atIndex:11]; [ce setTexture:tHmm atIndex:16]; [ce setTexture:tOrmRaw atIndex:17]; [ce setTexture:tOrm atIndex:18]; [ce setTexture:tAniso atIndex:19]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         [ce setComputePipelineState:psoNrm]; [ce setBytes:&cp length:sizeof(cp) atIndex:1]; [ce setTexture:tHmm atIndex:6]; [ce setTexture:tOrm atIndex:7]; [ce setTexture:tNrm atIndex:8]; [ce setTexture:tH atIndex:9]; [ce setTexture:tSg atIndex:10]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-        if (hasZoneNnet) { id<MTLComputePipelineState> psoApplyC = mkC(cLib, @"cs_apply_comp_dn"); [ce setComputePipelineState:psoApplyC]; [ce setBytes:&cp length:sizeof(cp) atIndex:16]; [ce setTexture:zHm atIndex:31]; [ce setTexture:zDn atIndex:32]; [ce setTexture:tOrm atIndex:33]; [ce setTexture:tNrm atIndex:34]; [ce setTexture:tSg atIndex:35]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; }
+        if (hasZoneNnet) { id<MTLComputePipelineState> psoApplyC = mkC(cLib, @"cs_apply_comp_dn"); [ce setComputePipelineState:psoApplyC]; [ce setBytes:&cp length:sizeof(cp) atIndex:14]; [ce setTexture:zHm atIndex:27]; [ce setTexture:zDn atIndex:28]; [ce setTexture:tOrm atIndex:29]; [ce setTexture:tNrm atIndex:30]; [ce setTexture:tSg atIndex:31]; [ce dispatchThreads:MTLSizeMake(res, res, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; }
         [ce endEncoding];
         if (doShow) { id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder]; [be generateMipmapsForTexture:tLin]; [be generateMipmapsForTexture:tSg]; [be generateMipmapsForTexture:tH]; [be endEncoding]; }
         [cb commit]; [cb waitUntilCompleted]; comp_ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
@@ -312,19 +315,18 @@ int main(int argc, const char** argv) {
         GpuMesh floorM = upload_mesh(dev, build_arena_floor()), sceneM = upload_mesh(dev, build_arena_scene(1)); float h_min_m = h_min * 0.001f, h_span_m = h_span * 0.001f;
         auto disp = [&](id<MTLCommandBuffer> cb, const GpuMesh& gm, float sc) { id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder]; DisplaceParams dp = { gm.vc, 0u, seed, 1u, sc, tile_m, h_min_m, h_span_m }; [e setComputePipelineState:psoDisp]; [e setBytes:&dp length:sizeof(dp) atIndex:2]; [e setBuffer:gm.src offset:0 atIndex:3]; [e setBuffer:gm.dst offset:0 atIndex:4]; [e setTexture:tH atIndex:11]; [e setSamplerState:aniso atIndex:0]; [e dispatchThreads:MTLSizeMake(gm.vc, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)]; [e endEncoding]; };
         { id<MTLCommandBuffer> cb = [q commandBuffer]; disp(cb, floorM, 0.0f); disp(cb, sceneM, 0.45f); [cb commit]; [cb waitUntilCompleted]; }
-        simd::float3 L = simd::normalize(f3(0.62f, 0.56f, 0.54f)); std::vector<uint8_t> nnBytes(15648, 0u); bool isNnet = false;
-        if (!nnPath.empty() && fs::is_regular_file(nnPath)) { std::ifstream nf(nnPath, std::ios::binary); nnBytes.assign((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>()); isNnet = (nnBytes.size() >= 64u && *(const uint32_t*)nnBytes.data() == 0x54454E4Eu); if (!isNnet && nnBytes.size() < 15648u) nnBytes.resize(15648u, 0u); }
+        simd::float3 L = simd::normalize(f3(0.62f, 0.56f, 0.54f)); std::vector<uint8_t> nnBytes(2848, 0u); bool hasNnet = false;
+        if (!nnPath.empty() && fs::is_regular_file(nnPath)) { std::ifstream nf(nnPath, std::ios::binary); nnBytes.assign((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>()); hasNnet = (nnBytes.size() >= 64u && *(const uint32_t*)nnBytes.data() == 0x54454E4Eu); }
         std::vector<uint8_t> optBytes(128, 0u);
-        if (isNnet) { uint32_t mtnn = 0x4E4E544Du, optOff = ((const uint32_t*)nnBytes.data())[9] * 4u; std::copy_n((const uint8_t*)&mtnn, 4, optBytes.data()); if (optOff + 112u <= nnBytes.size()) std::copy_n(nnBytes.data() + optOff, 112, optBytes.data() + 16); }
-        else { std::copy_n(nnBytes.data(), 16, optBytes.data()); std::copy_n(nnBytes.data() + 15536, 112, optBytes.data() + 16); }
-        id<MTLBuffer> nnBuf = [dev newBufferWithBytes:nnBytes.data() length:nnBytes.size() options:MTLResourceStorageModeShared], nnOptBuf = [dev newBufferWithBytes:optBytes.data() length:128 options:MTLResourceStorageModeShared];
-        simd::float4 nnCfg = simd::make_float4((!nnPath.empty() && nn_str > 1e-4f) ? nn_str : 0.0f, nn_fade, nn_mid, nn_shid), nnOff = simd::make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (hasNnet) { uint32_t mg = 0x54454E4Eu, optOff = ((const uint32_t*)nnBytes.data())[9] * 4u; std::copy_n((const uint8_t*)&mg, 4, optBytes.data()); if (optOff + 112u <= nnBytes.size()) std::copy_n(nnBytes.data() + optOff, 112, optBytes.data() + 16); }
+        id<MTLBuffer> nnBuf = [dev newBufferWithBytes:nnBytes.data() length:std::max<size_t>(nnBytes.size(), 64u) options:MTLResourceStorageModeShared], nnOptBuf = [dev newBufferWithBytes:optBytes.data() length:128 options:MTLResourceStorageModeShared];
+        simd::float4 nnCfg = simd::make_float4((hasNnet && nn_str > 1e-4f) ? nn_str : 0.0f, nn_fade, nn_mid, nn_shid), nnOff = simd::make_float4(0.0f, 0.0f, 0.0f, 0.0f);
         id<MTLTexture> tNnAlb = mkT(MTLPixelFormatRGBA16Float, 1024, 1024, YES, rw, MTLStorageModePrivate), tNnNrm = mkT(MTLPixelFormatRGBA16Float, 1024, 1024, YES, rw, MTLStorageModePrivate);
         if (nnCfg.x > 1e-4f) {
-            id<MTLComputePipelineState> psoMr = isNnet ? mkC(loadLib(nnetPath), @"cs_nnet_micro_relief") : mkC(cLib, @"cs_eval_micro_relief");
+            id<MTLComputePipelineState> psoMr = mkC(loadLib(nnetPath), @"cs_nnet_micro_relief");
             id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
-            [ce setComputePipelineState:psoMr]; [ce setBytes:&nnCfg length:sizeof(nnCfg) atIndex:isNnet ? 0 : 11]; [ce setBuffer:nnBuf offset:0 atIndex:isNnet ? 1 : 12];
-            [ce setTexture:tLin atIndex:isNnet ? 0 : 16]; [ce setTexture:tH atIndex:isNnet ? 1 : 17]; [ce setTexture:tNnAlb atIndex:isNnet ? 2 : 18]; [ce setTexture:tNnNrm atIndex:isNnet ? 3 : 19];
+            [ce setComputePipelineState:psoMr]; [ce setBytes:&nnCfg length:sizeof(nnCfg) atIndex:0]; [ce setBuffer:nnBuf offset:0 atIndex:1];
+            [ce setTexture:tLin atIndex:0]; [ce setTexture:tH atIndex:1]; [ce setTexture:tNnAlb atIndex:2]; [ce setTexture:tNnNrm atIndex:3];
             [ce dispatchThreads:MTLSizeMake(1024, 1024, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; [ce endEncoding];
             id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder]; [be generateMipmapsForTexture:tNnAlb]; [be generateMipmapsForTexture:tNnNrm]; [be endEncoding]; [cb commit]; [cb waitUntilCompleted];
         }
@@ -375,7 +377,7 @@ def ensure_cook_runtime(need_bc7: bool) -> None:
         r = subprocess.run(["clang++", "-std=c++23", "-ObjC++", "-O2", "-Wall", "-Wextra", "-I", str(ARENA_DIR), str(HOST_SRC), "-framework", "Metal", "-framework", "Foundation", "-framework", "CoreGraphics", "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-o", str(tmp)], capture_output=True, text=True, timeout=30)
         if r.returncode != 0: tmp.unlink(missing_ok=True); raise RuntimeError(f"Failed to compile cook_host:\n{r.stderr}")
         tmp.replace(HOST_BIN); HOST_HASH.write_text(want_h + "\n", encoding="utf-8")
-    want_c = hashlib.sha256((COMPOSITE_SLANG + (SURFACE_POC_DIR / "mat-neural" / "mat_neural_residual.slang").read_text(encoding="utf-8")).encode("utf-8")).hexdigest()
+    want_c = hashlib.sha256(COMPOSITE_SLANG.encode("utf-8")).hexdigest()
     if not (COMP_LIB.is_file() and COMP_HASH.is_file() and COMP_HASH.read_text(encoding="utf-8").strip() == want_c):
         cs = CACHE_DIR / "composite.slang"; cs.write_text(COMPOSITE_SLANG, encoding="utf-8"); _build_metallib(cs, COMP_LIB, None, CACHE_DIR); COMP_HASH.write_text(want_c + "\n", encoding="utf-8")
     nnet_src = SURFACE_POC_DIR / "mat-neural" / "nnet_int8_decoder.slang"; want_n = hashlib.sha256(nnet_src.read_bytes()).hexdigest()

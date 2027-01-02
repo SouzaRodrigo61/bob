@@ -24,7 +24,7 @@ for p in (str(MAT_NEURAL_DIR), str(MAT_PIPE_DIR)):
 
 import mat_pipe  # noqa: E402
 import nnet_format as nf  # noqa: E402
-import train_mat_detail as tmd  # noqa: E402
+import mat_nnet_dataset as mnd  # noqa: E402
 
 SLANG_TIMEOUT_S = 30
 
@@ -153,7 +153,7 @@ class TestDegrau4Avian(unittest.TestCase):
                 continue
             with self.subTest(archetype=spec["name"]), tempfile.TemporaryDirectory(prefix=f"bob-d4a-qat-{spec['name']}-") as td:
                 outp = Path(td) / f"{spec['name']}.nnet"
-                info = tmd.train_mat_nnet(spec["name"], ref, outp, grid_n=16, steps=20, seed=spec["seed"], loop_k=3)
+                info = mnd.train_mat_nnet(spec["name"], ref, outp, grid_n=16, steps=20, seed=spec["seed"], loop_k=3)
                 self.assertEqual(info["bytes"], nf.BUNDLE_BYTES)
                 self.assertLessEqual(info["quant_rmse_vs_fp32"], 0.01)
 

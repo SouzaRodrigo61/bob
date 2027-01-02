@@ -14,7 +14,7 @@ def resolve_zone_nnet(archetype: str, explicit: str | None = None) -> str | None
     if explicit is not None:
         tok = explicit.strip()
         if not tok or tok.lower() == "none": return None
-        if not tok.endswith((".mat.nn", ".nnet")): raise ValueError(f"zone.nnet must end with .mat.nn or .nnet: {tok!r}")
+        if not tok.endswith(".nnet"): raise ValueError(f"zone.nnet must end with .nnet: {tok!r}")
         p = Path(tok) if Path(tok).is_absolute() else (SURFACE_POC_DIR / tok if "/" in tok else NNET_WEIGHTS_DIR / tok)
         return p.relative_to(SURFACE_POC_DIR).as_posix() if p.is_relative_to(SURFACE_POC_DIR) else str(p)
     for cand in (archetype, _NNET_FAMILY_FALLBACK.get(archetype)):
@@ -297,7 +297,7 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
     nd_out: dict[str, Any] | None = None; has_z_nnet = bool(recipe.zones and any(z.get("nnet") for z in recipe.zones["items"]))
     if recipe.neural_detail or has_z_nnet:
         nd = dict(recipe.neural_detail) if recipe.neural_detail else {"weights": "auto", "strength": 0.85, "mip_fade": 0.45, "mat_id": 0.5, "sheen_id": 0.25}
-        if nd["weights"] != "auto" and not nd["weights"].endswith((".mat.nn", ".nnet")): raise ValueError(f"neural_detail.weights must be 'auto' or end with .mat.nn/.nnet: {nd['weights']!r}")
+        if nd["weights"] != "auto" and not nd["weights"].endswith(".nnet"): raise ValueError(f"neural_detail.weights must be 'auto' or end with .nnet: {nd['weights']!r}")
         if not (0.0 <= nd["strength"] <= 2.0) or not (0.0 <= nd["mip_fade"] <= 4.0): raise ValueError(f"neural_detail strength/mip_fade out of range: {nd}")
         _check_unit(nd["mat_id"], "neural_detail.mat_id"); _check_unit(nd["sheen_id"], "neural_detail.sheen_id")
         if recipe.zones and (nd["weights"] == "auto" or has_z_nnet):

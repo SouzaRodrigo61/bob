@@ -1,24 +1,22 @@
-# Plumb MatDetail-MLP — Universal Residual Neural Material Shader
+# Plumb Compact Neural Material Runtime (`.nnet` Block-16 INT8 + Bare-Metal C++23 Trainer)
 
-Zero-PNG, 100% `.slang` + `.mat.nn` (`<= 64 KB` CC0) residual neural detail layer for Bob `.mat.pipe` materials.
+Zero-PNG, 100% `.slang` + `.nnet` (**2,848 B / 2.78 KB** CC0-1.0) residual neural detail layer for Bob `.mat.pipe` materials.
 
-## Architecture (`mat_neural_residual.slang`, MIT)
-- **MicroRelief-MLP** (`16->56->56->56->7` SIREN, 7,735 params, **15.11 KB FP16** `<= 48 KB`):
-  - Non-periodic UV warp + multi-scale irrational Fourier harmonics (`1.0`, `2.0`, `3.73`, `7.19`, `13.73`, `17.41`) with NeuMIP-style `mip_lod` IPE attenuation to prevent far shimmering and break 2D FFT tiling periodicity.
-  - Evaluated on Metal GPU into private VRAM mipmapped residual maps (`cs_eval_micro_relief`, zero PNGs on disk) and sampled per-fragment with non-periodic UV warp + `mip_lod` fade.
-- **OpticsBRDF-MLP** (`8->4->4` LeakyReLU, 56 params, 112 B FP16 `<= 16 KB`):
-  - Register-resident `float4` SIMD + hardware `f16tof32` in a 128-byte `ConstantBuffer<MatOpticsCB>` evaluated live per fragment in `fs_arena`.
-- **Targets**: Metal MSL + AIR, Vulkan SPIR-V 1.5, D3D12 HLSL SM 6.0, CPU `shader-sharedlib`.
+## Architecture (`nnet_int8_decoder.slang`, MIT)
+- **Looped Residual MLP** (`16->32->[Pre-LN + 32->32 SIREN]*K->8`, `K=2..3`, `1/sqrt(K)`):
+  - Block-16 INT8 weights (`18 B / 16 weights = -71.875%` vs FP32) + `dot4add_i8packed` (`dp4a`) + cooperative `groupshared` load + `GroupMemoryBarrierWithGroupSync()`.
+  - Non-periodic UV warp + multi-scale irrational Fourier harmonics with NeuMIP `mip_lod` IPE attenuation.
+- **OpticsBRDF-MLP** (`8->4->4` LeakyReLU, 56 FP16 params = 112 B) evaluated live per fragment.
+- **Targets**: Metal 3.2 (`metallib_3_2` + AIR), DXIL/HLSL SM 6.6, Vulkan SPIR-V 1.5, CPU `shader-sharedlib`.
 
-## Binary Format (`.mat.nn`, CC0-1.0 weights)
-- 64-byte header (`magic="MTNN"`, `version=1`, `flags=1` FP16, IEEE `CRC32`, dims, `siren_w0`, defaults) + 15,584-byte FP16 payload = **15,648 bytes (15.28 KB << 64 KB budget)**.
-- Pilot bundles in `weights/`:
-  - `weights/wood_oak_detail.mat.nn` (15,648 B / 15.28 KB CC0)
-  - `weights/brick_wall_detail.mat.nn` (15,648 B / 15.28 KB CC0)
+## Bare-Metal C++23 Trainer (`mat_nnet_train.cpp`, MIT)
+- Zero Python/PyTorch/NumPy training loops, zero external dependencies.
+- Compiles cleanly with `clang++ -O3 -std=c++23 -Wall -Wextra` (0 warnings).
+- Forward + analytical backward + AdamW + QAT Block-16 INT8 + composite L1 / Normal Angular / Sobel Gradient / Local SSIM loss -> exports verified 2,848 B `.nnet` (magic `NNET`, IEEE CRC32, 0 NaN/Inf).
 
-## `.mat.pipe` Directive (Backwards-Compatible)
+## `.mat.pipe` Directive
 ```text
-material("oak_floor_neural")
-  |> base("wood", tint=#af7a52, scale=1.000, rough_bias=0.009, seed=77)
-  |> neural_detail(weights="mat-neural/weights/wood_oak_detail.mat.nn", strength=0.90, mip_fade=0.45)
+material("paredao_basalto_escuro")
+  |> base("granite", tint=#fffbd7, scale=1.000, rough_bias=-0.046, seed=67)
+  |> neural_detail(weights="mat-neural/weights/granite_detail.nnet", strength=0.85, mip_fade=0.45)
 ```

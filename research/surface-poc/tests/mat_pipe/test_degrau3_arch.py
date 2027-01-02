@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Degrau 3A verification suite: cobblestone_flagstone + tile_ceramic (.slang + .mat.nn + .mat.pipe)."""
+"""Degrau 3A verification suite: cobblestone_flagstone + tile_ceramic (.slang + .nnet + .mat.pipe)."""
 from __future__ import annotations
 
 import math
@@ -22,7 +22,7 @@ for p in (str(MAT_NEURAL_DIR), str(MAT_PIPE_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import mat_nn_format as mnf  # noqa: E402
+import nnet_format as nf  # noqa: E402
 import mat_pipe  # noqa: E402
 
 SLANG_TIMEOUT_S = 30
@@ -34,7 +34,7 @@ ARCH_TARGETS = [
         "entry": "evalCobblestoneBatch",
         "is_wrapper": False,
         "recipe": CATALOG_DIR / "biomes" / "calcamento_musgo_antigo.mat.pipe",
-        "weights": MAT_NEURAL_DIR / "weights" / "cobblestone_detail.mat.nn",
+        "weights": MAT_NEURAL_DIR / "weights" / "cobblestone_flagstone_detail.nnet",
     },
     {
         "name": "tile_ceramic",
@@ -42,7 +42,7 @@ ARCH_TARGETS = [
         "entry": "cs_eval_tile_ceramic_smoke",
         "is_wrapper": True,
         "recipe": CATALOG_DIR / "rooms" / "sala_porcelanato_acetinado.mat.pipe",
-        "weights": MAT_NEURAL_DIR / "weights" / "tile_ceramic_detail.mat.nn",
+        "weights": MAT_NEURAL_DIR / "weights" / "tile_ceramic_detail.nnet",
     },
 ]
 
@@ -96,17 +96,18 @@ class TestDegrau3Arch(unittest.TestCase):
                     self.assertEqual(r.returncode, 0, f"{spec['name']} Metal AIR failed:\n{r.stderr}")
                     self.assertGreater(air.stat().st_size, 0)
 
-    def test_mat_nn_bundles_valid_and_under_64kb(self) -> None:
+    def test_nnet_bundles_valid_and_under_16kb(self) -> None:
         for spec in ARCH_TARGETS:
             w = spec["weights"]
             with self.subTest(weights=w.name):
-                self.assertTrue(w.is_file(), f"Missing .mat.nn bundle: {w}")
+                self.assertTrue(w.is_file(), f"Missing .nnet bundle: {w}")
                 sz = w.stat().st_size
-                self.assertEqual(sz, mnf.BUNDLE_BYTES)
-                self.assertLessEqual(sz, 65536)
-                b = mnf.load_mat_nn(w)
-                self.assertEqual(b.total_params, mnf.TOTAL_PARAMS)
-                self.assertTrue(all(math.isfinite(x) for x in b.relief_weights + b.optics_weights))
+                self.assertEqual(sz, nf.BUNDLE_BYTES)
+                self.assertLessEqual(sz, 16384)
+                b = nf.load_nnet(w)
+                self.assertIn(b.loop_k, (2, 3))
+                all_f = b.scales + b.b_in + b.b_out + b.optics_weights + [v for row in (b.ln_gamma + b.ln_beta + b.b_loop) for v in row]
+                self.assertTrue(all(math.isfinite(x) for x in all_f))
 
     def test_catalog_recipes_under_1kb_and_wired(self) -> None:
         for spec in ARCH_TARGETS:

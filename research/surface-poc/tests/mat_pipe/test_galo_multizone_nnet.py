@@ -54,18 +54,18 @@ class TestGaloMultizoneNnet(unittest.TestCase):
         self.assertEqual(nd["mode"], "auto")
         self.assertAlmostEqual(nd["strength"], 0.35, places=4)
         self.assertAlmostEqual(nd["mip_fade"], 1.0, places=4)
-        self.assertEqual(nd["bound_zone_count"], 5)
-        self.assertEqual(nd["unique_nnet_count"], 3)
-        self.assertEqual(nd["total_nnet_bytes"], 3 * nf.BUNDLE_BYTES)
-        self.assertAlmostEqual(nd["total_nnet_kb"], round(3 * nf.BUNDLE_BYTES / 1024.0, 2), places=2)
+        self.assertEqual(nd["bound_zone_count"], 6)
+        self.assertEqual(nd["unique_nnet_count"], 6)
+        self.assertEqual(nd["total_nnet_bytes"], 6 * nf.BUNDLE_BYTES)
+        self.assertAlmostEqual(nd["total_nnet_kb"], round(6 * nf.BUNDLE_BYTES / 1024.0, 2), places=2)
 
         by_zone = {b["zone"]: b for b in nd["zone_bindings"]}
         self.assertEqual(by_zone["crista_barbela"]["weights"], "mat-neural/weights/organic_skin_pores_detail.nnet")
         self.assertEqual(by_zone["rosto_penugem"]["weights"], "mat-neural/weights/feather_layered_detail.nnet")
-        self.assertIsNone(by_zone["bico_corneo"]["weights"])
-        self.assertEqual(by_zone["bico_corneo"]["bytes"], 0)
-        self.assertEqual(by_zone["pescoco_hackles"]["weights"], "mat-neural/weights/feather_layered_detail.nnet")
-        self.assertEqual(by_zone["corpo_asa_cauda"]["weights"], "mat-neural/weights/feather_layered_detail.nnet")
+        self.assertEqual(by_zone["bico_corneo"]["weights"], "mat-neural/weights/avian_beak_horn_detail.nnet")
+        self.assertEqual(by_zone["bico_corneo"]["bytes"], nf.BUNDLE_BYTES)
+        self.assertEqual(by_zone["pescoco_hackles"]["weights"], "mat-neural/weights/avian_hackle_saddle_detail.nnet")
+        self.assertEqual(by_zone["corpo_asa_cauda"]["weights"], "mat-neural/weights/avian_flight_tail_feather_detail.nnet")
         self.assertEqual(by_zone["pata_podoteca"]["weights"], "mat-neural/weights/avian_podotheca_detail.nnet")
 
         for rel in nd["unique_weights"]:
@@ -109,10 +109,10 @@ class TestGaloMultizoneNnet(unittest.TestCase):
 
             self.assertEqual(prof_b["timing_ms"]["nnet_ms"], 0.0)
             self.assertGreater(prof_a["timing_ms"]["nnet_ms"], 0.0)
-            self.assertEqual(prof_a["neural_detail"]["unique_nnet_count"], 3)
-            self.assertEqual(prof_a["neural_detail"]["bound_zone_count"], 5)
-            self.assertEqual(prof_a["neural_detail"]["total_nnet_bytes"], 3 * nf.BUNDLE_BYTES)
-            self.assertAlmostEqual(prof_a["neural_detail"]["total_nnet_kb"], 8.34, places=2)
+            self.assertEqual(prof_a["neural_detail"]["unique_nnet_count"], 6)
+            self.assertEqual(prof_a["neural_detail"]["bound_zone_count"], 6)
+            self.assertEqual(prof_a["neural_detail"]["total_nnet_bytes"], 6 * nf.BUNDLE_BYTES)
+            self.assertAlmostEqual(prof_a["neural_detail"]["total_nnet_kb"], round(6 * nf.BUNDLE_BYTES / 1024.0, 2), places=2)
 
             for k in ("albedo", "normal", "orm", "height", "anisotropy"):
                 wb, hb, rb = _decode_png_bytes(Path(prof_b["maps"][k]))
