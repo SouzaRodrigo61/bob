@@ -1,0 +1,6 @@
+scatter("floresta_outono")
+  |> ground(mat_pipe="mat_pipe/catalog/biomes/solo_floresta_outono.mat.pipe", ntc_nnet="mat-neural/weights/forest_floor_leaf_litter_ntc.nnet", patch_m=1.76, tile_cm=38.0, disp_m=0.011)
+  |> leaves(species="oak_beech", seed=41, count=625, scale_m=0.076, curl=0.68, dryness=0.82, fold=0.38, sink_m=0.0012)
+  |> twigs(species="oak_branch", seed=73, count=59, length_m=0.17, radius_m=0.0034, curvature=0.68, fork_prob=0.55, sink_m=0.0016)
+  |> pebbles(species="granite_slate", seed=109, count=50, scale_m=0.018, cleavage=0.78, embed_m=0.0032)
+  |> lighting(sun_elev_deg=32.0, sun_azim_deg=136.0, canopy_dapple=0.28, exposure=1.98)
