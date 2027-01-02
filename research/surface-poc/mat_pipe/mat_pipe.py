@@ -30,7 +30,6 @@ class MaterialPhysicalProfile:
 class MaterialOpticalProfile:
     anisotropy: float; anisotropy_rotation_deg: float; sheen_color: str; sheen_roughness: float; iridescence: float; iridescence_ior: float; iridescence_thickness_nm: float; clearcoat: float; clearcoat_roughness: float; horizon_ao_strength: float; physical_tile_cm: float
     def to_dict(self) -> dict[str, Any]: return asdict(self)
-
 def _kit(fn: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]: return {"kind": "kit", "fn": fn, "slang": slang, "h_min": h_min, "h_max": h_max}
 def _mod(name: str, slang: str, h_min: float, h_max: float) -> dict[str, Any]: return {"kind": "mod", "fn": f"eval{name}", "def": f"default{name}Params", "sample": f"{name}Sample", "params": f"{name}Params", "slang": slang, "h_min": h_min, "h_max": h_max}
 
@@ -101,7 +100,7 @@ class MatPipeRecipe:
     eco: dict[str, Any] = field(default_factory=lambda: {"fertility": 0.0, "crevice_growth": 0.0, "root_tint": 0.0, "moisture_bias": 0.0})
     env: dict[str, Any] = field(default_factory=lambda: {"wind_exposure": 1.0}); acoustic: dict[str, Any] = field(default_factory=lambda: {"surface": "stone", "wear_rate": 0.1})
     physical: dict[str, Any] = field(default_factory=dict); optics: dict[str, Any] = field(default_factory=dict)
-    zones: dict[str, Any] | None = None; neural_detail: dict[str, Any] | None = None; _acoustic_explicit: bool = False
+    zones: dict[str, Any] | None = None; neural_detail: dict[str, Any] | None = None; ntc_material: dict[str, Any] | None = None; _acoustic_explicit: bool = False
 
 
 def compute_pressure_kpa(mass_kg: float, contact_area_cm2: float = 220.0, impact_factor: float = 1.35) -> float: return (max(mass_kg, 0.0) * 9.81 * max(impact_factor, 0.0)) / (max(contact_area_cm2, 1.0) * 1e-4) / 1000.0
@@ -139,8 +138,7 @@ def _split_args(arg_str: str) -> list[str]:
     parts, cur, in_str, depth = [], [], False, 0
     for ch in arg_str:
         if ch == '"': in_str = not in_str; cur.append(ch)
-        elif not in_str and ch == "(": depth += 1; cur.append(ch)
-        elif not in_str and ch == ")": depth = max(depth - 1, 0); cur.append(ch)
+        elif not in_str and ch in "()": depth = depth + 1 if ch == "(" else max(depth - 1, 0); cur.append(ch)
         elif ch == "," and not in_str and depth == 0:
             if (tok := "".join(cur).strip()): parts.append(tok)
             cur = []
@@ -211,6 +209,10 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
             w_path = kw.get("weights", pos[0] if pos else None)
             if not isinstance(w_path, str) or not w_path.strip(): raise ValueError("neural_detail() requires weights='...'")
             rec.neural_detail = {"weights": w_path.strip(), "strength": float(kw.get("strength", 0.85)), "mip_fade": float(kw.get("mip_fade", 0.45)), "mat_id": float(kw.get("mat_id", 0.5)), "sheen_id": float(kw.get("sheen_id", 0.25))}
+        elif fn == "ntc_material":
+            w_path = kw.get("weights", pos[0] if pos else None)
+            if not isinstance(w_path, str) or not w_path.strip(): raise ValueError("ntc_material() requires a .nnet path")
+            rec.ntc_material = {"weights": w_path.strip(), "uv_scale": float(kw.get("uv_scale", 1.0))}
         elif fn in ("zones", "zone"):
             z_cfg = rec.zones or {"transition_width": 0.06, "organic_noise_amp": 0.035, "items": []}
             if fn == "zone": z_cfg["items"].append(_build_zone(pos, kw, len(z_cfg["items"])))
@@ -222,8 +224,7 @@ def parse_mat_pipe(text: str) -> MatPipeRecipe:
                     z_cfg["items"].append(_build_zone(item[1], item[2], len(z_cfg["items"])))
             rec.zones = z_cfg
         else: raise ValueError(f"Unknown .mat.pipe stage: {fn!r}")
-    if not name: raise ValueError('Missing material("...") header')
-    if not base: raise ValueError('Missing base("...") stage')
+    if not name or not base: raise ValueError('Missing material("...") or base("...") stage')
     rec.name, rec.base, rec.overlay = name, base, overlay
     if rec.deform["regime"] != "rigid" and rec.deform["plasticity"] > 0.0 and rec.deform.get("stamp", "none") == "none": rec.deform["stamp"] = "mud_showcase" if ("carroca" in name or "trilha" in name) else "boot"
     return rec
@@ -312,9 +313,13 @@ def validate_recipe(recipe: MatPipeRecipe) -> dict[str, Any]:
             nd.update({"weights": prim_w or "auto", "mode": "auto" if nd["weights"] == "auto" else "per_zone", "zone_bindings": bindings, "unique_weights": list(uniq_sizes.keys()), "bound_zone_count": sum(1 for b in bindings if b["weights"]), "unique_nnet_count": len(uniq_sizes), "total_nnet_bytes": tot_b, "total_nnet_kb": round(tot_b / 1024.0, 2)})
         elif nd["weights"] == "auto": nd["weights"] = resolve_zone_nnet(b_arch) or "auto"; nd["mode"] = "auto"
         nd_out = nd
-    effective_loose = round(pt["loose_grain"] * (1.0 - 0.85 * w["wetness"]), 6)
-    is_deformable = d["regime"] != "rigid" and d["plasticity"] > 0.0 and d["max_indent_mm"] > 0.0
-    contract = {"schema": "bob.material_dynamic_contract.v1", "name": recipe.name, "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None, "zones": ({"transition_width": recipe.zones["transition_width"], "organic_noise_amp": recipe.zones["organic_noise_amp"], "items": [dict(z) for z in recipe.zones["items"]]} if recipe.zones else None), "neural_detail": nd_out, "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose}, "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac), "physical": phys, "optics": opt}
+    ntc_out: dict[str, Any] | None = None
+    if recipe.ntc_material:
+        nw = resolve_zone_nnet(b_arch, recipe.ntc_material["weights"])
+        if not nw: raise ValueError("ntc_material() requires a valid .nnet path")
+        ntc_out = {"weights": nw, "uv_scale": float(recipe.ntc_material.get("uv_scale", 1.0)), "format": "anet_ntc_v1"}
+    effective_loose = round(pt["loose_grain"] * (1.0 - 0.85 * w["wetness"]), 6); is_deformable = d["regime"] != "rigid" and d["plasticity"] > 0.0 and d["max_indent_mm"] > 0.0
+    contract = {"schema": "bob.material_dynamic_contract.v1", "name": recipe.name, "base": dict(recipe.base), "overlay": dict(recipe.overlay) if recipe.overlay else None, "zones": ({"transition_width": recipe.zones["transition_width"], "organic_noise_amp": recipe.zones["organic_noise_amp"], "items": [dict(z) for z in recipe.zones["items"]]} if recipe.zones else None), "neural_detail": nd_out, "ntc_material": ntc_out, "weather": dict(w), "deform": dict(d), "particles": {**pt, "effective_loose": effective_loose}, "cloth": {**cl, "active": is_cloth}, "eco": dict(ec), "env": dict(recipe.env), "acoustic": dict(ac), "physical": phys, "optics": opt}
     sink_30, _ = compute_sinkage_mm(contract, 30.0, 220.0, 1.35); sink_110, rim_110 = compute_sinkage_mm(contract, 110.0, 220.0, 1.35)
     z_arches = [z["archetype"] for z in recipe.zones["items"]] if recipe.zones else [b_arch]
     h_min = min(ARCHETYPES[a]["h_min"] for a in z_arches) - (d["max_indent_mm"] if is_deformable else 0.0)
@@ -411,12 +416,10 @@ def emit_slang_wrapper(recipe: MatPipeRecipe, contract: dict[str, Any]) -> str:
                   "    m.albedo = ws.albedo; m.roughness = ws.roughness; m.ao = ws.ao;"]
     lines += [f"    m.porosity = {w['porosity']:.4f}f;", "    return mk_clamp_pbr(m);", "}"]
     return "\n".join(lines) + "\n"
-
 def write_wrapper_files(recipe: MatPipeRecipe, contract: dict[str, Any], slang_path: Path) -> None:
     slang_path.parent.mkdir(parents=True, exist_ok=True); slang_path.write_text(emit_slang_wrapper(recipe, contract), encoding="utf-8")
     arches = {recipe.base["archetype"], *([recipe.overlay["archetype"]] if recipe.overlay else []), *([z["archetype"] for z in recipe.zones["items"]] if recipe.zones else [])}
     if "forest_floor_leaf_litter" in arches: (slang_path.parent / "mp_ff_bridge.slang").write_text(FF_BRIDGE_SLANG, encoding="utf-8")
-
 def render_recipe(recipe_path: Path, out_dir: Path, skip_vps: bool = True, stamp_override: str | None = None) -> dict[str, Any]:
     t0 = time.perf_counter(); recipe = parse_mat_pipe(recipe_path.read_text(encoding="utf-8"))
     if stamp_override is not None: recipe.deform["stamp"] = stamp_override
@@ -427,17 +430,15 @@ def render_recipe(recipe_path: Path, out_dir: Path, skip_vps: bool = True, stamp
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0: raise RuntimeError(f"mat_bench.py failed for {recipe.name}:\n{r.stderr}\n{r.stdout}")
     bench = json.loads(r.stdout); bench.update({"recipe": recipe.name, "total_wall_time_s": round(time.perf_counter() - t0, 3), "contract_path": str(contract_path), "wrapper_slang_path": str(slang_path), "derived": contract["derived"]}); return bench
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Bob .mat.pipe Industrial Compiler"); sub = ap.add_subparsers(dest="cmd", required=True)
-    for cname, extra in (("contract", ("--out", False)), ("emit", ("--out", True)), ("render", ("--out", True))):
-        sp = sub.add_parser(cname); sp.add_argument("recipe", type=Path); sp.add_argument(extra[0], type=Path, default=None, required=extra[1])
-        if cname == "render": sp.add_argument("--with-vps", action="store_true"); sp.add_argument("--stamp", type=str, default=None)
+    for fn_a in ("contract", "emit", "render"):
+        sp = sub.add_parser(fn_a); sp.add_argument("recipe", type=Path); sp.add_argument("--out", type=Path, default=None, required=(fn_a != "contract"))
+        if fn_a == "render": sp.add_argument("--with-vps", action="store_true"); sp.add_argument("--stamp", type=str, default=None)
     sub.add_parser("validate").add_argument("target", type=Path); args = ap.parse_args(argv)
     if args.cmd == "contract":
         txt = json.dumps(validate_recipe(parse_mat_pipe(args.recipe.read_text(encoding="utf-8"))), indent=2) + "\n"
-        if args.out: args.out.parent.mkdir(parents=True, exist_ok=True); args.out.write_text(txt, encoding="utf-8")
-        else: print(txt, end="")
+        args.out.parent.mkdir(parents=True, exist_ok=True) if args.out else None; (args.out.write_text(txt, encoding="utf-8") if args.out else print(txt, end=""))
     elif args.cmd == "emit": rec = parse_mat_pipe(args.recipe.read_text(encoding="utf-8")); write_wrapper_files(rec, validate_recipe(rec), args.out)
     elif args.cmd == "render": print(json.dumps(render_recipe(args.recipe, args.out, skip_vps=not args.with_vps, stamp_override=args.stamp), indent=2))
     elif args.cmd == "validate":
