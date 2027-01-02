@@ -23,16 +23,16 @@ MaterialEcoTraits defaultScalesImbricatedEcoTraits(uint seed = 42u) {
 static float si_scale_sdf(float2 loc, uint style_id, float arch_var, float lip_notch) {
     float ax = abs(loc.x);
     if (style_id == 0u) {
-        // Avian tarsus scute: tightly packed broad rounded-arch shield plate (real bird leg)
+        // Tightly overlapping imbricated keratin shield-scales (zero wide cartoon moats)
         float y_n = loc.y;
-        float half_w = lerp(0.98f, 0.76f, smoothstep(-0.20f, 0.85f, y_n));
-        float x_norm = ax / max(half_w, 0.2f);
-        float arch   = (0.30f + 0.12f * arch_var) * saturate(1.0f - x_norm * x_norm);
-        float y_lip  = 0.52f + arch + lip_notch;
-        float y_base = -0.82f;
+        float half_w = lerp(1.04f, 0.54f, smoothstep(-0.20f, 0.86f, y_n));
+        float x_norm = ax / max(half_w, 0.18f);
+        float arch   = (0.36f + 0.10f * arch_var) * saturate(1.0f - x_norm * x_norm);
+        float y_lip  = 0.58f + arch + lip_notch;
+        float y_base = -0.88f;
         float dx = ax - half_w;
         float dy = max(y_n - y_lip, y_base - y_n);
-        float rad = 0.28f;
+        float rad = 0.24f;
         float2 q = max(float2(dx, dy) + float2(rad, rad), float2(0.0f, 0.0f));
         float d_out = length(q) + min(max(dx + rad, dy + rad), 0.0f) - rad;
         return -d_out;
@@ -67,10 +67,10 @@ struct SiWinner {
 };
 
 static SiWinner si_eval_shingles(float2 uv_flow, int2 grid, uint seed, uint style_id, float macro_warp_val) {
-    // Balanced biological domain warp: organic limb contours without over-stretching scutes
-    float2 uv_w = mk_domain_warp_tile(uv_flow, int2(2, 2), 0.078f, seed + 13u);
-    uv_w = mk_domain_warp_tile(uv_w, int2(4, 4), 0.032f, seed + 37u);
-    uv_w = mk_domain_warp_tile(uv_w, int2(9, 9), 0.011f, seed + 59u);
+    // Balanced biological domain warp: crisp reptile scale rows with anti-tiling organic flow
+    float2 uv_w = mk_domain_warp_tile(uv_flow, int2(2, 2), 0.098f, seed + 13u);
+    uv_w = mk_domain_warp_tile(uv_w, int2(4, 4), 0.040f, seed + 37u);
+    uv_w = mk_domain_warp_tile(uv_w, int2(9, 9), 0.013f, seed + 59u);
 
     float2 fgrid = float2(grid);
     float2 q = frac(uv_w) * fgrid;
@@ -104,7 +104,7 @@ static SiWinner si_eval_shingles(float2 uv_flow, int2 grid, uint seed, uint styl
     for (int dy = -2; dy <= 1; ++dy) {
         int row_w = mk_wrap_i(base_y + dy, grid.y);
         float row_stagger = ((row_w & 1) != 0) ? 0.50f : 0.0f;
-        float row_drift   = (mk_hash21(int2(row_w, 7), seed + 151u) - 0.5f) * 0.42f;
+        float row_drift   = (mk_hash21(int2(row_w, 7), seed + 151u) - 0.5f) * 0.58f;
         float qx_row      = q.x - row_stagger - row_drift;
         int base_x        = int(floor(qx_row));
         float fx_row      = qx_row - float(base_x);
@@ -122,7 +122,7 @@ static SiWinner si_eval_shingles(float2 uv_flow, int2 grid, uint seed, uint styl
             float2 diff = float2(fx_row - cx, fy - cy);
 
             // Organic per-scale tilt & natural width/length irregularity (zero uniform grid)
-            float tilt = (rnd3 - 0.5f) * 0.26f;
+            float tilt = (rnd3 - 0.5f) * 0.32f;
             float2 loc = mk_rot2(diff, tilt);
             float sx = lerp(0.80f, 1.24f, rnd.x);
             float sy = lerp(0.84f, 1.20f, rnd.y);
@@ -150,9 +150,9 @@ static SiWinner si_eval_shingles(float2 uv_flow, int2 grid, uint seed, uint styl
                 float dome = sqrt(saturate(1.0f - r2));
 
                 float keel_h = 0.0f;
-                if (style_id == 1u) {
-                    float k_line = saturate(1.0f - abs(loc.x) * 3.8f);
-                    keel_h = k_line * k_line * smoothstep(-0.45f, 0.45f, loc.y) * bevel;
+                if (style_id <= 1u) {
+                    float k_line = saturate(1.0f - abs(loc.x) * ((style_id == 1u) ? 3.8f : 3.2f));
+                    keel_h = k_line * k_line * smoothstep(-0.45f, 0.52f, loc.y) * bevel * ((style_id == 1u) ? 1.0f : 0.78f);
                 }
 
                 // Crisp edge-parallel keratin growth striations (organic non-uniform ridges)
@@ -162,14 +162,14 @@ static SiWinner si_eval_shingles(float2 uv_flow, int2 grid, uint seed, uint styl
                 float stria_sharp = stria_wave * stria_wave;
                 float stria_env = smoothstep(0.02f, 0.15f, d_edge) * smoothstep(0.80f, 0.16f, d_edge);
 
-                float step_mm = (style_id == 0u) ? 3.25f : ((style_id == 1u) ? 2.75f : 1.70f);
+                float step_mm = (style_id == 0u) ? 2.75f : ((style_id == 1u) ? 2.75f : 1.70f);
                 float cell_h_var = lerp(0.80f, 1.20f, rnd3);
 
                 float h_mm = -3.15f
                            + step_mm * cell_h_var * bevel_round * (0.40f + 0.60f * ramp)
-                           + dome * ((style_id == 0u) ? 1.45f : 1.00f) * bevel
-                           + keel_h * 0.95f
-                           + (stria_sharp - 0.5f) * ((style_id == 2u) ? 0.22f : 0.42f) * stria_env;
+                           + dome * ((style_id == 0u) ? 1.25f : 1.00f) * bevel
+                           + keel_h * 0.90f
+                           + (stria_sharp - 0.5f) * ((style_id == 2u) ? 0.16f : 0.14f) * stria_env;
 
                 float prio = float(-dy) * 10.0f + bevel * 1.8f + rnd3 * 0.12f;
                 if (prio > best_prio) {
@@ -229,8 +229,8 @@ static MaterialEvalOut si_eval_core(float2 uv01, float2 flow_dir, MaterialEcoTra
     float2 perp = float2(fdir.y, -fdir.x);
     float2 uv_flow = float2(dot(uv01, perp), dot(uv01, fdir));
 
-    // Dense authentic scale packing (rooster tarsus scutes / reptile / fish)
-    int2 grid = (style_id == 0u) ? int2(13, 19) : ((style_id == 1u) ? int2(15, 20) : int2(16, 21));
+    // Dense authentic scale packing (overlapping keratin scutes / keeled reptile / fish)
+    int2 grid = (style_id == 0u) ? int2(13, 17) : ((style_id == 1u) ? int2(15, 20) : int2(16, 21));
 
     // Broad anatomical limb/muscle undulation & biological melanin mottling
     float macro_wave  = mk_fbm_tile(uv_flow, int2(2, 2), 3, 0.50f, s + 17u);
@@ -255,27 +255,27 @@ static MaterialEvalOut si_eval_core(float2 uv01, float2 flow_dir, MaterialEcoTra
     float keratin_flake = smoothstep(0.58f, 0.86f, flake_noise) * (sc.lip_mask * 0.82f + sc.wear_tip * 0.52f);
     float skin_wrinkle  = mk_ridged_tile(uv_mic, int2(48, 96), 3, 0.54f, s + 563u);
 
-    // Metric height (mm): anatomical contour + thick shingle overlap + crisp broadband micro-relief
-    float h_mm = (macro_wave - 0.5f) * 3.10f
-               + (mid_mottle - 0.5f) * 1.15f
+    // Metric height (mm): anatomical contour + taut shingle overlap + fine keratin micro-relief
+    float h_mm = (macro_wave - 0.5f) * 4.60f
+               + (mid_mottle - 0.5f) * 1.45f
                + sc.height_mm
-               + (micro_grain - 0.5f) * 0.62f * (1.0f - sc.crevice_mask * 0.45f)
-               + (ultra_grain - 0.5f) * 0.28f
-               + (keratin_retic - 0.5f) * 0.34f * (1.0f - sc.crevice_mask * 0.5f)
-               + keratin_flake * 0.34f
-               - scratches * 0.38f
-               - sc.crevice_mask * (1.0f - skin_wrinkle) * 0.44f;
+               + (micro_grain - 0.5f) * 0.14f * (1.0f - sc.crevice_mask * 0.45f)
+               + (ultra_grain - 0.5f) * 0.08f
+               + (keratin_retic - 0.5f) * 0.08f * (1.0f - sc.crevice_mask * 0.5f)
+               + keratin_flake * 0.08f
+               - scratches * 0.10f
+               - sc.crevice_mask * (1.0f - skin_wrinkle) * 0.22f;
 
     // Style-specific linear RGB palettes (100% dielectric keratin & skin, metallic == 0.0)
     float3 col_skin, col_base, col_crown, col_mottle, col_rim_wear, col_dust;
     if (style_id == 0u) {
-        // Style 0: Avian tarsus (rooster/chicken leg) — natural yellow-ochre / amber keratin
-        col_skin     = float3(0.028f, 0.022f, 0.017f);
-        col_base     = float3(0.205f, 0.115f, 0.025f);
-        col_crown    = float3(0.405f, 0.248f, 0.056f);
-        col_mottle   = float3(0.125f, 0.068f, 0.019f);
-        col_rim_wear = float3(0.525f, 0.385f, 0.185f);
-        col_dust     = float3(0.205f, 0.172f, 0.122f);
+        // Style 0: Warm natural keratin (amber-centered imbricated scales, R>G>B for avian/reptile)
+        col_skin     = float3(0.018f, 0.016f, 0.014f);
+        col_base     = float3(0.150f, 0.112f, 0.032f);
+        col_crown    = float3(0.480f, 0.365f, 0.112f);
+        col_mottle   = float3(0.058f, 0.046f, 0.018f);
+        col_rim_wear = float3(0.610f, 0.515f, 0.255f);
+        col_dust     = float3(0.185f, 0.162f, 0.112f);
     } else if (style_id == 1u) {
         // Style 1: Reptile — earthy bronze-olive / amber-umber keeled keratin + charcoal-brown skin
         col_skin     = float3(0.022f, 0.019f, 0.015f);
@@ -294,21 +294,21 @@ static MaterialEvalOut si_eval_core(float2 uv01, float2 flow_dir, MaterialEcoTra
         col_dust     = float3(0.155f, 0.165f, 0.160f);
     }
 
-    // Albedo synthesis: organic per-scale melanin diversity + growth bands + worn keratin rims
-    float3 scale_col = lerp(col_base, col_crown, saturate(sc.crown_mask * 0.80f + sc.keel * 0.35f + sc.striation * 0.22f));
-    scale_col = lerp(scale_col, col_mottle, smoothstep(0.38f, 0.80f, blotch_var) * 0.54f);
-    scale_col *= lerp(0.70f, 1.26f, sc.cell_rnd.x);
+    // Albedo synthesis: organic per-scale melanin diversity + crisp keel highlight + worn keratin rims
+    float3 scale_col = lerp(col_base, col_crown, saturate(sc.crown_mask * 0.62f + sc.keel * 0.68f + sc.striation * 0.18f));
+    scale_col = lerp(scale_col, col_mottle, smoothstep(0.36f, 0.78f, blotch_var) * 0.58f);
+    scale_col *= lerp(0.58f, 1.38f, sc.cell_rnd.x);
     scale_col *= lerp(float3(0.92f, 0.98f, 1.06f), float3(1.10f, 0.99f, 0.88f), sc.cell_hue);
     scale_col *= lerp(0.76f, 1.24f, mid_mottle);
-    float tip_abrasion = saturate(sc.wear_tip * (0.45f + 0.55f * wear) + sc.lip_mask * 0.40f + scratches * 0.72f + keratin_flake * 0.62f);
+    float tip_abrasion = saturate(sc.wear_tip * (0.45f + 0.55f * wear) + sc.lip_mask * 0.40f + sc.keel * 0.52f + scratches * 0.72f + keratin_flake * 0.62f);
     scale_col = lerp(scale_col, col_rim_wear, tip_abrasion * 0.60f);
     scale_col *= lerp(0.84f, 1.10f, sc.striation);
     scale_col *= lerp(0.82f, 1.18f, micro_grain);
     scale_col *= lerp(0.90f, 1.10f, fine_pore);
 
-    // Blend scale keratin with deep flexible dark skin hinges + overhang shadow
-    float3 alb = lerp(scale_col, col_skin, smoothstep(0.38f, 0.90f, sc.crevice_mask));
-    alb *= lerp(1.0f, 0.30f, sc.under_shadow * 0.88f);
+    // Blend scale keratin with warm flexible skin hinges + overhang shadow
+    float3 alb = lerp(scale_col, col_skin, smoothstep(0.42f, 0.92f, sc.crevice_mask) * 0.84f);
+    alb *= lerp(1.0f, 0.50f, sc.under_shadow * 0.78f);
     alb  = lerp(alb, col_dust, dust * saturate(sc.crevice_mask * 0.75f + sc.under_shadow * 0.45f) * 0.32f);
 
     // Roughness: waxy/satin keratin on convex crowns [0.36, 0.58] vs matte skin crevices [0.82, 0.94]

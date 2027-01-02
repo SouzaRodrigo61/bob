@@ -51,10 +51,10 @@ struct FsScaleHit {
 
 // Thin, crisp, overlapping circular/cycloid scale discs with natural biological curvature.
 static FsScaleHit fs_eval_cycloids(float2 uv_flow, int2 grid, uint seed) {
-    // Organic biological flank curvature (dense 36x48 cycloid scales, zero AI pinching)
-    float2 uv_w = mk_domain_warp_tile(uv_flow, int2(2, 2), 0.086f, seed + 11u);
-    uv_w = mk_domain_warp_tile(uv_w, int2(5, 5), 0.032f, seed + 29u);
-    uv_w = mk_domain_warp_tile(uv_w, int2(11, 11), 0.011f, seed + 47u);
+    // Gentle biological flank curvature (clean parallel cycloid scale rows, zero fingerprint swirling)
+    float2 uv_w = mk_domain_warp_tile(uv_flow, int2(2, 2), 0.056f, seed + 11u);
+    uv_w = mk_domain_warp_tile(uv_w, int2(5, 5), 0.022f, seed + 29u);
+    uv_w = mk_domain_warp_tile(uv_w, int2(11, 11), 0.008f, seed + 47u);
 
     float2 fgrid = float2(grid);
     float2 q = frac(uv_w) * fgrid;
@@ -197,11 +197,11 @@ static float fs_melanin_spots(float2 uv_flow, float dorsal_mask, uint seed) {
             int2 cell = mk_wrap_step1_i2(base + int2(dx, dy), per);
             float2 rnd  = mk_hash22(cell, seed + 431u);
             float  rnd3 = mk_hash21(cell, seed + 467u);
-            if (rnd3 > prob * 0.48f) continue;
+            if (rnd3 > prob * 0.72f) continue;
             float2 ctr = float2(float(dx), float(dy)) + lerp(float2(0.18f, 0.18f), float2(0.82f, 0.82f), rnd);
             float2 d = mk_rot2(f - ctr, rnd.x * MK_TAU);
-            d.x *= lerp(0.78f, 1.28f, rnd.y);
-            float rad = lerp(0.10f, 0.19f, rnd.y);
+            d.x *= lerp(0.75f, 1.32f, rnd.y);
+            float rad = lerp(0.18f, 0.32f, rnd.y);
             float g = exp2(-dot(d, d) / max(rad * rad * 0.50f, 1e-4f));
             acc = max(acc, smoothstep(0.16f, 0.72f, g));
         }
@@ -220,32 +220,32 @@ static MaterialEvalOut fs_eval_core(float2 uv01, float2 flow_dir, float iridesce
     float2 perp = float2(fdir.y, -fdir.x);
     float2 uv_flow = float2(dot(uv01, perp), dot(uv01, fdir));
 
-    // Dense crisp cycloid scale discs (steelhead trout / salmon flank, ~36-48 scales/frame)
+    // Dense crisp cycloid scale discs (steelhead trout / salmon flank)
     FsScaleHit sc = fs_eval_cycloids(uv_flow, int2(36, 48), s);
 
     // Rich broadband biological dermis mottling & wet mucus micro-detail
     float body_wave   = mk_fbm_tile(uv_flow, int2(2, 2), 4, 0.54f, s + 313u);
-    float flank_var   = mk_fbm_tile(uv_flow, int2(4, 4), 4, 0.58f, s + 331u);
+    float flank_var   = mk_fbm_tile(uv_flow, int2(3, 3), 4, 0.56f, s + 331u);
     float dermis_gran = mk_fbm_tile(uv_flow, int2(32, 32), 4, 0.60f, s + 349u);
     float mucus_film  = mk_fbm_tile(uv_flow, int2(14, 14), 3, 0.56f, s + 367u);
     float micro_sheen = mk_fbm_tile(uv_flow, int2(88, 88), 3, 0.56f, s + 379u);
 
     // Organic broadband trout flank zones (zero pure sine-wave FFT spike!)
-    float zone_n    = mk_fbm_tile(uv_flow, int2(2, 2), 4, 0.55f, s + 281u);
-    float zone_n2   = mk_fbm_tile(uv_flow + float2(0.41f, 0.23f), int2(3, 3), 4, 0.54f, s + 293u);
-    float rose_band = smoothstep(0.36f, 0.66f, zone_n) * smoothstep(0.84f, 0.52f, zone_n);
-    float dorsal_z  = smoothstep(0.48f, 0.78f, zone_n2);
-    float silver_z  = saturate(1.0f - dorsal_z * 0.65f - rose_band * 0.55f);
+    float zone_n    = mk_fbm_tile(uv_flow, int2(1, 1), 4, 0.55f, s + 281u);
+    float zone_n2   = mk_fbm_tile(uv_flow + float2(0.41f, 0.23f), int2(2, 2), 4, 0.54f, s + 293u);
+    float rose_band = smoothstep(0.30f, 0.64f, zone_n) * smoothstep(0.90f, 0.56f, zone_n);
+    float dorsal_z  = smoothstep(0.52f, 0.82f, zone_n2);
+    float silver_z  = saturate(1.0f - dorsal_z * 0.62f - rose_band * 0.54f);
 
-    // Deep biological trout chromatophore palette (rich dynamic range matching ref_fish_scales.jpg)
-    float3 col_silver_cyan = float3(0.14f, 0.25f, 0.38f), col_rose_lateral = float3(0.34f, 0.058f, 0.055f);
-    float3 col_olive_dorsal = float3(0.024f, 0.034f, 0.016f), col_pearl_glint = float3(0.95f, 0.98f, 1.00f);
-    float3 col_melanin = float3(0.015f, 0.015f, 0.017f);
+    // Warm pearlescent rainbow trout palette (matching ref_fish_scales_clean.jpg)
+    float3 col_silver_cyan = float3(0.30f, 0.32f, 0.30f), col_rose_lateral = float3(0.68f, 0.16f, 0.14f);
+    float3 col_olive_dorsal = float3(0.085f, 0.100f, 0.048f), col_pearl_glint = float3(0.96f, 0.96f, 0.96f);
+    float3 col_melanin = float3(0.010f, 0.009f, 0.009f);
 
-    float w_silv = 0.08f + 1.10f * silver_z, w_rose = 1.25f * rose_band, w_dors = 1.65f * dorsal_z;
+    float w_silv = 0.08f + 1.15f * silver_z, w_rose = 2.15f * rose_band, w_dors = 1.15f * dorsal_z;
     float3 base_col = (col_silver_cyan * w_silv + col_rose_lateral * w_rose + col_olive_dorsal * w_dors)
                     / max(w_silv + w_rose + w_dors, 1e-4f);
-    base_col *= lerp(0.26f, 1.88f, flank_var);
+    base_col *= lerp(0.28f, 1.82f, flank_var);
     base_col *= lerp(0.74f, 1.28f, dermis_gran);
 
     // View-dependent guanine structural iridescence + selective bright pearlescent scale glints
@@ -265,12 +265,12 @@ static MaterialEvalOut fs_eval_core(float2 uv01, float2 flow_dir, float iridesce
     float3 sss_tint = lerp(float3(0.75f, 0.88f, 0.96f), float3(0.95f, 0.48f, 0.46f), saturate(rose_band * 0.85f + 0.22f));
     alb = lerp(alb, sss_tint * 0.74f, sc.rim_glint * 0.38f);
 
-    // Delicate crescent self-shadowing beneath overhanging scale rim (organic depth)
-    alb *= lerp(1.0f, 0.58f, sc.crescent_sh * 0.78f);
+    // Delicate crescent self-shadowing beneath overhanging scale rim (translucent fish skin)
+    alb *= lerp(1.0f, 0.64f, sc.crescent_sh * 0.74f);
 
     // Organic dark melanin speckles (seen beneath translucent wet mucus film)
-    float spot = fs_melanin_spots(uv_flow, saturate(dorsal_z * 0.95f + rose_band * 0.40f), s);
-    alb = lerp(alb, col_melanin, spot * 0.90f);
+    float spot = fs_melanin_spots(uv_flow, saturate(dorsal_z * 0.95f + rose_band * 0.45f), s);
+    alb = lerp(alb, col_melanin, spot * 0.98f);
 
     // Metric height (mm): delicate 0.45-0.80 mm scale step + organic curved flank contour + wet micro-relief
     float h_mm = (body_wave - 0.5f) * 2.15f
