@@ -64,7 +64,7 @@ def _load_contract(rel_path: str) -> dict:
 
 class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
     def test_catalog_structure_and_file_sizes(self) -> None:
-        expected = {"biomes": 17, "rooms": 12, "wearables": 8, "fauna": 20, "world": 5}
+        expected = {"biomes": 18, "rooms": 12, "wearables": 8, "fauna": 20, "world": 5}
         total = 0
         for sub, count in expected.items():
             d = CATALOG_DIR / sub
@@ -75,7 +75,7 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
             for f in files:
                 self.assertLess(f.stat().st_size, 1024, f"{f.name} exceeds 1 KB")
             total += len(files)
-        self.assertEqual(total, 62)
+        self.assertEqual(total, 63)
 
     def test_all_31_archetypes_registered_and_resolved(self) -> None:
         materials_dir = SURFACE_POC_DIR / "materials"
@@ -95,7 +95,7 @@ class TestMatPipeCatalogAndBekkerWong(unittest.TestCase):
 
     def test_all_56_recipes_parse_validate_physical_and_emit(self) -> None:
         files = sorted(CATALOG_DIR.rglob("*.mat.pipe"))
-        self.assertEqual(len(files), 62)
+        self.assertEqual(len(files), 63)
         seen: set[str] = set()
         covered_archetypes: set[str] = set()
         for f in files:
