@@ -24,7 +24,7 @@ for p in (str(MAT_NEURAL_DIR), str(MAT_PIPE_DIR)):
 
 import mat_pipe  # noqa: E402
 import nnet_format as nf  # noqa: E402
-import train_mat_detail as tmd  # noqa: E402
+import mat_nnet_dataset as mnd  # noqa: E402
 
 SLANG_TIMEOUT_S = 30
 
@@ -145,7 +145,7 @@ class TestDegrau4MammalSkin(unittest.TestCase):
                 continue
             with self.subTest(archetype=spec["name"]), tempfile.TemporaryDirectory(prefix="bob-d4b-qat-") as td:
                 outp = Path(td) / f"{spec['name']}.nnet"
-                info = tmd.train_mat_nnet(
+                info = mnd.train_mat_nnet(
                     spec["name"], spec["ref"], outp, recipe_path=spec["recipe"],
                     grid_n=16, steps=20, seed=17, loop_k=3,
                 )

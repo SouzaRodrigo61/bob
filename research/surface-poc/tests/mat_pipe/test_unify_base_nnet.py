@@ -21,7 +21,7 @@ for p in (str(MAT_NEURAL_DIR), str(MAT_PIPE_DIR)):
 
 import mat_pipe  # noqa: E402
 import nnet_format as nf  # noqa: E402
-import train_mat_detail as tmd  # noqa: E402
+import mat_nnet_dataset as mnd  # noqa: E402
 
 ONDA5A_TARGETS = [
     {
@@ -103,7 +103,7 @@ class TestUnifyBaseNnet(unittest.TestCase):
                 continue
             with self.subTest(archetype=spec["archetype"]), tempfile.TemporaryDirectory(prefix="bob-o5a-qat-") as td:
                 outp = Path(td) / f"{spec['archetype']}.nnet"
-                info = tmd.train_mat_nnet(
+                info = mnd.train_mat_nnet(
                     spec["archetype"],
                     spec["ref"],
                     outp,

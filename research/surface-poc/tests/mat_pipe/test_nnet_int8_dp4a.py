@@ -25,7 +25,7 @@ for p in (str(MAT_NEURAL_DIR), str(MAT_PIPE_DIR)):
 
 import mat_pipe  # noqa: E402
 import nnet_format as nf  # noqa: E402
-import train_mat_detail as tmd  # noqa: E402
+import mat_nnet_dataset as mnd  # noqa: E402
 
 
 class _UInt3(ctypes.Structure):
@@ -85,7 +85,7 @@ class TestNnetInt8Dp4a(unittest.TestCase):
         self.assertIn("dot4add_i8packed", src)
         self.assertLessEqual(len(src.splitlines()), 320)
         self.assertLessEqual(len((MAT_NEURAL_DIR / "nnet_format.py").read_text(encoding="utf-8").splitlines()), 280)
-        for f in (MAT_NEURAL_DIR / "train_mat_detail.py", MAT_PIPE_DIR / "mat_pipe.py", MAT_PIPE_DIR / "mat_cook.py"):
+        for f in (MAT_NEURAL_DIR / "mat_nnet_train.cpp", MAT_NEURAL_DIR / "mat_nnet_dataset.py", MAT_PIPE_DIR / "mat_pipe.py", MAT_PIPE_DIR / "mat_cook.py"):
             self.assertLessEqual(len(f.read_text(encoding="utf-8").splitlines()), 450, f"{f.name} > 450 LOC")
         self.assertEqual(list(MAT_NEURAL_DIR.rglob("*.png")), [])
 
@@ -200,7 +200,7 @@ class TestNnetInt8Dp4a(unittest.TestCase):
         if ref.is_file():
             with tempfile.TemporaryDirectory(prefix="bob-nnet-train-") as td:
                 outp = Path(td) / "smoke.nnet"
-                info = tmd.train_mat_nnet("wood", ref, outp, grid_n=16, steps=20, seed=11, loop_k=2)
+                info = mnd.train_mat_nnet("wood", ref, outp, grid_n=16, steps=20, seed=11, loop_k=2)
                 self.assertTrue(outp.is_file())
                 self.assertLessEqual(info["bytes"], 16384)
                 self.assertLessEqual(info["quant_rmse_vs_fp32"], 0.01)
