@@ -69,17 +69,16 @@ static MaterialEvalOut aft_eval_core(float2 uv01, float2 flow_dir, uint style_id
         ? frac(uv01)
         : frac(float2(uv01.x * dir.y - uv01.y * dir.x, uv01.x * dir.x + uv01.y * dir.y));
 
-    // Two adjacent stiff remiges across tile U (each spans 0.50 -> full V-chevron in closeup)
-    float2 uv_warp = mk_domain_warp_tile(uv_f, int2(2, 2), 0.012f, seed + 29u);
-    float  u_scaled = uv_warp.x * 2.0f;
-    int    f_col_id = mk_wrap_i(int(floor(u_scaled)), 2);
-    float  u_cell   = frac(u_scaled);
+    // Single broad stiff remex across tile U (straight natural rachis, zero wavy-worm artifacts)
+    float2 uv_warp = mk_domain_warp_tile(uv_f, int2(2, 2), 0.005f, seed + 29u);
+    int    f_col_id = 0;
+    float  u_cell   = frac(uv_f.x);
 
-    float2 s_rnd = mk_hash22(int2(13 + f_col_id * 17, 37), seed + 17u);
-    float  v_w   = frac(uv_warp.y + s_rnd.x);
+    float2 s_rnd = mk_hash22(int2(13, 37), seed + 17u);
+    float  v_w   = frac(uv_warp.y + s_rnd.x * 0.25f);
 
-    // Slightly off-center keratin rachis per feather (left vane 0.468, right vane 0.532)
-    float u_rachis = 0.468f + (s_rnd.y - 0.5f) * 0.022f + 0.009f * sin(uv_f.y * MK_TAU + s_rnd.x * MK_TAU);
+    // Crisp straight-yet-natural keratin rachis (subtle 0.002 bow, zero sinusoidal wobble)
+    float u_rachis = 0.482f + 0.0025f * sin(uv_f.y * MK_TAU + s_rnd.x * MK_TAU);
     float du   = u_cell - u_rachis;
     float side = (du >= 0.0f) ? 1.0f : -1.0f;
     float au   = abs(du);
@@ -98,13 +97,14 @@ static MaterialEvalOut aft_eval_core(float2 uv01, float2 flow_dir, uint style_id
     float root_noise  = mk_fbm_tile(uv_f, int2(16, 36), 3, 0.58f, seed + 61u);
     float root_blotch = root_zone * smoothstep(0.22f, 0.72f, root_noise);
 
-    // Ultra-fine silky 0.15-0.25mm straight stiff diagonal barbs (2.6x denser, gentle organic jitter!)
-    // ny_barbs is an exact multiple of 4 (196 / 224) -> ZERO horizontal wrap seam!
-    float ny_barbs = is_sickle ? 224.0f : 196.0f;
-    float nx_barbs = (side < 0.0f) ? (is_sickle ? 144.0f : 126.0f) : (is_sickle ? 128.0f : 110.0f);
-    float phase_warp = (mk_fbm_tile(uv_f, int2(2, 2), 3, 0.54f, seed + 83u) - 0.5f) * 4.20f
-                     + (mk_fbm_tile(uv_f, int2(5, 5), 2, 0.54f, seed + 97u) - 0.5f) * 1.90f;
-    float gentle_arc = 2.60f * sin(au * MK_PI * 1.80f);
+    // Ultra-fine silky 0.15-0.25mm straight stiff diagonal barbs (high DSLR frequency + organic warp)
+    // ny_barbs is an exact multiple of 4 (320 / 336) -> ZERO horizontal wrap seam!
+    float ny_barbs = is_sickle ? 336.0f : 320.0f;
+    float nx_barbs = (side < 0.0f) ? (is_sickle ? 216.0f : 204.0f) : (is_sickle ? 192.0f : 180.0f);
+    float phase_warp = (mk_fbm_tile(uv_f, int2(2, 2), 3, 0.54f, seed + 83u) - 0.5f) * 18.50f
+                     + (mk_fbm_tile(uv_f, int2(5, 5), 2, 0.54f, seed + 97u) - 0.5f) * 7.20f
+                     + (mk_fbm_tile(uv_f, int2(11, 13), 2, 0.52f, seed + 113u) - 0.5f) * 2.40f;
+    float gentle_arc = 5.40f * sin(au * MK_PI * 1.75f);
     float barb_coord = ny_barbs * v_w - nx_barbs * au + gentle_arc + phase_warp;
 
     int   n_int    = int(ny_barbs);
@@ -165,7 +165,7 @@ static MaterialEvalOut aft_eval_core(float2 uv01, float2 flow_dir, uint style_id
                       + (cl_rnd - 0.5f) * 0.24f
                       - root_zone * 0.62f
                       - split_notch * 1.65f;
-    float rachis_h_mm = 0.48f + rachis_arch * 0.96f - ventral_grv * 0.52f;
+    float rachis_h_mm = 0.28f + rachis_arch * 0.56f - ventral_grv * 0.34f;
     float height_mm   = lerp(vane_h_mm, rachis_h_mm, rachis_mask) + macro_undul;
     height_mm = clamp(height_mm, -6.5f, 6.5f);
 
@@ -180,8 +180,8 @@ static MaterialEvalOut aft_eval_core(float2 uv01, float2 flow_dir, uint style_id
 
     if (!is_sickle) {
         // MODE 0: Adult Hen / Barred Flight Feather (warm russet-tan & dark barred melanin)
-        float band_warp  = (mk_fbm_tile(uv_f, int2(3, 4), 3, 0.56f, seed + 307u) - 0.5f) * 0.48f
-                         + (mk_fbm_tile(uv_f, int2(9, 11), 3, 0.58f, seed + 353u) - 0.5f) * 0.26f;
+        float band_warp  = (mk_fbm_tile(uv_f, int2(3, 4), 3, 0.56f, seed + 307u) - 0.5f) * 0.82f
+                         + (mk_fbm_tile(uv_f, int2(9, 11), 3, 0.58f, seed + 353u) - 0.5f) * 0.36f;
         float barb_bleed = (b_rnd0 - 0.5f) * 0.36f + (cl_rnd - 0.5f) * 0.22f;
         float bar_phase  = v_w * 3.0f + au * ((side > 0.0f) ? 0.55f : 0.72f) + band_warp + barb_bleed;
         float bar_wave   = 0.5f + 0.5f * cos(bar_phase * MK_TAU);

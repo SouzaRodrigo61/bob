@@ -103,13 +103,13 @@ static DpTuftLayerOut dp_eval_tuft_layer(
             float side   = abs(lx) / max(w_prof, 0.05f);
             if (side > 1.24f) continue;
 
-            // Frequency-chirped splayed chevron barbules (soft gossamer ridges, no black grooves)
+            // Soft gossamer splayed barbules blended into silky underdown (zero harsh zebra striping!)
             float bf_i = barb_freq * lerp(0.68f, 1.42f, r_a) * (1.0f + 0.25f * side);
-            float b_coord = abs(lx) * bf_i - t * (bf_i * 0.44f) + phase_jitter * 2.2f + r_t * 9.7f;
+            float b_coord = abs(lx) * bf_i - t * (bf_i * 0.44f) + phase_jitter * 2.8f + r_t * 9.7f;
             float b1 = 0.5f + 0.5f * sin(b_coord * MK_TAU);
             float b2 = 0.5f + 0.5f * sin((b_coord * 1.73f + r_b * 6.3f) * MK_TAU);
-            float barb_raw = saturate(b1 * 0.58f + b2 * 0.42f);
-            float barb_sig = saturate(lerp(0.22f, 1.0f, barb_raw) * 0.62f + silky_bed * 0.38f);
+            float barb_raw = saturate(b1 * 0.55f + b2 * 0.45f);
+            float barb_sig = saturate(lerp(0.45f, 0.95f, barb_raw) * 0.34f + silky_bed * 0.66f);
 
             // Feathered wispy edges so plumes dissolve seamlessly into fine silky hairs
             float fray = (barb_raw - 0.5f) * lerp(0.26f, 0.68f, saturate(t));
@@ -200,37 +200,37 @@ MaterialEvalOut evalDownPlumageFlow(float2 uv, float2 flow_dir, uint seed, float
 
     float micro_strand = saturate(barb_eff * 0.58f + silky_bed * 0.42f);
 
-    // 4. Metric height relief (mm): plush billowing loft + layered tufts + delicate silky filaments
-    float fluff_amp = lerp(0.75f, 1.25f, saturate((density - 0.25f) / 1.75f));
-    float h_mm = (macro_loft - 0.5f) * 3.0f
-               + (h_tufts - 0.48f) * 6.2f * fluff_amp
-               + (micro_strand - 0.5f) * 1.45f * (0.42f + 0.58f * h_tufts);
+    // 4. Metric height relief (mm): plush billowing loft + soft airy tufts + gossamer filaments
+    float fluff_amp = lerp(0.75f, 1.20f, saturate((density - 0.25f) / 1.75f));
+    float h_mm = (macro_loft - 0.5f) * 2.8f
+               + (h_tufts - 0.48f) * 5.2f * fluff_amp
+               + (micro_strand - 0.5f) * 0.85f * (0.45f + 0.55f * h_tufts);
 
-    // 5. Soft Root AO (deep warm pockets under overlapping tufts, bright sunlit tips)
+    // 5. Soft Root AO (warm diffused pockets under overlapping tufts, bright sunlit tips)
     float ao_base = lerp(L0.root_ao, L1.root_ao, w1 * 0.78f);
     ao_base       = lerp(ao_base, L2.root_ao, w2 * 0.58f);
-    float root_ao = saturate(0.20f + 0.80f * (ao_base * (0.74f + 0.26f * macro_loft) * (0.78f + 0.22f * micro_strand)));
+    float root_ao = saturate(0.32f + 0.68f * (ao_base * (0.76f + 0.24f * macro_loft) * (0.82f + 0.18f * micro_strand)));
     float cavity  = saturate(1.0f - smoothstep(0.14f, 0.84f, h_tufts * 0.72f + tip_eff * 0.28f));
 
-    // 6. Rich warm natural bird down palette (deep chestnut roots -> copper-amber -> sunlit honey-gold tips)
-    float3 col_root   = float3(0.036f, 0.010f, 0.003f); // deep warm dark-chestnut underdown root
-    float3 col_russet = float3(0.205f, 0.056f, 0.011f); // rich mahogany-russet body
-    float3 col_amber  = float3(0.495f, 0.188f, 0.032f); // warm glowing copper-amber mid-plume
-    float3 col_gold   = float3(0.815f, 0.445f, 0.098f); // luminous sunlit golden-honey barb tips
+    // 6. Natural luminous bird down palette (warm taupe roots -> soft buff-gold -> creamy sunlit tips)
+    float3 col_root   = float3(0.155f, 0.115f, 0.072f); // soft warm umber-taupe underdown root
+    float3 col_russet = float3(0.410f, 0.305f, 0.180f); // warm sandy-ochre mid-down body
+    float3 col_amber  = float3(0.685f, 0.555f, 0.355f); // soft golden-buff mid-plume
+    float3 col_gold   = float3(0.910f, 0.815f, 0.605f); // luminous creamy sunlit barb tips
 
     float grad_t = saturate(tip_eff * 0.56f + h_tufts * 0.44f);
     float3 plum_col = lerp(col_root, col_russet, smoothstep(0.04f, 0.40f, grad_t));
     plum_col = lerp(plum_col, col_amber, smoothstep(0.28f, 0.72f, grad_t));
-    plum_col = lerp(plum_col, col_gold, smoothstep(0.56f, 0.96f, grad_t) * (0.45f + 0.55f * micro_strand));
+    plum_col = lerp(plum_col, col_gold, smoothstep(0.54f, 0.94f, grad_t) * (0.45f + 0.55f * micro_strand));
 
     // Natural per-tuft pheomelanin variation + macro mottling + silky filament luminosity
-    float3 var_tint = lerp(float3(0.76f, 0.68f, 0.62f), float3(1.22f, 1.12f, 0.94f), tone_eff);
-    plum_col *= var_tint * lerp(0.80f, 1.20f, macro_mott) * lerp(0.78f, 1.24f, micro_strand);
+    float3 var_tint = lerp(float3(0.82f, 0.78f, 0.74f), float3(1.18f, 1.14f, 1.04f), tone_eff);
+    plum_col *= var_tint * lerp(0.84f, 1.18f, macro_mott) * lerp(0.80f, 1.24f, micro_strand);
 
     // Gentle velvety Charlie Sheen grazing halo on exposed sunlit silky tips
     float crown_nv = saturate(1.0f - (h_tufts * 0.52f + tip_eff * 0.30f));
-    float3 sheen_halo = dp_charlie_sheen_fuzz(crown_nv, 0.78f, float3(0.16f, 0.10f, 0.036f))
-                      * (0.32f + 0.68f * micro_strand) * smoothstep(0.28f, 0.86f, grad_t);
+    float3 sheen_halo = dp_charlie_sheen_fuzz(crown_nv, 0.76f, float3(0.22f, 0.18f, 0.12f))
+                      * (0.35f + 0.65f * micro_strand) * smoothstep(0.24f, 0.84f, grad_t);
     float3 alb = plum_col + sheen_halo;
 
     // 7. Silky-matte plumage PBR: roughness strictly [0.72, 0.90] when dry, metallic == 0.0
