@@ -13,6 +13,12 @@ SLANG_FILE = MAT_NEURAL_DIR / "nnet_ntc_v1_decoder.slang"
 TRAIN_CPP = MAT_NEURAL_DIR / "mat_ntc_train.cpp"
 PILOT_NNET = MAT_NEURAL_DIR / "weights" / "forest_floor_leaf_litter_ntc.nnet"
 PILOT_RECIPE = MAT_PIPE_DIR / "catalog" / "biomes" / "solo_floresta_outono.mat.pipe"
+DIRT_GRAVEL_NNET = MAT_NEURAL_DIR / "weights" / "dirt_gravel_ntc.nnet"
+DIRT_GRAVEL_RECIPE = MAT_PIPE_DIR / "catalog" / "biomes" / "estrada_cascalho_seca.mat.pipe"
+NTC_ASSETS = [
+    (PILOT_NNET, PILOT_RECIPE),
+    (DIRT_GRAVEL_NNET, DIRT_GRAVEL_RECIPE),
+]
 
 if str(MAT_PIPE_DIR) not in sys.path:
     sys.path.insert(0, str(MAT_PIPE_DIR))
@@ -129,23 +135,26 @@ class TestNtcNnetV1(unittest.TestCase):
         self.assertLessEqual(len(TRAIN_CPP.read_text(encoding="utf-8").splitlines()), 450)
         self.assertLessEqual(len((MAT_PIPE_DIR / "mat_pipe.py").read_text(encoding="utf-8").splitlines()), 450)
         self.assertLessEqual(len((MAT_PIPE_DIR / "mat_cook.py").read_text(encoding="utf-8").splitlines()), 450)
-        self.assertLess(PILOT_RECIPE.stat().st_size, 1024)
+        for _, recipe in NTC_ASSETS:
+            self.assertLess(recipe.stat().st_size, 1024)
         self.assertEqual(list(MAT_NEURAL_DIR.rglob("*.png")), [])
 
     def test_pilot_nnet_v1_header_size_finite_and_crc32(self) -> None:
-        self.assertTrue(PILOT_NNET.is_file(), f"Missing {PILOT_NNET}")
-        blob = PILOT_NNET.read_bytes()
-        self.assertLessEqual(len(blob), 250 * 1024)
-        hdr = _parse_nnet_v1_header(blob)
-        self.assertEqual(hdr["version"], 1)
-        self.assertEqual(hdr["num_levels"], 4)
-        self.assertEqual(hdr["pyr_channels"], [2, 4, 4, 6])
-        self.assertEqual((hdr["dec_in"], hdr["dec_hidden"], hdr["dec_out"], hdr["block_size"]), (16, 32, 8, 16))
-        self.assertEqual(hdr["total_bytes"], len(blob))
-        self.assertEqual(64 + hdr["layout"]["payload_bytes"], len(blob))
-        self.assertGreater(zlib.crc32(blob) & 0xFFFFFFFF, 0)
-        c = mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(PILOT_RECIPE.read_text(encoding="utf-8")))
-        self.assertEqual(c["ntc_material"]["format"], "anet_ntc_v1")
+        for nnet_path, recipe_path in NTC_ASSETS:
+            with self.subTest(asset=nnet_path.name):
+                self.assertTrue(nnet_path.is_file(), f"Missing {nnet_path}")
+                blob = nnet_path.read_bytes()
+                self.assertLessEqual(len(blob), 250 * 1024)
+                hdr = _parse_nnet_v1_header(blob)
+                self.assertEqual(hdr["version"], 1)
+                self.assertEqual(hdr["num_levels"], 4)
+                self.assertEqual(hdr["pyr_channels"], [2, 4, 4, 6])
+                self.assertEqual((hdr["dec_in"], hdr["dec_hidden"], hdr["dec_out"], hdr["block_size"]), (16, 32, 8, 16))
+                self.assertEqual(hdr["total_bytes"], len(blob))
+                self.assertEqual(64 + hdr["layout"]["payload_bytes"], len(blob))
+                self.assertGreater(zlib.crc32(blob) & 0xFFFFFFFF, 0)
+                c = mat_pipe.validate_recipe(mat_pipe.parse_mat_pipe(recipe_path.read_text(encoding="utf-8")))
+                self.assertEqual(c["ntc_material"]["format"], "anet_ntc_v1")
 
     def test_five_target_slangc_and_cpu_sharedlib_parity(self) -> None:
         slangc = _find_slangc()
@@ -166,35 +175,36 @@ class TestNtcNnetV1(unittest.TestCase):
                 r = subprocess.run(["xcrun", "-sdk", "macosx", "metal", "-std=metal3.2", "-O2", "-c", str(tdir / "out.metal"), "-o", str(tdir / "out.air")], capture_output=True, text=True, timeout=30)
                 self.assertEqual(r.returncode, 0, f"Metal 3.2 AIR failed:\n{r.stderr}")
 
-            blob = PILOT_NNET.read_bytes(); hdr = _parse_nnet_v1_header(blob); lay = hdr["layout"]
-            pay_words = (ctypes.c_uint32 * (len(blob[64:]) // 4)).from_buffer_copy(blob[64:])
-            uvs = [(0.13, 0.27), (0.50, 0.50), (0.87, 0.71)]
-            q_arr = (_Float2 * len(uvs))(*(_Float2(u, v) for u, v in uvs))
-            o_ar, o_nh, o_ao = (_Float4 * len(uvs))(), (_Float4 * len(uvs))(), (ctypes.c_float * len(uvs))()
-            params = _NtcDecodeParams(
-                _Float4(0, 0, 1, 1), _UInt4(16, 16, 0, 0), _UInt4(*hdr["pyr_grid"]),
-                _UInt4(*lay["pyr_q"]), _UInt4(*lay["pyr_s"]), _UInt4(*lay["mlp_q"]), _UInt4(*lay["mlp_s"]),
-                _UInt4(lay["b3"], len(uvs), 0, 0),
-            )
-            ep = _CpuEP(
-                ctypes.cast(ctypes.byref(params), ctypes.c_void_p),
-                _StructuredBuffer(ctypes.cast(pay_words, ctypes.c_void_p), len(pay_words)),
-                _StructuredBuffer(ctypes.cast(q_arr, ctypes.c_void_p), len(uvs)),
-                _StructuredBuffer(ctypes.cast(o_ar, ctypes.c_void_p), len(uvs)),
-                _StructuredBuffer(ctypes.cast(o_nh, ctypes.c_void_p), len(uvs)),
-                _StructuredBuffer(ctypes.cast(o_ao, ctypes.c_void_p), len(uvs)),
-            )
             fn = ctypes.CDLL(str(tdir / f"out{ext}")).cs_ntc_eval_cpu
             fn.argtypes = [ctypes.POINTER(_ComputeVaryingInput), ctypes.POINTER(_CpuEP), ctypes.c_void_p]
-            fn(ctypes.byref(_ComputeVaryingInput(_UInt3(0, 0, 0), _UInt3(len(uvs), 1, 1))), ctypes.byref(ep), None)
-            for i, (u, v) in enumerate(uvs):
-                ref_ar, ref_nh, ref_ao = _decode_cpu_ref(blob, u, v)
-                vals = [o_ar[i].x, o_ar[i].y, o_ar[i].z, o_ar[i].w, o_nh[i].x, o_nh[i].y, o_nh[i].z, o_nh[i].w, o_ao[i]]
-                self.assertTrue(all(math.isfinite(x) for x in vals))
-                self.assertAlmostEqual(o_ar[i].x, ref_ar[0], delta=1e-3)
-                self.assertAlmostEqual(o_ar[i].w, ref_ar[3], delta=1e-3)
-                self.assertAlmostEqual(o_nh[i].x, ref_nh[0], delta=1e-3)
-                self.assertAlmostEqual(o_ao[i], ref_ao, delta=1e-3)
+            uvs = [(0.13, 0.27), (0.50, 0.50), (0.87, 0.71)]
+            q_arr = (_Float2 * len(uvs))(*(_Float2(u, v) for u, v in uvs))
+            for nnet_path, _ in NTC_ASSETS:
+                blob = nnet_path.read_bytes(); hdr = _parse_nnet_v1_header(blob); lay = hdr["layout"]
+                pay_words = (ctypes.c_uint32 * (len(blob[64:]) // 4)).from_buffer_copy(blob[64:])
+                o_ar, o_nh, o_ao = (_Float4 * len(uvs))(), (_Float4 * len(uvs))(), (ctypes.c_float * len(uvs))()
+                params = _NtcDecodeParams(
+                    _Float4(0, 0, 1, 1), _UInt4(16, 16, 0, 0), _UInt4(*hdr["pyr_grid"]),
+                    _UInt4(*lay["pyr_q"]), _UInt4(*lay["pyr_s"]), _UInt4(*lay["mlp_q"]), _UInt4(*lay["mlp_s"]),
+                    _UInt4(lay["b3"], len(uvs), 0, 0),
+                )
+                ep = _CpuEP(
+                    ctypes.cast(ctypes.byref(params), ctypes.c_void_p),
+                    _StructuredBuffer(ctypes.cast(pay_words, ctypes.c_void_p), len(pay_words)),
+                    _StructuredBuffer(ctypes.cast(q_arr, ctypes.c_void_p), len(uvs)),
+                    _StructuredBuffer(ctypes.cast(o_ar, ctypes.c_void_p), len(uvs)),
+                    _StructuredBuffer(ctypes.cast(o_nh, ctypes.c_void_p), len(uvs)),
+                    _StructuredBuffer(ctypes.cast(o_ao, ctypes.c_void_p), len(uvs)),
+                )
+                fn(ctypes.byref(_ComputeVaryingInput(_UInt3(0, 0, 0), _UInt3(len(uvs), 1, 1))), ctypes.byref(ep), None)
+                for i, (u, v) in enumerate(uvs):
+                    ref_ar, ref_nh, ref_ao = _decode_cpu_ref(blob, u, v)
+                    vals = [o_ar[i].x, o_ar[i].y, o_ar[i].z, o_ar[i].w, o_nh[i].x, o_nh[i].y, o_nh[i].z, o_nh[i].w, o_ao[i]]
+                    self.assertTrue(all(math.isfinite(x) for x in vals))
+                    self.assertAlmostEqual(o_ar[i].x, ref_ar[0], delta=1e-3)
+                    self.assertAlmostEqual(o_ar[i].w, ref_ar[3], delta=1e-3)
+                    self.assertAlmostEqual(o_nh[i].x, ref_nh[0], delta=1e-3)
+                    self.assertAlmostEqual(o_ao[i], ref_ao, delta=1e-3)
 
     def test_cpp23_zero_warning_build_and_psnr_ge_34db(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bob-ntc-train-") as td:
